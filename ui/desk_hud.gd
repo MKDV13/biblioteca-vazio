@@ -6,12 +6,19 @@ signal filter_tag_requested(raw_tag: String)
 signal collapse_requested
 signal open_reader_requested
 signal import_requested
+signal walk_mode_toggle_requested
+signal return_to_desk_requested
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
+var _carry_banner: PanelContainer = null
+var _carry_label: Label = null
+var _crosshair: ColorRect = null
 var _raise_all_button: Button = null
 var _open_reader_button: Button = null
 var _import_button: Button = null
+var _walk_mode_button: Button = null
+var _desk_shortcut_button: Button = null
 var _tag_selector: OptionButton = null
 var _tag_input: LineEdit = null
 var _filter_button: Button = null
@@ -20,6 +27,7 @@ var _status_label: Label = null
 var _tag_values: Array[String] = []
 var _controls_enabled: bool = true
 var _last_shelf_count: int = 0
+var _has_carried_book: bool = false
 
 
 func _ready() -> void:
@@ -52,14 +60,34 @@ func set_available_tags(tags: Array[String]) -> void:
 
 func set_status(origin_label: String, shelf_count: int, item_count: int, detail: String = "") -> void:
 	_last_shelf_count = shelf_count
-	if _open_reader_button != null:
-		_open_reader_button.disabled = (not _controls_enabled) or (shelf_count <= 0)
+	_refresh_open_reader_button()
 	if _status_label == null:
 		return
 	var base_text: String = "Origem: %s | Estantes: %d | Itens: %d" % [origin_label, shelf_count, item_count]
 	if not detail.is_empty():
 		base_text += " | %s" % detail
 	_status_label.text = base_text
+
+
+func set_walk_mode_captured(captured: bool) -> void:
+	if _walk_mode_button != null:
+		_walk_mode_button.text = "Cursor (Tab)" if captured else "Andar (Tab)"
+	if _crosshair != null:
+		_crosshair.visible = captured
+
+
+func set_carried_book(book_title: String) -> void:
+	var clean: String = book_title.strip_edges()
+	_has_carried_book = not clean.is_empty()
+	_refresh_open_reader_button()
+	if _carry_banner == null or _carry_label == null:
+		return
+	if _has_carried_book:
+		_carry_label.text = "Na mão: %s — clique na mesa para depositar e ler (ou R para voltar à mesa)" % clean
+		_carry_banner.visible = true
+	else:
+		_carry_label.text = ""
+		_carry_banner.visible = false
 
 
 func show_error(message: String) -> void:
@@ -80,10 +108,13 @@ func set_controls_enabled(enabled: bool) -> void:
 	_controls_enabled = enabled
 	if _raise_all_button != null:
 		_raise_all_button.disabled = not enabled
-	if _open_reader_button != null:
-		_open_reader_button.disabled = (not enabled) or (_last_shelf_count <= 0)
+	_refresh_open_reader_button()
 	if _import_button != null:
 		_import_button.disabled = not enabled
+	if _walk_mode_button != null:
+		_walk_mode_button.disabled = not enabled
+	if _desk_shortcut_button != null:
+		_desk_shortcut_button.disabled = not enabled
 	if _tag_selector != null:
 		_tag_selector.disabled = (not enabled) or _tag_values.is_empty()
 	if _tag_input != null:
@@ -94,7 +125,29 @@ func set_controls_enabled(enabled: bool) -> void:
 		_collapse_button.disabled = not enabled
 
 
+func _refresh_open_reader_button() -> void:
+	if _open_reader_button == null:
+		return
+	_open_reader_button.disabled = (not _controls_enabled) or (_last_shelf_count <= 0 and not _has_carried_book)
+
+
 func _build_ui() -> void:
+	# Mira discreta no centro da tela (visível apenas no modo mouse capturado)
+	_crosshair = ColorRect.new()
+	_crosshair.name = "WalkCrosshair"
+	_crosshair.visible = false
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair.color = Color(0.95, 0.90, 0.78, 0.78)
+	add_child(_crosshair)
+	_crosshair.anchor_left = 0.5
+	_crosshair.anchor_right = 0.5
+	_crosshair.anchor_top = 0.5
+	_crosshair.anchor_bottom = 0.5
+	_crosshair.offset_left = -2.0
+	_crosshair.offset_right = 2.0
+	_crosshair.offset_top = -2.0
+	_crosshair.offset_bottom = 2.0
+
 	var anchor_box: CenterContainer = CenterContainer.new()
 	anchor_box.name = "HudBottomCenter"
 	anchor_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -104,7 +157,7 @@ func _build_ui() -> void:
 	add_child(anchor_box)
 
 	var stack: VBoxContainer = VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 6)
+	stack.add_theme_constant_override("separation", 5)
 	anchor_box.add_child(stack)
 
 	_error_banner = PanelContainer.new()
@@ -129,6 +182,28 @@ func _build_ui() -> void:
 	_error_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.90, 1.0))
 	_error_banner.add_child(_error_label)
 
+	_carry_banner = PanelContainer.new()
+	_carry_banner.name = "CarryBanner"
+	_carry_banner.visible = false
+	_carry_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var carry_style: StyleBoxFlat = StyleBoxFlat.new()
+	carry_style.bg_color = Color(0.11, 0.09, 0.06, 0.90)
+	carry_style.border_color = Color(0.62, 0.48, 0.28, 0.92)
+	carry_style.set_border_width_all(1)
+	carry_style.set_corner_radius_all(4)
+	carry_style.content_margin_left = 10
+	carry_style.content_margin_right = 10
+	carry_style.content_margin_top = 3
+	carry_style.content_margin_bottom = 3
+	_carry_banner.add_theme_stylebox_override("panel", carry_style)
+	stack.add_child(_carry_banner)
+
+	_carry_label = Label.new()
+	_carry_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_carry_label.add_theme_font_size_override("font_size", 12)
+	_carry_label.add_theme_color_override("font_color", Color(0.96, 0.88, 0.72, 1.0))
+	_carry_banner.add_child(_carry_label)
+
 	var bar_panel: PanelContainer = PanelContainer.new()
 	bar_panel.name = "DeskBarPanel"
 	var bar_style: StyleBoxFlat = StyleBoxFlat.new()
@@ -148,42 +223,60 @@ func _build_ui() -> void:
 	bar_panel.add_child(bar_content)
 
 	var controls_row: HBoxContainer = HBoxContainer.new()
-	controls_row.add_theme_constant_override("separation", 6)
+	controls_row.add_theme_constant_override("separation", 5)
 	bar_content.add_child(controls_row)
 
 	_raise_all_button = Button.new()
 	_raise_all_button.text = "Erguer todas"
+	_raise_all_button.focus_mode = Control.FOCUS_NONE
 	_raise_all_button.pressed.connect(_on_raise_all_pressed)
 	controls_row.add_child(_raise_all_button)
 
 	_open_reader_button = Button.new()
-	_open_reader_button.text = "Abrir estante"
+	_open_reader_button.text = "Abrir"
 	_open_reader_button.disabled = true
+	_open_reader_button.focus_mode = Control.FOCUS_NONE
 	_open_reader_button.pressed.connect(_on_open_reader_pressed)
 	controls_row.add_child(_open_reader_button)
 
 	_import_button = Button.new()
 	_import_button.text = "Importar"
+	_import_button.focus_mode = Control.FOCUS_NONE
 	_import_button.pressed.connect(_on_import_pressed)
 	controls_row.add_child(_import_button)
 
+	_walk_mode_button = Button.new()
+	_walk_mode_button.text = "Andar (Tab)"
+	_walk_mode_button.focus_mode = Control.FOCUS_NONE
+	_walk_mode_button.pressed.connect(_on_walk_mode_pressed)
+	controls_row.add_child(_walk_mode_button)
+
+	_desk_shortcut_button = Button.new()
+	_desk_shortcut_button.text = "Mesa (R)"
+	_desk_shortcut_button.focus_mode = Control.FOCUS_NONE
+	_desk_shortcut_button.pressed.connect(_on_return_to_desk_pressed)
+	controls_row.add_child(_desk_shortcut_button)
+
 	_tag_selector = OptionButton.new()
-	_tag_selector.custom_minimum_size = Vector2(118.0, 0.0)
+	_tag_selector.custom_minimum_size = Vector2(110.0, 0.0)
+	_tag_selector.focus_mode = Control.FOCUS_NONE
 	controls_row.add_child(_tag_selector)
 
 	_tag_input = LineEdit.new()
 	_tag_input.placeholder_text = "#mecha"
-	_tag_input.custom_minimum_size = Vector2(126.0, 0.0)
+	_tag_input.custom_minimum_size = Vector2(112.0, 0.0)
 	_tag_input.text_submitted.connect(_on_tag_input_submitted)
 	controls_row.add_child(_tag_input)
 
 	_filter_button = Button.new()
-	_filter_button.text = "Filtrar por tag"
+	_filter_button.text = "Filtrar"
+	_filter_button.focus_mode = Control.FOCUS_NONE
 	_filter_button.pressed.connect(_on_filter_pressed)
 	controls_row.add_child(_filter_button)
 
 	_collapse_button = Button.new()
 	_collapse_button.text = "Recolher"
+	_collapse_button.focus_mode = Control.FOCUS_NONE
 	_collapse_button.pressed.connect(_on_collapse_pressed)
 	controls_row.add_child(_collapse_button)
 
@@ -204,6 +297,14 @@ func _on_open_reader_pressed() -> void:
 
 func _on_import_pressed() -> void:
 	import_requested.emit()
+
+
+func _on_walk_mode_pressed() -> void:
+	walk_mode_toggle_requested.emit()
+
+
+func _on_return_to_desk_pressed() -> void:
+	return_to_desk_requested.emit()
 
 
 func _on_filter_pressed() -> void:

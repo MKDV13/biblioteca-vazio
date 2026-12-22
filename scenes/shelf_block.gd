@@ -84,6 +84,9 @@ func set_highlighted(enabled: bool) -> void:
 func set_book_highlighted(item_index: int, enabled: bool) -> void:
 	if item_index < 0 or item_index >= _book_entries.size():
 		return
+	var entry: Dictionary = _book_entries[item_index]
+	if enabled and bool(entry.get("carried", false)):
+		return
 	if enabled and _hovered_book_index != -1 and _hovered_book_index != item_index:
 		_apply_book_hover_state(_hovered_book_index, false)
 	_apply_book_hover_state(item_index, enabled)
@@ -97,6 +100,41 @@ func clear_book_highlights() -> void:
 	if _hovered_book_index != -1:
 		_apply_book_hover_state(_hovered_book_index, false)
 		_hovered_book_index = -1
+
+
+func set_book_carried(item_index: int, carried: bool) -> void:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return
+	var entry: Dictionary = _book_entries[item_index]
+	entry["carried"] = carried
+
+	if carried and _hovered_book_index == item_index:
+		_hovered_book_index = -1
+
+	var prev_tween_variant: Variant = entry.get("tween", null)
+	if prev_tween_variant is Tween:
+		var prev_tween: Tween = prev_tween_variant as Tween
+		if prev_tween.is_valid():
+			prev_tween.kill()
+	entry["tween"] = null
+
+	var body_variant: Variant = entry.get("body", null)
+	if body_variant is StaticBody3D and is_instance_valid(body_variant):
+		var body: StaticBody3D = body_variant as StaticBody3D
+		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+		body.position = base_pos
+		body.visible = not carried
+
+	var mat_variant: Variant = entry.get("material", null)
+	if mat_variant is StandardMaterial3D:
+		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
+		var base_color: Color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
+		mat.albedo_color = base_color
+		mat.emission_enabled = false
+
+	var shape_variant: Variant = entry.get("shape", null)
+	if shape_variant is CollisionShape3D and is_instance_valid(shape_variant):
+		(shape_variant as CollisionShape3D).disabled = carried
 
 
 func get_hidden_y() -> float:
@@ -159,7 +197,8 @@ func _set_all_colliders_disabled(disabled: bool) -> void:
 	for entry: Dictionary in _book_entries:
 		var shape_variant: Variant = entry.get("shape", null)
 		if shape_variant is CollisionShape3D and is_instance_valid(shape_variant):
-			(shape_variant as CollisionShape3D).disabled = disabled
+			var is_carried: bool = bool(entry.get("carried", false))
+			(shape_variant as CollisionShape3D).disabled = disabled or is_carried
 
 
 func _apply_book_hover_state(item_index: int, enabled: bool) -> void:
@@ -363,6 +402,7 @@ func _build_individual_books() -> void:
 			"base_color": base_color,
 			"hover_color": hover_color,
 			"tween": null,
+			"carried": false,
 		})
 
 
