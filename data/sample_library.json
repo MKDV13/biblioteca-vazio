@@ -1,0 +1,97 @@
+{
+  "schema_version": "1.0.0",
+  "library_id": "sample-biblioteca-vazio",
+  "updated_at": "2026-12-22T00:00:00Z",
+  "sources": [
+    {
+      "id": "src_caderno_2017_01",
+      "title": "Caderno de Rascunhos 2017",
+      "type": "notebook_scan",
+      "year": 2017,
+      "date": "2017-08-14",
+      "path": "res://data/sample_sources/caderno_2017",
+      "item_count": 48,
+      "locator_kind": "page",
+      "dominant_color": "#8C3B2B",
+      "description": "Caderno A5 escaneado com estudos em grafite e nanquim feitos em 2017."
+    },
+    {
+      "id": "src_notion_sonhos_2025",
+      "title": "Diário de Sonhos (Export Notion)",
+      "type": "notion_table",
+      "year": 2025,
+      "date": "2025-11-03",
+      "path": "res://data/sample_sources/notion_sonhos/sonhos.csv",
+      "item_count": 124,
+      "locator_kind": "row",
+      "dominant_color": "#2E4A62",
+      "description": "Exportação tabular do Notion contendo registros de sonhos com símbolos, emoções e nível de lucidez."
+    }
+  ],
+  "anchors": [
+    {
+      "id": "anc_001",
+      "source_id": "src_caderno_2017_01",
+      "locator": "page:12",
+      "title": "Articulação de ombro mecânico",
+      "date": "2017-08-19",
+      "note": "Estudo em grafite de junta hidráulica exposta com foco em peso e encaixe de placas.",
+      "tags": ["mecha", "maquinaria", "estudo"],
+      "meta": {
+        "cor_dominante": "#6E6A63",
+        "tecnica": "grafite",
+        "perspectiva": "tres_quartos"
+      }
+    },
+    {
+      "id": "anc_002",
+      "source_id": "src_caderno_2017_01",
+      "locator": "page:27",
+      "title": "Torre monolítica na neblina",
+      "date": "2017-09-04",
+      "note": "Silhueta vertical em nanquim testando contraste de escala no vazio.",
+      "tags": ["arquitetura", "neblina", "estudo"],
+      "meta": {
+        "cor_dominante": "#3A4046",
+        "tecnica": "nanquim",
+        "perspectiva": "contra_plongee"
+      }
+    },
+    {
+      "id": "anc_003",
+      "source_id": "src_notion_sonhos_2025",
+      "locator": "row:dream_042",
+      "title": "Hangar submerso com chassi de mecha",
+      "date": "2025-06-11",
+      "note": "Estrutura metálica parada sob água escura; sensação de escala imensa e silêncio absoluto.",
+      "tags": ["mecha", "agua", "arquitetura"],
+      "meta": {
+        "emocoes": ["espanto", "calma"],
+        "simbolos": ["hangar", "armadura", "agua_escura"],
+        "perspectiva": "primeira_pessoa",
+        "local": "galpao_submerso",
+        "lucidez": 2,
+        "cor_dominante": "#1F3B4D",
+        "observador_presente": true
+      }
+    },
+    {
+      "id": "anc_004",
+      "source_id": "src_notion_sonhos_2025",
+      "locator": "row:dream_089",
+      "title": "Escadaria na biblioteca escura",
+      "date": "2025-10-28",
+      "note": "Degraus de pedra subindo no vazio enquanto uma luz quente iluminava apenas a mesa.",
+      "tags": ["biblioteca", "neblina"],
+      "meta": {
+        "emocoes": ["curiosidade"],
+        "simbolos": ["escada", "mesa", "luz_quente"],
+        "perspectiva": "primeira_pessoa",
+        "local": "vazio",
+        "lucidez": 4,
+        "cor_dominante": "#B57B3A",
+        "observador_presente": false
+      }
+    }
+  ]
+}
