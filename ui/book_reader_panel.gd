@@ -23,6 +23,24 @@ var _editing_anchor_id: String = ""
 var _current_texture: ImageTexture = null
 var _current_pdf_showing_image: bool = false
 
+const ZOOM_MIN: float = 0.25
+const ZOOM_MAX: float = 3.0
+const ZOOM_STEP: float = 1.25
+const FIT_PAGE: int = 0
+const FIT_WIDTH: int = 1
+const FIT_MANUAL: int = 2
+
+var _fit_mode: int = FIT_PAGE
+var _zoom: float = 1.0
+var _focus_mode: bool = false
+var _panning: bool = false
+var _image_scroll: ScrollContainer = null
+var _zoom_box: HBoxContainer = null
+var _zoom_label: Label = null
+var _focus_button: Button = null
+var _left_col: VBoxContainer = null
+var _right_scroll: ScrollContainer = null
+
 var _header_title_label: Label = null
 var _close_button: Button = null
 var _item_list: ItemList = null
@@ -105,6 +123,7 @@ func close_reader() -> void:
 	if not visible and _current_texture == null and _media_loader.get_cache_size() == 0:
 		return
 	visible = false
+	_set_focus_mode(false)
 	_clear_loaded_texture()
 	_media_loader.clear_cache()
 	_projection = null
@@ -118,6 +137,7 @@ func close_reader() -> void:
 func _clear_loaded_texture() -> void:
 	if _texture_rect != null:
 		_texture_rect.texture = null
+		_texture_rect.custom_minimum_size = Vector2.ZERO
 	_current_texture = null
 
 
@@ -149,7 +169,7 @@ func _show_empty_shelf_state() -> void:
 	_editing_anchor_id = ""
 	_current_pdf_showing_image = false
 	_clear_loaded_texture()
-	_texture_rect.visible = false
+	_set_image_visible(false)
 	_text_view.visible = false
 	_fallback_panel.visible = true
 	_media_notice_label.visible = false
@@ -205,7 +225,9 @@ func _render_item_media(
 	if load_result.ok and load_result.kind == "image" and load_result.image != null:
 		_current_texture = ImageTexture.create_from_image(load_result.image)
 		_texture_rect.texture = _current_texture
-		_texture_rect.visible = true
+		_set_image_visible(true)
+		_fit_mode = FIT_WIDTH if _current_texture.get_height() > _current_texture.get_width() else FIT_PAGE
+		_apply_image_layout()
 		_text_view.visible = false
 		_fallback_panel.visible = false
 		_current_pdf_showing_image = is_pdf_page
@@ -217,7 +239,7 @@ func _render_item_media(
 	_current_pdf_showing_image = false
 
 	if load_result.ok and load_result.kind == "text":
-		_texture_rect.visible = false
+		_set_image_visible(false)
 		_text_view.text = load_result.text_content
 		_text_view.visible = true
 		_fallback_panel.visible = false
@@ -225,12 +247,76 @@ func _render_item_media(
 		_update_pdf_mode_button(is_pdf_page)
 		return
 
-	_texture_rect.visible = false
+	_set_image_visible(false)
 	_text_view.visible = false
 	_fallback_panel.visible = true
 	_fallback_text.text = _format_fallback_details(item, load_result)
 	_set_media_notice("")
 	_update_pdf_mode_button(is_pdf_page)
+
+
+func _set_image_visible(show_image: bool) -> void:
+	_image_scroll.visible = show_image
+	_zoom_box.visible = show_image
+
+
+func _apply_image_layout() -> void:
+	if _current_texture == null or _image_scroll == null:
+		return
+	var viewport_size: Vector2 = _image_scroll.size
+	if viewport_size.x <= 40.0 or viewport_size.y <= 40.0:
+		return
+	var tex_size: Vector2 = Vector2(_current_texture.get_size())
+	if tex_size.x <= 0.0 or tex_size.y <= 0.0:
+		return
+	if _fit_mode == FIT_WIDTH:
+		_zoom = (viewport_size.x - 18.0) / tex_size.x
+	elif _fit_mode == FIT_PAGE:
+		_zoom = minf((viewport_size.x - 4.0) / tex_size.x, (viewport_size.y - 4.0) / tex_size.y)
+	_zoom = clampf(_zoom, 0.05, ZOOM_MAX)
+	_texture_rect.custom_minimum_size = tex_size * _zoom
+	_zoom_label.text = "%d%%" % roundi(_zoom * 100.0)
+
+
+func _zoom_by(factor: float) -> void:
+	_fit_mode = FIT_MANUAL
+	_zoom = clampf(_zoom * factor, ZOOM_MIN, ZOOM_MAX)
+	_apply_image_layout()
+
+
+func _set_fit_mode(mode: int) -> void:
+	_fit_mode = mode
+	_apply_image_layout()
+
+
+func _set_focus_mode(enabled: bool) -> void:
+	_focus_mode = enabled
+	if _left_col != null:
+		_left_col.visible = not enabled
+		_right_scroll.visible = not enabled
+		_focus_button.text = "Sair do foco" if enabled else "Foco"
+
+
+func _on_image_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button_event: InputEventMouseButton = event as InputEventMouseButton
+		if button_event.pressed and button_event.ctrl_pressed:
+			if button_event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_zoom_by(ZOOM_STEP)
+				_image_scroll.accept_event()
+				return
+			if button_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_zoom_by(1.0 / ZOOM_STEP)
+				_image_scroll.accept_event()
+				return
+		if button_event.button_index == MOUSE_BUTTON_LEFT or button_event.button_index == MOUSE_BUTTON_MIDDLE:
+			_panning = button_event.pressed
+			_image_scroll.accept_event()
+	elif event is InputEventMouseMotion and _panning:
+		var motion: InputEventMouseMotion = event as InputEventMouseMotion
+		_image_scroll.scroll_horizontal -= int(motion.relative.x)
+		_image_scroll.scroll_vertical -= int(motion.relative.y)
+		_image_scroll.accept_event()
 
 
 func _set_media_notice(notice_text: String) -> void:
@@ -450,6 +536,7 @@ func _build_ui() -> void:
 
 	# Coluna 1 (Esquerda): itens da estante aberta
 	var left_col: VBoxContainer = VBoxContainer.new()
+	_left_col = left_col
 	left_col.custom_minimum_size = Vector2(260.0, 0.0)
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -508,14 +595,24 @@ func _build_ui() -> void:
 	stage_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stage_panel.add_child(stage_stack)
 
+	_image_scroll = ScrollContainer.new()
+	_image_scroll.visible = false
+	_image_scroll.custom_minimum_size = Vector2(280.0, 260.0)
+	_image_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_image_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_image_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_image_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_image_scroll.gui_input.connect(_on_image_gui_input)
+	_image_scroll.resized.connect(_apply_image_layout)
+	stage_stack.add_child(_image_scroll)
+
 	_texture_rect = TextureRect.new()
-	_texture_rect.visible = false
-	_texture_rect.custom_minimum_size = Vector2(280.0, 260.0)
+	_texture_rect.mouse_filter = Control.MOUSE_FILTER_PASS
 	_texture_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_texture_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_texture_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_texture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	stage_stack.add_child(_texture_rect)
+	_image_scroll.add_child(_texture_rect)
 
 	_text_view = RichTextLabel.new()
 	_text_view.visible = false
@@ -552,9 +649,10 @@ func _build_ui() -> void:
 	_fallback_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_fallback_panel.add_child(_fallback_text)
 
-	var nav_row: HBoxContainer = HBoxContainer.new()
-	nav_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav_row.add_theme_constant_override("separation", 10)
+	var nav_row: HFlowContainer = HFlowContainer.new()
+	nav_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	nav_row.add_theme_constant_override("h_separation", 8)
+	nav_row.add_theme_constant_override("v_separation", 4)
 	center_col.add_child(nav_row)
 
 	_prev_button = Button.new()
@@ -573,6 +671,42 @@ func _build_ui() -> void:
 	_next_button.pressed.connect(_on_next_pressed)
 	nav_row.add_child(_next_button)
 
+	_zoom_box = HBoxContainer.new()
+	_zoom_box.visible = false
+	_zoom_box.add_theme_constant_override("separation", 4)
+	nav_row.add_child(_zoom_box)
+
+	var zoom_out_button: Button = Button.new()
+	zoom_out_button.text = "-"
+	zoom_out_button.pressed.connect(_zoom_by.bind(1.0 / ZOOM_STEP))
+	_zoom_box.add_child(zoom_out_button)
+
+	_zoom_label = Label.new()
+	_zoom_label.text = "100%"
+	_zoom_label.custom_minimum_size = Vector2(48.0, 0.0)
+	_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zoom_box.add_child(_zoom_label)
+
+	var zoom_in_button: Button = Button.new()
+	zoom_in_button.text = "+"
+	zoom_in_button.pressed.connect(_zoom_by.bind(ZOOM_STEP))
+	_zoom_box.add_child(zoom_in_button)
+
+	var fit_width_button: Button = Button.new()
+	fit_width_button.text = "Largura"
+	fit_width_button.pressed.connect(_set_fit_mode.bind(FIT_WIDTH))
+	_zoom_box.add_child(fit_width_button)
+
+	var fit_page_button: Button = Button.new()
+	fit_page_button.text = "Página"
+	fit_page_button.pressed.connect(_set_fit_mode.bind(FIT_PAGE))
+	_zoom_box.add_child(fit_page_button)
+
+	_focus_button = Button.new()
+	_focus_button.text = "Foco"
+	_focus_button.pressed.connect(func() -> void: _set_focus_mode(not _focus_mode))
+	nav_row.add_child(_focus_button)
+
 	# Coluna 3 (Direita): Post-its (anchors) dentro de ScrollContainer leve
 	var right_scroll: ScrollContainer = ScrollContainer.new()
 	right_scroll.name = "AnchorFormScroll"
@@ -581,12 +715,14 @@ func _build_ui() -> void:
 	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_scroll.size_flags_stretch_ratio = 1.2
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	_right_scroll = right_scroll
 	columns.add_child(right_scroll)
 
 	var right_col: VBoxContainer = VBoxContainer.new()
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_col.add_theme_constant_override("separation", 6)
+	right_col.add_theme_constant_override("separation", 3)
 	right_scroll.add_child(right_col)
 
 	var right_title: Label = Label.new()
@@ -594,7 +730,7 @@ func _build_ui() -> void:
 	right_col.add_child(right_title)
 
 	_anchor_list = ItemList.new()
-	_anchor_list.custom_minimum_size = Vector2(0.0, 100.0)
+	_anchor_list.custom_minimum_size = Vector2(0.0, 72.0)
 	_anchor_list.item_selected.connect(_on_anchor_list_selected)
 	right_col.add_child(_anchor_list)
 
@@ -627,7 +763,15 @@ func _build_ui() -> void:
 	right_col.add_child(note_lbl)
 
 	_note_input = TextEdit.new()
-	_note_input.custom_minimum_size = Vector2(0.0, 110.0)
+	_note_input.custom_minimum_size = Vector2(0.0, 84.0)
+	var note_style: StyleBoxFlat = StyleBoxFlat.new()
+	note_style.bg_color = Color(0.13, 0.15, 0.20, 1.0)
+	note_style.border_color = Color(0.45, 0.50, 0.62, 1.0)
+	note_style.set_border_width_all(1)
+	note_style.set_corner_radius_all(3)
+	note_style.set_content_margin_all(4)
+	_note_input.add_theme_stylebox_override("normal", note_style)
+	_note_input.add_theme_stylebox_override("read_only", note_style)
 	_note_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right_col.add_child(_note_input)
 
