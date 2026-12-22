@@ -25,6 +25,9 @@ func _initialize() -> void:
 	var sidecar_suite: TestSidecarAdapter = TestSidecarAdapter.new()
 	_run_suite("TestSidecarAdapter", sidecar_suite.get_tests())
 
+	var preview_suite: TestBookPreview = TestBookPreview.new()
+	_run_suite("TestBookPreview", preview_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

@@ -27,6 +27,8 @@ var _shelves_root: Node3D = null
 var _active_shelves: Array[ShelfBlock] = []
 var _retiring_shelves: Array[ShelfBlock] = []
 var _hovered_shelf: ShelfBlock = null
+var _hovered_book_shelf: ShelfBlock = null
+var _hovered_book_index: int = -1
 
 var _view_mode: String = "none"
 var _current_filter_tag: String = ""
@@ -43,6 +45,7 @@ var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 
 var _hud: DeskHud = null
+var _preview_panel: BookPreviewPanel = null
 var _reader_panel: BookReaderPanel = null
 var _import_panel: ImportDialogPanel = null
 
@@ -58,6 +61,7 @@ func _ready() -> void:
 	add_child(_shelves_root)
 
 	_build_hud()
+	_build_preview_overlay()
 	_build_reader_overlay()
 	_build_import_overlay()
 	_load_initial_catalog()
@@ -92,9 +96,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif _left_pressing:
 				_left_pressing = false
 				if mouse_button.position.distance_to(_left_press_pos) <= CLICK_DRAG_THRESHOLD_PX:
-					var clicked_shelf: ShelfBlock = _pick_shelf_at(mouse_button.position)
-					if clicked_shelf != null:
-						_open_shelf_in_reader(clicked_shelf)
+					var book_hit: Dictionary = _pick_book_at(mouse_button.position)
+					if not book_hit.is_empty():
+						var book_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
+						# TODO(Lote 6.1): passar book_hit["item_index"] / anchor_id para abrir direto no item clicado
+						_open_shelf_in_reader(book_shelf)
+					else:
+						var clicked_shelf: ShelfBlock = _pick_shelf_at(mouse_button.position)
+						if clicked_shelf != null:
+							_open_shelf_in_reader(clicked_shelf)
 	elif event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		if _is_looking:
@@ -290,6 +300,17 @@ func _build_hud() -> void:
 	_hud.collapse_requested.connect(_on_collapse_requested)
 	_hud.open_reader_requested.connect(_on_open_reader_requested)
 	_hud.import_requested.connect(_on_open_import_requested)
+
+
+func _build_preview_overlay() -> void:
+	var preview_layer: CanvasLayer = CanvasLayer.new()
+	preview_layer.name = "PreviewLayer"
+	preview_layer.layer = 8
+	add_child(preview_layer)
+
+	_preview_panel = BookPreviewPanel.new()
+	_preview_panel.name = "BookPreviewPanel"
+	preview_layer.add_child(_preview_panel)
 
 
 func _build_reader_overlay() -> void:
@@ -557,6 +578,50 @@ func _rebuild_active_view_after_mutation() -> ShelfProjection:
 	return null
 
 
+func _pick_book_at(screen_pos: Vector2) -> Dictionary:
+	if _camera == null:
+		return {}
+	var world_3d: World3D = get_world_3d()
+	if world_3d == null:
+		return {}
+
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	query.collision_mask = ShelfBlock.COLLISION_LAYER_BOOK
+
+	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return {}
+
+	var collider_variant: Variant = hit.get("collider", null)
+	if not (collider_variant is StaticBody3D):
+		return {}
+	var body: StaticBody3D = collider_variant as StaticBody3D
+	if not body.has_meta("shelf_block") or not body.has_meta("item_index"):
+		return {}
+
+	var shelf_variant: Variant = body.get_meta("shelf_block")
+	if not (shelf_variant is ShelfBlock):
+		return {}
+	var shelf: ShelfBlock = shelf_variant as ShelfBlock
+	if not is_instance_valid(shelf) or not _active_shelves.has(shelf):
+		return {}
+
+	var item_index: int = int(body.get_meta("item_index"))
+	var item: ShelfItem = shelf.get_book_item(item_index)
+	if item == null:
+		return {}
+
+	return {
+		"shelf": shelf,
+		"item_index": item_index,
+		"item": item,
+	}
+
+
 func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 	if _camera == null:
 		return null
@@ -569,6 +634,7 @@ func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
+	query.collision_mask = ShelfBlock.COLLISION_LAYER_SHELF
 
 	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
 	if hit.is_empty():
@@ -586,19 +652,45 @@ func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 
 
 func _update_hover_at(screen_pos: Vector2) -> void:
-	var hit_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
-	if hit_shelf == _hovered_shelf:
+	var book_hit: Dictionary = _pick_book_at(screen_pos)
+	if not book_hit.is_empty():
+		var hit_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
+		var hit_index: int = int(book_hit["item_index"])
+		var hit_item: ShelfItem = book_hit["item"] as ShelfItem
+
+		if hit_shelf == _hovered_book_shelf and hit_index == _hovered_book_index:
+			return
+
+		_clear_hover_highlight()
+		_hovered_book_shelf = hit_shelf
+		_hovered_book_index = hit_index
+		_hovered_book_shelf.set_book_highlighted(hit_index, true)
+		if _preview_panel != null:
+			_preview_panel.show_preview(hit_item, hit_index, hit_shelf.get_book_count())
 		return
+
+	var shelf_hit: ShelfBlock = _pick_shelf_at(screen_pos)
+	if shelf_hit == _hovered_shelf and _hovered_book_shelf == null:
+		return
+
 	_clear_hover_highlight()
-	if hit_shelf != null and is_instance_valid(hit_shelf):
-		_hovered_shelf = hit_shelf
+	if shelf_hit != null and is_instance_valid(shelf_hit):
+		_hovered_shelf = shelf_hit
 		_hovered_shelf.set_highlighted(true)
 
 
 func _clear_hover_highlight() -> void:
+	if _hovered_book_shelf != null and is_instance_valid(_hovered_book_shelf):
+		_hovered_book_shelf.clear_book_highlights()
+	_hovered_book_shelf = null
+	_hovered_book_index = -1
+
 	if _hovered_shelf != null and is_instance_valid(_hovered_shelf):
 		_hovered_shelf.set_highlighted(false)
 	_hovered_shelf = null
+
+	if _preview_panel != null:
+		_preview_panel.hide_preview(false)
 
 
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:

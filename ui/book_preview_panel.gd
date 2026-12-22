@@ -1,0 +1,334 @@
+class_name BookPreviewPanel
+extends Control
+
+const EXCERPT_MAX_CHARS: int = 160
+const EMPTY_NOTE_TEXT: String = "Sem nota cadastrada."
+const FADE_IN_DURATION_SEC: float = 0.12
+const FADE_OUT_DURATION_SEC: float = 0.10
+
+const FORMAT_LABELS: Dictionary = {
+	"pdf_doc": "PDF",
+	"docx_doc": "DOCX",
+	"xlsx_workbook": "XLSX",
+	"pptx_deck": "PPTX",
+	"notebook_scan": "CADERNO",
+	"notion_table": "NOTION CSV",
+	"notion_zip": "NOTION ZIP",
+	"csv_table": "CSV",
+	"image_folder": "PASTA",
+	"image_file": "IMAGEM",
+	"text_doc": "TEXTO",
+}
+
+var _panel: PanelContainer = null
+var _accent_bar: ColorRect = null
+var _format_label: Label = null
+var _position_label: Label = null
+var _title_label: Label = null
+var _source_locator_label: Label = null
+var _tags_label: Label = null
+var _excerpt_label: Label = null
+var _fade_tween: Tween = null
+var _current_key: String = ""
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_ui()
+	visible = false
+	modulate = Color(1.0, 1.0, 1.0, 0.0)
+
+
+static func build_preview_data(
+	item: ShelfItem,
+	item_index: int = 0,
+	total_items: int = 0
+) -> Dictionary:
+	var title: String = "Sem título"
+	var source_title: String = "Fonte desconhecida"
+	var format_label: String = "ITEM"
+	var locator: String = ""
+	var tags_text: String = "Sem tags"
+	var excerpt: String = EMPTY_NOTE_TEXT
+	var item_position: String = ""
+	var accent_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
+
+	if total_items > 0 and item_index >= 0:
+		item_position = "%d / %d" % [item_index + 1, total_items]
+
+	if item == null:
+		return {
+			"title": title,
+			"source_title": source_title,
+			"format_label": format_label,
+			"locator": locator,
+			"tags_text": tags_text,
+			"excerpt": excerpt,
+			"item_position": item_position,
+			"accent_color": accent_color,
+		}
+
+	accent_color = item.spine_color
+	locator = item.locator.strip_edges()
+
+	if item.source != null:
+		if not item.source.title.strip_edges().is_empty():
+			source_title = item.source.title.strip_edges()
+		elif not item.source.id.strip_edges().is_empty():
+			source_title = item.source.id.strip_edges()
+		format_label = _resolve_format_label(item.source.type)
+	elif not item.source_id.strip_edges().is_empty():
+		source_title = item.source_id.strip_edges()
+
+	if not item.display_title.strip_edges().is_empty():
+		title = item.display_title.strip_edges()
+	elif item.anchor != null and not item.anchor.title.strip_edges().is_empty():
+		title = item.anchor.title.strip_edges()
+	else:
+		title = source_title
+
+	if item.anchor != null:
+		if not item.anchor.tags.is_empty():
+			var formatted_tags: PackedStringArray = PackedStringArray()
+			for tag: String in item.anchor.tags:
+				var clean_tag: String = tag.strip_edges()
+				if not clean_tag.is_empty():
+					formatted_tags.append("#" + clean_tag)
+			if not formatted_tags.is_empty():
+				tags_text = "  ".join(formatted_tags)
+
+		var clean_note: String = _collapse_whitespace(item.anchor.note)
+		if not clean_note.is_empty():
+			excerpt = _truncate_text(clean_note, EXCERPT_MAX_CHARS)
+		elif not item.anchor.meta.is_empty():
+			var meta_summary: String = _build_meta_summary(item.anchor.meta)
+			if not meta_summary.is_empty():
+				excerpt = _truncate_text(meta_summary, EXCERPT_MAX_CHARS)
+
+	return {
+		"title": title,
+		"source_title": source_title,
+		"format_label": format_label,
+		"locator": locator,
+		"tags_text": tags_text,
+		"excerpt": excerpt,
+		"item_position": item_position,
+		"accent_color": accent_color,
+	}
+
+
+func show_preview(item: ShelfItem, item_index: int = 0, total_items: int = 0) -> void:
+	if item == null:
+		hide_preview(false)
+		return
+
+	var data: Dictionary = build_preview_data(item, item_index, total_items)
+	var preview_key: String = "%s|%s|%d|%d" % [item.source_id, item.locator, item_index, total_items]
+	if preview_key != _current_key or not visible:
+		_current_key = preview_key
+		_apply_preview_data(data)
+
+	_kill_fade_tween()
+	visible = true
+	var tween: Tween = create_tween()
+	_fade_tween = tween
+	tween.tween_property(self, "modulate:a", 1.0, FADE_IN_DURATION_SEC)
+
+
+func hide_preview(immediate: bool = false) -> void:
+	_current_key = ""
+	_kill_fade_tween()
+	if immediate:
+		modulate.a = 0.0
+		visible = false
+		return
+	if not visible:
+		return
+
+	var tween: Tween = create_tween()
+	_fade_tween = tween
+	tween.tween_property(self, "modulate:a", 0.0, FADE_OUT_DURATION_SEC)
+	tween.tween_callback(_on_fade_out_finished)
+
+
+func _on_fade_out_finished() -> void:
+	visible = false
+
+
+func _kill_fade_tween() -> void:
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+	_fade_tween = null
+
+
+func _apply_preview_data(data: Dictionary) -> void:
+	if _panel == null:
+		return
+
+	var accent: Color = data.get("accent_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
+	_accent_bar.color = accent
+	_format_label.text = str(data.get("format_label", "ITEM"))
+	_position_label.text = str(data.get("item_position", ""))
+	_title_label.text = str(data.get("title", "Sem título"))
+
+	var src_text: String = str(data.get("source_title", ""))
+	var loc_text: String = str(data.get("locator", ""))
+	if not loc_text.is_empty():
+		_source_locator_label.text = "%s · %s" % [src_text, loc_text]
+	else:
+		_source_locator_label.text = src_text
+
+	_tags_label.text = str(data.get("tags_text", "Sem tags"))
+	_excerpt_label.text = str(data.get("excerpt", EMPTY_NOTE_TEXT))
+
+
+func _build_ui() -> void:
+	_panel = PanelContainer.new()
+	_panel.name = "PreviewCard"
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel.clip_contents = true
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0.032, 0.036, 0.044, 0.90)
+	style.border_color = Color(0.32, 0.34, 0.38, 0.85)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 0
+	style.content_margin_right = 14
+	style.content_margin_top = 12
+	style.content_margin_bottom = 12
+	_panel.add_theme_stylebox_override("panel", style)
+	add_child(_panel)
+
+	# Âncoras e offsets aplicados após add_child para posicionamento estável no canto direito
+	_panel.anchor_left = 1.0
+	_panel.anchor_right = 1.0
+	_panel.anchor_top = 0.5
+	_panel.anchor_bottom = 0.5
+	_panel.offset_left = -336.0
+	_panel.offset_right = -20.0
+	_panel.offset_top = -140.0
+	_panel.offset_bottom = 140.0
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	_panel.add_child(row)
+
+	_accent_bar = ColorRect.new()
+	_accent_bar.name = "AccentBar"
+	_accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_accent_bar.custom_minimum_size = Vector2(4.0, 0.0)
+	_accent_bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_accent_bar.color = SourceRecord.DEFAULT_SPINE_COLOR
+	row.add_child(_accent_bar)
+
+	var content: VBoxContainer = VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 6)
+	row.add_child(content)
+
+	var top_meta: HBoxContainer = HBoxContainer.new()
+	top_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(top_meta)
+
+	_format_label = Label.new()
+	_format_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_format_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_format_label.add_theme_font_size_override("font_size", 11)
+	_format_label.add_theme_color_override("font_color", Color(0.68, 0.70, 0.74, 1.0))
+	top_meta.add_child(_format_label)
+
+	_position_label = Label.new()
+	_position_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_position_label.add_theme_font_size_override("font_size", 11)
+	_position_label.add_theme_color_override("font_color", Color(0.60, 0.62, 0.66, 1.0))
+	top_meta.add_child(_position_label)
+
+	_title_label = Label.new()
+	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title_label.add_theme_font_size_override("font_size", 16)
+	_title_label.add_theme_color_override("font_color", Color(0.93, 0.91, 0.87, 1.0))
+	content.add_child(_title_label)
+
+	_source_locator_label = Label.new()
+	_source_locator_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_source_locator_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_source_locator_label.add_theme_font_size_override("font_size", 12)
+	_source_locator_label.add_theme_color_override("font_color", Color(0.64, 0.66, 0.71, 1.0))
+	content.add_child(_source_locator_label)
+
+	_tags_label = Label.new()
+	_tags_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tags_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tags_label.add_theme_font_size_override("font_size", 12)
+	_tags_label.add_theme_color_override("font_color", Color(0.84, 0.72, 0.50, 1.0))
+	content.add_child(_tags_label)
+
+	var divider: ColorRect = ColorRect.new()
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	divider.custom_minimum_size = Vector2(0.0, 1.0)
+	divider.color = Color(0.24, 0.26, 0.30, 0.8)
+	content.add_child(divider)
+
+	_excerpt_label = Label.new()
+	_excerpt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_excerpt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_excerpt_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_excerpt_label.add_theme_font_size_override("font_size", 13)
+	_excerpt_label.add_theme_color_override("font_color", Color(0.80, 0.81, 0.84, 1.0))
+	content.add_child(_excerpt_label)
+
+
+static func _resolve_format_label(raw_type: String) -> String:
+	var key: String = raw_type.strip_edges().to_lower()
+	if key.is_empty():
+		return "ITEM"
+	if FORMAT_LABELS.has(key):
+		return str(FORMAT_LABELS[key])
+	return key.to_upper()
+
+
+static func _collapse_whitespace(raw_text: String) -> String:
+	var normalized: String = raw_text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+	var parts: PackedStringArray = normalized.split(" ", false)
+	return " ".join(parts).strip_edges()
+
+
+static func _truncate_text(text: String, max_chars: int) -> String:
+	if max_chars <= 0 or text.length() <= max_chars:
+		return text
+	if max_chars <= 3:
+		return text.substr(0, max_chars)
+	return text.substr(0, max_chars - 3).strip_edges() + "..."
+
+
+static func _build_meta_summary(meta: Dictionary) -> String:
+	var keys: Array = meta.keys()
+	keys.sort()
+	var pairs: PackedStringArray = PackedStringArray()
+	for raw_key: Variant in keys:
+		var key_str: String = str(raw_key).strip_edges()
+		if key_str.is_empty():
+			continue
+		var val: Variant = meta[raw_key]
+		var val_str: String = ""
+		if val is Array:
+			var arr_parts: PackedStringArray = PackedStringArray()
+			for entry: Variant in (val as Array):
+				arr_parts.append(str(entry))
+			val_str = ", ".join(arr_parts)
+		elif val is bool:
+			val_str = "sim" if (val as bool) else "não"
+		else:
+			val_str = _collapse_whitespace(str(val))
+		if not val_str.is_empty():
+			pairs.append("%s: %s" % [key_str, val_str])
+		if pairs.size() >= 4:
+			break
+	return " · ".join(pairs)

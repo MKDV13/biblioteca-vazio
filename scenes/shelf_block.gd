@@ -1,6 +1,9 @@
 class_name ShelfBlock
 extends Node3D
 
+const COLLISION_LAYER_SHELF: int = 1
+const COLLISION_LAYER_BOOK: int = 2
+
 const SHELF_WIDTH: float = 1.9
 const SHELF_HEIGHT: float = 2.4
 const SHELF_DEPTH: float = 0.42
@@ -14,6 +17,8 @@ const MAX_BOOKS_PER_LEVEL: int = 12
 const BOOK_BASE_WIDTH: float = 0.11
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
+const BOOK_HOVER_PULL_Z: float = 0.055
+const BOOK_HOVER_TWEEN_SEC: float = 0.12
 
 const FRAME_COLOR_NORMAL: Color = Color(0.11, 0.12, 0.14, 1.0)
 const FRAME_COLOR_HIGHLIGHT: Color = Color(0.22, 0.20, 0.17, 1.0)
@@ -23,11 +28,12 @@ const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.90, 0.66, 1.0)
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
 var _frame_material: StandardMaterial3D = null
-var _books_material: StandardMaterial3D = null
-var _books_multimesh_node: MultiMeshInstance3D = null
 var _header_label: Label3D = null
 var _hitbox_shape: CollisionShape3D = null
+var _books_root: Node3D = null
+var _book_entries: Array[Dictionary] = []
 var _is_highlighted: bool = false
+var _hovered_book_index: int = -1
 
 
 func configure(p_projection: ShelfProjection) -> void:
@@ -41,6 +47,30 @@ func get_projection() -> ShelfProjection:
 	return projection
 
 
+func get_book_count() -> int:
+	return _book_entries.size()
+
+
+func get_book_item(item_index: int) -> ShelfItem:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return null
+	var entry: Dictionary = _book_entries[item_index]
+	var item_variant: Variant = entry.get("item", null)
+	if item_variant is ShelfItem:
+		return item_variant as ShelfItem
+	return null
+
+
+func get_book_node(item_index: int) -> StaticBody3D:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return null
+	var entry: Dictionary = _book_entries[item_index]
+	var body_variant: Variant = entry.get("body", null)
+	if body_variant is StaticBody3D and is_instance_valid(body_variant):
+		return body_variant as StaticBody3D
+	return null
+
+
 func set_highlighted(enabled: bool) -> void:
 	if _is_highlighted == enabled:
 		return
@@ -51,14 +81,31 @@ func set_highlighted(enabled: bool) -> void:
 		_header_label.modulate = LABEL_COLOR_HIGHLIGHT if enabled else LABEL_COLOR_NORMAL
 
 
+func set_book_highlighted(item_index: int, enabled: bool) -> void:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return
+	if enabled and _hovered_book_index != -1 and _hovered_book_index != item_index:
+		_apply_book_hover_state(_hovered_book_index, false)
+	_apply_book_hover_state(item_index, enabled)
+	if enabled:
+		_hovered_book_index = item_index
+	elif _hovered_book_index == item_index:
+		_hovered_book_index = -1
+
+
+func clear_book_highlights() -> void:
+	if _hovered_book_index != -1:
+		_apply_book_hover_state(_hovered_book_index, false)
+		_hovered_book_index = -1
+
+
 func get_hidden_y() -> float:
 	return HIDDEN_Y_OFFSET
 
 
 func rise_to(target_y: float = 0.0, delay_sec: float = 0.0) -> void:
 	_kill_active_tween()
-	if _hitbox_shape != null:
-		_hitbox_shape.disabled = false
+	_set_all_colliders_disabled(false)
 	var tween: Tween = create_tween()
 	_active_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
@@ -70,9 +117,9 @@ func rise_to(target_y: float = 0.0, delay_sec: float = 0.0) -> void:
 
 func sink_and_free(delay_sec: float = 0.0) -> void:
 	_kill_active_tween()
+	clear_book_highlights()
 	set_highlighted(false)
-	if _hitbox_shape != null:
-		_hitbox_shape.disabled = true
+	_set_all_colliders_disabled(true)
 	var tween: Tween = create_tween()
 	_active_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
@@ -85,8 +132,8 @@ func sink_and_free(delay_sec: float = 0.0) -> void:
 
 func cancel_and_free_immediately() -> void:
 	_kill_active_tween()
-	if _hitbox_shape != null:
-		_hitbox_shape.disabled = true
+	_kill_all_book_tweens()
+	_set_all_colliders_disabled(true)
 	queue_free()
 
 
@@ -96,7 +143,65 @@ func _kill_active_tween() -> void:
 	_active_tween = null
 
 
+func _kill_all_book_tweens() -> void:
+	for entry: Dictionary in _book_entries:
+		var tween_variant: Variant = entry.get("tween", null)
+		if tween_variant is Tween:
+			var book_tween: Tween = tween_variant as Tween
+			if book_tween.is_valid():
+				book_tween.kill()
+		entry["tween"] = null
+
+
+func _set_all_colliders_disabled(disabled: bool) -> void:
+	if _hitbox_shape != null and is_instance_valid(_hitbox_shape):
+		_hitbox_shape.disabled = disabled
+	for entry: Dictionary in _book_entries:
+		var shape_variant: Variant = entry.get("shape", null)
+		if shape_variant is CollisionShape3D and is_instance_valid(shape_variant):
+			(shape_variant as CollisionShape3D).disabled = disabled
+
+
+func _apply_book_hover_state(item_index: int, enabled: bool) -> void:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return
+	var entry: Dictionary = _book_entries[item_index]
+	var body_variant: Variant = entry.get("body", null)
+	var mat_variant: Variant = entry.get("material", null)
+	if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
+		return
+
+	var body: StaticBody3D = body_variant as StaticBody3D
+	var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+	var target_z: float = base_pos.z - BOOK_HOVER_PULL_Z if enabled else base_pos.z
+
+	var prev_tween_variant: Variant = entry.get("tween", null)
+	if prev_tween_variant is Tween:
+		var prev_tween: Tween = prev_tween_variant as Tween
+		if prev_tween.is_valid():
+			prev_tween.kill()
+
+	var tween: Tween = create_tween()
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(body, "position:z", target_z, BOOK_HOVER_TWEEN_SEC)
+	entry["tween"] = tween
+
+	if mat_variant is StandardMaterial3D:
+		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
+		var base_color: Color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
+		var hover_color: Color = entry.get("hover_color", base_color) as Color
+		mat.albedo_color = hover_color if enabled else base_color
+		mat.emission_enabled = enabled
+		if enabled:
+			mat.emission = hover_color
+			mat.emission_energy_multiplier = 0.22
+
+
 func _build_visuals() -> void:
+	_kill_all_book_tweens()
+	_book_entries.clear()
+	_hovered_book_index = -1
 	for child: Node in get_children():
 		child.queue_free()
 	_is_highlighted = false
@@ -105,13 +210,8 @@ func _build_visuals() -> void:
 	_frame_material.albedo_color = FRAME_COLOR_NORMAL
 	_frame_material.roughness = 0.9
 
-	_books_material = StandardMaterial3D.new()
-	_books_material.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
-	_books_material.roughness = 0.78
-	_books_material.vertex_color_use_as_albedo = true
-
 	_build_frame()
-	_build_books_multimesh()
+	_build_individual_books()
 	_build_header_label()
 	_build_hitbox()
 
@@ -179,17 +279,10 @@ func _add_frame_box(parent: Node3D, box_name: String, size: Vector3, pos: Vector
 	parent.add_child(mesh_instance)
 
 
-func _build_books_multimesh() -> void:
-	_books_multimesh_node = MultiMeshInstance3D.new()
-	_books_multimesh_node.name = "BooksMultiMesh"
-
-	var book_mesh: BoxMesh = BoxMesh.new()
-	book_mesh.size = Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)
-
-	var multimesh: MultiMesh = MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_colors = true
-	multimesh.mesh = book_mesh
+func _build_individual_books() -> void:
+	_books_root = Node3D.new()
+	_books_root.name = "BooksRoot"
+	add_child(_books_root)
 
 	var items: Array[ShelfItem] = []
 	if projection != null:
@@ -197,7 +290,6 @@ func _build_books_multimesh() -> void:
 
 	var max_slots: int = SHELF_LEVEL_COUNT * MAX_BOOKS_PER_LEVEL
 	var visible_count: int = mini(items.size(), max_slots)
-	multimesh.instance_count = visible_count
 
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0 - 0.14
 	var x_start: float = -inner_width * 0.5 + BOOK_BASE_WIDTH * 0.5
@@ -212,22 +304,71 @@ func _build_books_multimesh() -> void:
 
 		var height_factor: float = 0.88 + float((idx * 7) % 5) * 0.055
 		var width_factor: float = 0.85 + float((idx * 3) % 4) * 0.08
-		var book_height: float = BOOK_BASE_HEIGHT * height_factor
+		var book_size: Vector3 = Vector3(
+			BOOK_BASE_WIDTH * width_factor,
+			BOOK_BASE_HEIGHT * height_factor,
+			BOOK_BASE_DEPTH
+		)
 
 		var surface_y: float = _get_level_surface_y(level)
-		var pos_x: float = x_start + float(col) * x_step
-		var pos_y: float = surface_y + book_height * 0.5
-		var pos_z: float = -0.02
+		var base_pos: Vector3 = Vector3(
+			x_start + float(col) * x_step,
+			surface_y + book_size.y * 0.5,
+			-0.02
+		)
 
-		var book_basis: Basis = Basis.IDENTITY.scaled(Vector3(width_factor, height_factor, 1.0))
-		var book_transform: Transform3D = Transform3D(book_basis, Vector3(pos_x, pos_y, pos_z))
+		var book_body: StaticBody3D = StaticBody3D.new()
+		book_body.name = "Book_%02d" % idx
+		book_body.position = base_pos
+		book_body.collision_layer = COLLISION_LAYER_BOOK
+		book_body.collision_mask = 0
 
-		multimesh.set_instance_transform(idx, book_transform)
-		multimesh.set_instance_color(idx, item.spine_color)
+		var anchor_id: String = item.anchor.id if item.anchor != null else ""
+		book_body.set_meta("shelf_block", self)
+		book_body.set_meta("item_index", idx)
+		book_body.set_meta("source_id", item.source_id)
+		book_body.set_meta("anchor_id", anchor_id)
 
-	_books_multimesh_node.multimesh = multimesh
-	_books_multimesh_node.material_override = _books_material
-	add_child(_books_multimesh_node)
+		var base_color: Color = _mood_darken_spine_color(item.spine_color)
+		var hover_color: Color = base_color.lightened(0.24)
+
+		var book_mat: StandardMaterial3D = StandardMaterial3D.new()
+		book_mat.albedo_color = base_color
+		book_mat.roughness = 0.80
+
+		var mesh_node: MeshInstance3D = MeshInstance3D.new()
+		mesh_node.name = "SpineMesh"
+		var box_mesh: BoxMesh = BoxMesh.new()
+		box_mesh.size = book_size
+		mesh_node.mesh = box_mesh
+		mesh_node.material_override = book_mat
+		book_body.add_child(mesh_node)
+
+		var shape_node: CollisionShape3D = CollisionShape3D.new()
+		shape_node.name = "BookCollider"
+		var box_shape: BoxShape3D = BoxShape3D.new()
+		box_shape.size = book_size
+		shape_node.shape = box_shape
+		book_body.add_child(shape_node)
+
+		_books_root.add_child(book_body)
+		_book_entries.append({
+			"body": book_body,
+			"mesh": mesh_node,
+			"material": book_mat,
+			"shape": shape_node,
+			"item": item,
+			"item_index": idx,
+			"base_pos": base_pos,
+			"base_color": base_color,
+			"hover_color": hover_color,
+			"tween": null,
+		})
+
+
+func _mood_darken_spine_color(raw_color: Color) -> Color:
+	var muted: Color = raw_color.lerp(Color(0.16, 0.16, 0.18, 1.0), 0.28)
+	return muted.darkened(0.18)
 
 
 func _build_header_label() -> void:
@@ -254,6 +395,8 @@ func _build_header_label() -> void:
 func _build_hitbox() -> void:
 	var body: StaticBody3D = StaticBody3D.new()
 	body.name = "ShelfHitbox"
+	body.collision_layer = COLLISION_LAYER_SHELF
+	body.collision_mask = 0
 	add_child(body)
 
 	var shape_node: CollisionShape3D = CollisionShape3D.new()
