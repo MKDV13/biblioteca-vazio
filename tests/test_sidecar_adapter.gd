@@ -4,6 +4,7 @@ extends RefCounted
 const TMP_DOCX_PATH: String = "user://test_lote4_sample.docx"
 const TMP_XLSX_PATH: String = "user://test_lote4_workbook.xlsx"
 const TMP_LEGACY_DOC_PATH: String = "user://test_lote4_legacy.doc"
+const TMP_BLANK_PDF_PATH: String = "user://test_lote5_blank.pdf"
 
 
 func get_tests() -> Array[Dictionary]:
@@ -12,6 +13,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_on_demand_read_xlsx_and_cache_cap", "callable": Callable(self, "test_on_demand_read_xlsx_and_cache_cap")},
 		{"name": "test_rejects_legacy_doc_format", "callable": Callable(self, "test_rejects_legacy_doc_format")},
 		{"name": "test_missing_python_and_missing_file_fail_cleanly", "callable": Callable(self, "test_missing_python_and_missing_file_fail_cleanly")},
+		{"name": "test_render_blank_pdf_on_demand_image_and_cleanup", "callable": Callable(self, "test_render_blank_pdf_on_demand_image_and_cleanup")},
 	]
 
 
@@ -201,3 +203,81 @@ func test_missing_python_and_missing_file_fail_cleanly() -> bool:
 		user_dir.list_dir_end()
 
 	return true
+
+
+func test_render_blank_pdf_on_demand_image_and_cleanup() -> bool:
+	var snapshot: CatalogSnapshot = _load_sample()
+	if snapshot == null:
+		return false
+
+	var py_code: String = (
+		"import sys; from pypdf import PdfWriter; "
+		+ "w = PdfWriter(); "
+		+ "[w.add_blank_page(width=595, height=842) for _ in range(4)]; "
+		+ "f = open(sys.argv[1], 'wb'); w.write(f); f.close()"
+	)
+	if not _run_python_helper(py_code, TMP_BLANK_PDF_PATH):
+		return false
+
+	var passed: bool = true
+	var imported: ImportResult = CatalogImporter.import_path(snapshot, TMP_BLANK_PDF_PATH, "PDF Escaneado Teste")
+	if not imported.ok or imported.snapshot == null or imported.added_anchors != 4:
+		printerr("  Importação de PDF em branco falhou: %s (%s)" % [imported.error_code, imported.error_message])
+		passed = false
+
+	if passed:
+		var pdf_src: SourceRecord = AdapterUtils.find_source_by_path(imported.snapshot, TMP_BLANK_PDF_PATH)
+		var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+
+		# Modo padrão (auto): página sem texto deve renderizar automaticamente como imagem
+		var auto_res: MediaLoadResult = loader.load_item(pdf_src, "page:1")
+		if not auto_res.ok or auto_res.kind != "image" or auto_res.image == null:
+			printerr("  Esperado fallback automático para imagem em page:1, obtido ok=%s kind=%s code=%s" % [str(auto_res.ok), auto_res.kind, auto_res.error_code])
+			passed = false
+		elif auto_res.image.get_width() <= 0 or auto_res.image.get_height() <= 0:
+			printerr("  Imagem renderizada com dimensões inválidas.")
+			passed = false
+
+		# Alternância explícita para texto na mesma página deve retornar kind == "text"
+		if passed:
+			var txt_res: MediaLoadResult = loader.load_item(pdf_src, "page:1", false, false)
+			if not txt_res.ok or txt_res.kind != "text":
+				printerr("  Alternância explícita para texto falhou: ok=%s kind=%s" % [str(txt_res.ok), txt_res.kind])
+				passed = false
+
+		# Carrega páginas adicionais em modo imagem para validar teto de cache <= 3
+		if passed:
+			for page_num: int in [2, 3, 4]:
+				var page_res: MediaLoadResult = loader.load_item(pdf_src, "page:%d" % page_num, true)
+				if not page_res.ok or page_res.kind != "image" or page_res.image == null:
+					printerr("  Renderização sob demanda falhou em page:%d (%s)" % [page_num, page_res.error_code])
+					passed = false
+					break
+				if loader.get_cache_size() > OnDemandMediaLoader.MAX_CACHE_ENTRIES:
+					printerr("  Cache excedeu o limite %d: %d" % [OnDemandMediaLoader.MAX_CACHE_ENTRIES, loader.get_cache_size()])
+					passed = false
+					break
+
+		loader.clear_cache()
+		if passed and loader.get_cache_size() != 0:
+			printerr("  clear_cache() deveria zerar o cache após renderização PDF.")
+			passed = false
+
+	# Confirma que nenhum PNG ou JSON temporário sobrou em user://
+	var user_dir: DirAccess = DirAccess.open("user://")
+	if user_dir != null and user_dir.list_dir_begin() == OK:
+		while true:
+			var entry: String = user_dir.get_next()
+			if entry.is_empty():
+				break
+			if (entry.begins_with("tmp_pdf_page_") and entry.ends_with(".png")) or (entry.begins_with("sidecar_tmp_") and entry.ends_with(".json")):
+				printerr("  Arquivo temporário não foi removido em user://: %s" % entry)
+				passed = false
+				break
+		user_dir.list_dir_end()
+
+	if not _remove_file(TMP_BLANK_PDF_PATH):
+		printerr("  Falha ao remover %s" % TMP_BLANK_PDF_PATH)
+		passed = false
+
+	return passed

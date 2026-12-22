@@ -4,6 +4,7 @@ extends RefCounted
 const VENV_PYTHON_RES_PATH: String = "res://sidecar/.venv/Scripts/python.exe"
 const SIDECAR_SCRIPT_RES_PATH: String = "res://sidecar/extract_doc.py"
 const DEFAULT_MAX_CHARS: int = 12000
+const DEFAULT_RENDER_MAX_SIDE: int = 1600
 
 
 static func resolve_python_executable(python_override: String = "") -> String:
@@ -60,6 +61,41 @@ static func read(
 		clean_locator,
 		"--max-chars",
 		str(maxi(max_chars, 1)),
+	])
+	return _run_sidecar(sub_args, python_override)
+
+
+static func render_pdf_page(
+	file_path: String,
+	locator: String,
+	out_png_path: String,
+	max_side: int = DEFAULT_RENDER_MAX_SIDE,
+	python_override: String = ""
+) -> Dictionary:
+	var clean_path: String = AdapterUtils.normalize_slashes(file_path)
+	if clean_path.is_empty():
+		return _make_error("EMPTY_PATH", "Caminho do arquivo PDF vazio.")
+
+	var clean_locator: String = locator.strip_edges()
+	if clean_locator.is_empty():
+		return _make_error("LOCATOR_NOT_FOUND", "Locator vazio para renderização no sidecar.")
+
+	var clean_out_png: String = out_png_path.strip_edges()
+	if clean_out_png.is_empty():
+		return _make_error("INVALID_OUTPUT_PATH", "Caminho de saída PNG vazio.")
+
+	var fs_doc_path: String = AdapterUtils.to_filesystem_path(clean_path)
+	var fs_out_png: String = AdapterUtils.to_filesystem_path(clean_out_png)
+	var sub_args: PackedStringArray = PackedStringArray([
+		"render",
+		"--path",
+		fs_doc_path,
+		"--locator",
+		clean_locator,
+		"--out-png",
+		fs_out_png,
+		"--max-side",
+		str(maxi(max_side, 64)),
 	])
 	return _run_sidecar(sub_args, python_override)
 

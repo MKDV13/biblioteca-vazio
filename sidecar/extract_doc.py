@@ -13,6 +13,9 @@ MAX_SHEET_ROWS = 500
 MAX_SLIDES = 500
 PREVIEW_MAX_CHARS = 160
 FALLBACK_BLOCKS_PER_SECTION = 8
+DEFAULT_RENDER_MAX_SIDE = 1600
+MIN_RENDER_MAX_SIDE = 64
+MAX_RENDER_SCALE = 2.5
 
 FORMAT_INFO: dict[str, tuple[str, str]] = {
     ".pdf": ("pdf", "page"),
@@ -134,7 +137,7 @@ def _parse_positive_index(locator: str, prefix: str, fmt: str, locator_kind: str
     return index
 
 
-# --- PDF (pypdf) ---
+# --- PDF (pypdf + pypdfium2) ---
 
 
 def _import_pypdf() -> Any:
@@ -243,12 +246,15 @@ def _read_pdf(file_path: Path, locator: str, max_chars: int) -> dict[str, Any]:
             locator_kind="page",
         ) from exc
 
-    meta: dict[str, Any] = {"page": page_num, "total_pages": total_pages}
+    meta: dict[str, Any] = {
+        "page": page_num,
+        "total_pages": total_pages,
+        "empty_scanned_page": not bool(raw_text),
+    }
     if not raw_text:
         warnings.append(
             f"EMPTY_SCANNED_PAGE: página {page_num} sem texto extraível (possível página escaneada sem OCR)."
         )
-        meta["empty_scanned_page"] = True
 
     content, truncated = _apply_max_chars(raw_text, max_chars)
     payload = _base_payload(
@@ -265,6 +271,160 @@ def _read_pdf(file_path: Path, locator: str, max_chars: int) -> dict[str, Any]:
             "content": content,
             "truncated": truncated,
             "meta": meta,
+        }
+    )
+    return payload
+
+
+def _import_pdf_render_deps() -> tuple[Any, Any]:
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise SidecarError(
+            "MISSING_DEPENDENCY",
+            "Dependência Python ausente: pypdfium2. Instale via sidecar/requirements.txt.",
+            fmt="pdf",
+            locator_kind="page",
+        ) from exc
+
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise SidecarError(
+            "MISSING_DEPENDENCY",
+            "Dependência Python ausente: Pillow. Instale via sidecar/requirements.txt.",
+            fmt="pdf",
+            locator_kind="page",
+        ) from exc
+
+    return pdfium, Image
+
+
+def _render_pdf(
+    file_path: Path,
+    locator: str,
+    out_png: Path,
+    max_side: int = DEFAULT_RENDER_MAX_SIDE,
+) -> dict[str, Any]:
+    ext = file_path.suffix.lower()
+    if ext != ".pdf":
+        label = ext if ext else "(sem extensão)"
+        raise SidecarError(
+            "UNSUPPORTED_FORMAT",
+            f"Renderização em imagem suporta apenas .pdf, recebido '{label}'.",
+        )
+    if not file_path.exists() or not file_path.is_file():
+        raise SidecarError(
+            "FILE_NOT_FOUND",
+            f"Arquivo PDF não encontrado: {file_path}",
+            fmt="pdf",
+            locator_kind="page",
+        )
+
+    page_num = _parse_positive_index(locator, "page", "pdf", "page")
+    if not str(out_png).strip():
+        raise SidecarError(
+            "INVALID_OUTPUT_PATH",
+            "Caminho --out-png vazio.",
+            fmt="pdf",
+            locator_kind="page",
+        )
+
+    try:
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise SidecarError(
+            "INVALID_OUTPUT_PATH",
+            f"Diretório de saída inválido para PNG '{out_png}': {exc}",
+            fmt="pdf",
+            locator_kind="page",
+        ) from exc
+
+    pdfium, _ = _import_pdf_render_deps()
+    pdf_doc: Any = None
+    page: Any = None
+    bitmap: Any = None
+    pil_img: Any = None
+
+    try:
+        try:
+            pdf_doc = pdfium.PdfDocument(str(file_path))
+        except pdfium.PdfiumError as exc:
+            if "password" in str(exc).lower():
+                raise SidecarError(
+                    "ENCRYPTED_PDF",
+                    f"PDF protegido por senha/criptografia não suportado: {file_path.name}",
+                    fmt="pdf",
+                    locator_kind="page",
+                ) from exc
+            raise SidecarError(
+                "PARSE_ERROR",
+                f"Falha ao abrir PDF '{file_path.name}' para renderização: {exc}",
+                fmt="pdf",
+                locator_kind="page",
+            ) from exc
+        except (OSError, ValueError) as exc:
+            raise SidecarError(
+                "PARSE_ERROR",
+                f"Falha ao abrir PDF '{file_path.name}' para renderização: {exc}",
+                fmt="pdf",
+                locator_kind="page",
+            ) from exc
+
+        total_pages = len(pdf_doc)
+        if page_num > total_pages:
+            raise SidecarError(
+                "LOCATOR_NOT_FOUND",
+                f"Página {page_num} inexistente (documento possui {total_pages} páginas).",
+                fmt="pdf",
+                locator_kind="page",
+            )
+
+        try:
+            page = pdf_doc[page_num - 1]
+            width_pt, height_pt = page.get_size()
+            max_dim_pt = max(float(width_pt), float(height_pt), 1.0)
+            safe_max_side = max(int(max_side), MIN_RENDER_MAX_SIDE)
+            scale = min(float(safe_max_side) / max_dim_pt, MAX_RENDER_SCALE)
+
+            bitmap = page.render(scale=scale, rotation=0)
+            pil_img = bitmap.to_pil()
+            if pil_img.width > safe_max_side or pil_img.height > safe_max_side:
+                pil_img.thumbnail((safe_max_side, safe_max_side))
+
+            pil_img.save(str(out_png), format="PNG")
+            out_width, out_height = pil_img.size
+        except (pdfium.PdfiumError, OSError, ValueError) as exc:
+            raise SidecarError(
+                "PARSE_ERROR",
+                f"Falha ao renderizar página {page_num} de '{file_path.name}': {exc}",
+                fmt="pdf",
+                locator_kind="page",
+            ) from exc
+    finally:
+        if pil_img is not None:
+            pil_img.close()
+        if bitmap is not None:
+            bitmap.close()
+        if page is not None:
+            page.close()
+        if pdf_doc is not None:
+            pdf_doc.close()
+
+    payload = _base_payload(
+        ok=True,
+        fmt="pdf",
+        title=f"Página {page_num}",
+        locator_kind="page",
+        item_count=total_pages,
+        warnings=[],
+    )
+    payload.update(
+        {
+            "locator": f"page:{page_num}",
+            "png_path": str(out_png),
+            "width": int(out_width),
+            "height": int(out_height),
         }
     )
     return payload
@@ -835,6 +995,38 @@ def run_read(path_str: str, locator: str, max_chars: int = 12000) -> dict[str, A
         return payload
 
 
+def run_render(
+    path_str: str,
+    locator: str,
+    out_png_str: str,
+    max_side: int = DEFAULT_RENDER_MAX_SIDE,
+) -> dict[str, Any]:
+    file_path = Path(path_str)
+    out_png = Path(out_png_str)
+    try:
+        return _render_pdf(file_path, locator, out_png, max_side)
+    except SidecarError as err:
+        payload = _base_payload(
+            ok=False,
+            error_code=err.error_code,
+            error_message=err.error_message,
+            fmt=err.fmt or "pdf",
+            title=file_path.stem,
+            locator_kind=err.locator_kind or "page",
+            item_count=0,
+            warnings=err.warnings,
+        )
+        payload.update(
+            {
+                "locator": locator,
+                "png_path": str(out_png),
+                "width": 0,
+                "height": 0,
+            }
+        )
+        return payload
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="extract_doc.py",
@@ -856,6 +1048,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Limite máximo de caracteres no retorno (padrão: 12000).",
     )
     read_parser.add_argument("--out", default="", help="Arquivo JSON UTF-8 de saída.")
+
+    render_parser = subparsers.add_parser(
+        "render",
+        help="Renderiza uma página de PDF em PNG sob demanda.",
+    )
+    render_parser.add_argument("--path", required=True, help="Caminho do arquivo PDF.")
+    render_parser.add_argument("--locator", required=True, help="Locator de página (ex.: page:1).")
+    render_parser.add_argument("--out-png", required=True, help="Caminho de saída do PNG.")
+    render_parser.add_argument(
+        "--max-side",
+        type=int,
+        default=DEFAULT_RENDER_MAX_SIDE,
+        help=f"Maior lado máximo em pixels (padrão: {DEFAULT_RENDER_MAX_SIDE}).",
+    )
+    render_parser.add_argument("--out", default="", help="Arquivo JSON UTF-8 de saída.")
 
     return parser
 
@@ -880,6 +1087,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = run_inspect(args.path)
     elif args.command == "read":
         payload = run_read(args.path, args.locator, args.max_chars)
+    elif args.command == "render":
+        payload = run_render(args.path, args.locator, args.out_png, args.max_side)
     else:
         parser.error(f"Comando desconhecido: {args.command}")
         return 2

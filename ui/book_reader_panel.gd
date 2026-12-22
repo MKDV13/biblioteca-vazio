@@ -21,17 +21,20 @@ var _current_item_index: int = -1
 var _matching_anchors: Array[AnchorRecord] = []
 var _editing_anchor_id: String = ""
 var _current_texture: ImageTexture = null
+var _current_pdf_showing_image: bool = false
 
 var _header_title_label: Label = null
 var _close_button: Button = null
 var _item_list: ItemList = null
 
 var _viewer_header_label: Label = null
+var _media_notice_label: Label = null
 var _texture_rect: TextureRect = null
 var _text_view: RichTextLabel = null
 var _fallback_panel: PanelContainer = null
 var _fallback_text: RichTextLabel = null
 var _prev_button: Button = null
+var _pdf_mode_button: Button = null
 var _next_button: Button = null
 
 var _anchor_list: ItemList = null
@@ -48,7 +51,7 @@ var _feedback_label: Label = null
 func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
 
 
@@ -61,6 +64,7 @@ func open_projection(
 	_snapshot = snapshot
 	_current_item_index = -1
 	_editing_anchor_id = ""
+	_current_pdf_showing_image = false
 	visible = true
 	_refresh_projection_view(initial_index, "")
 	show_feedback("", false)
@@ -107,6 +111,7 @@ func close_reader() -> void:
 	_matching_anchors.clear()
 	_current_item_index = -1
 	_editing_anchor_id = ""
+	_current_pdf_showing_image = false
 	closed.emit()
 
 
@@ -130,7 +135,7 @@ func _refresh_projection_view(requested_index: int, preferred_anchor_id: String)
 
 	for item: ShelfItem in _projection.items:
 		var source_title: String = item.source.title if item.source != null else item.source_id
-		var entry_label: String = "%s\n%s · %s" % [item.display_title, source_title, item.locator]
+		var entry_label: String = "%s — %s\n%s" % [item.display_title, source_title, item.locator]
 		_item_list.add_item(entry_label)
 
 	var clamped_index: int = clampi(requested_index, 0, _projection.items.size() - 1)
@@ -142,10 +147,14 @@ func _show_empty_shelf_state() -> void:
 	_current_item_index = -1
 	_matching_anchors.clear()
 	_editing_anchor_id = ""
+	_current_pdf_showing_image = false
 	_clear_loaded_texture()
 	_texture_rect.visible = false
 	_text_view.visible = false
 	_fallback_panel.visible = true
+	_media_notice_label.visible = false
+	_media_notice_label.text = ""
+	_pdf_mode_button.visible = false
 	_viewer_header_label.text = "Nenhum item disponível"
 	_fallback_text.text = "Esta estante não possui itens para exibição no momento."
 	_prev_button.disabled = true
@@ -169,32 +178,75 @@ func _select_item(index: int, preferred_anchor_id: String = "") -> void:
 	_next_button.disabled = index >= _projection.items.size() - 1
 
 	_populate_anchors_for_item(item, preferred_anchor_id)
-	_render_item_media(item)
+	_render_item_media(item, false, true)
 	_media_loader.preload_neighbors(_projection.items, index)
 
 
-func _render_item_media(item: ShelfItem) -> void:
-	var load_result: MediaLoadResult = _media_loader.load_item(item.source, item.locator)
+func _is_pdf_page_item(item: ShelfItem) -> bool:
+	if item == null or item.source == null:
+		return false
+	var ext: String = item.source.path.strip_edges().get_extension().to_lower()
+	return ext == "pdf" and item.locator.strip_edges().begins_with("page:")
+
+
+func _render_item_media(
+	item: ShelfItem,
+	prefer_image: bool = false,
+	allow_auto_image_fallback: bool = true
+) -> void:
+	var is_pdf_page: bool = _is_pdf_page_item(item)
+	var load_result: MediaLoadResult = _media_loader.load_item(
+		item.source,
+		item.locator,
+		prefer_image,
+		allow_auto_image_fallback
+	)
+
 	if load_result.ok and load_result.kind == "image" and load_result.image != null:
 		_current_texture = ImageTexture.create_from_image(load_result.image)
 		_texture_rect.texture = _current_texture
 		_texture_rect.visible = true
 		_text_view.visible = false
 		_fallback_panel.visible = false
+		_current_pdf_showing_image = is_pdf_page
+		_set_media_notice(load_result.text_content)
+		_update_pdf_mode_button(is_pdf_page)
 		return
 
 	_clear_loaded_texture()
+	_current_pdf_showing_image = false
+
 	if load_result.ok and load_result.kind == "text":
 		_texture_rect.visible = false
 		_text_view.text = load_result.text_content
 		_text_view.visible = true
 		_fallback_panel.visible = false
+		_set_media_notice("")
+		_update_pdf_mode_button(is_pdf_page)
 		return
 
 	_texture_rect.visible = false
 	_text_view.visible = false
 	_fallback_panel.visible = true
 	_fallback_text.text = _format_fallback_details(item, load_result)
+	_set_media_notice("")
+	_update_pdf_mode_button(is_pdf_page)
+
+
+func _set_media_notice(notice_text: String) -> void:
+	var clean: String = notice_text.strip_edges()
+	_media_notice_label.text = clean
+	_media_notice_label.visible = not clean.is_empty()
+
+
+func _update_pdf_mode_button(is_pdf_page: bool) -> void:
+	_pdf_mode_button.visible = is_pdf_page
+	if not is_pdf_page:
+		return
+	if _current_pdf_showing_image:
+		_pdf_mode_button.text = "Ver texto"
+	else:
+		_pdf_mode_button.text = "Ver página (imagem)"
 
 
 func _format_fallback_details(item: ShelfItem, load_result: MediaLoadResult) -> String:
@@ -336,33 +388,40 @@ func _parse_tags_csv(raw_text: String) -> Array:
 func _build_ui() -> void:
 	var backdrop: ColorRect = ColorRect.new()
 	backdrop.name = "Backdrop"
-	backdrop.color = Color(0.02, 0.025, 0.04, 0.78)
+	backdrop.color = Color(0.015, 0.02, 0.032, 0.88)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
-	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var outer_margin: MarginContainer = MarginContainer.new()
-	outer_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	outer_margin.add_theme_constant_override("margin_left", 28)
-	outer_margin.add_theme_constant_override("margin_right", 28)
-	outer_margin.add_theme_constant_override("margin_top", 24)
-	outer_margin.add_theme_constant_override("margin_bottom", 24)
-	add_child(outer_margin)
-
+	# Painel fixado por âncoras proporcionais (~92% x ~86%), sem depender do tamanho mínimo
 	var main_panel: PanelContainer = PanelContainer.new()
+	main_panel.name = "ReaderMainPanel"
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.075, 0.085, 0.115, 0.97)
+	panel_style.bg_color = Color(0.075, 0.085, 0.115, 0.98)
 	panel_style.border_color = Color(0.28, 0.30, 0.36, 1.0)
 	panel_style.set_border_width_all(1)
 	panel_style.set_corner_radius_all(8)
-	panel_style.content_margin_left = 14
-	panel_style.content_margin_right = 14
-	panel_style.content_margin_top = 12
-	panel_style.content_margin_bottom = 12
+	panel_style.content_margin_left = 16
+	panel_style.content_margin_right = 16
+	panel_style.content_margin_top = 14
+	panel_style.content_margin_bottom = 14
 	main_panel.add_theme_stylebox_override("panel", panel_style)
-	outer_margin.add_child(main_panel)
+	add_child(main_panel)
+	main_panel.anchor_left = 0.04
+	main_panel.anchor_top = 0.05
+	main_panel.anchor_right = 0.96
+	main_panel.anchor_bottom = 0.91
+	main_panel.offset_left = 0.0
+	main_panel.offset_top = 0.0
+	main_panel.offset_right = 0.0
+	main_panel.offset_bottom = 0.0
+	main_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	main_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	main_panel.clip_contents = true
 
 	var root_vbox: VBoxContainer = VBoxContainer.new()
+	root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_vbox.add_theme_constant_override("separation", 10)
 	main_panel.add_child(root_vbox)
 
@@ -373,6 +432,7 @@ func _build_ui() -> void:
 	_header_title_label = Label.new()
 	_header_title_label.text = "Leitor 2D"
 	_header_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_header_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_header_title_label.add_theme_font_size_override("font_size", 18)
 	top_bar.add_child(_header_title_label)
 
@@ -383,13 +443,17 @@ func _build_ui() -> void:
 
 	# Corpo em 3 colunas
 	var columns: HBoxContainer = HBoxContainer.new()
+	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	columns.add_theme_constant_override("separation", 12)
+	columns.add_theme_constant_override("separation", 14)
 	root_vbox.add_child(columns)
 
 	# Coluna 1 (Esquerda): itens da estante aberta
 	var left_col: VBoxContainer = VBoxContainer.new()
-	left_col.custom_minimum_size = Vector2(240.0, 0.0)
+	left_col.custom_minimum_size = Vector2(260.0, 0.0)
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_stretch_ratio = 1.0
 	left_col.add_theme_constant_override("separation", 6)
 	columns.add_child(left_col)
 
@@ -398,6 +462,7 @@ func _build_ui() -> void:
 	left_col.add_child(left_title)
 
 	_item_list = ItemList.new()
+	_item_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_item_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_item_list.same_column_width = false
 	_item_list.item_selected.connect(_on_item_list_selected)
@@ -407,6 +472,7 @@ func _build_ui() -> void:
 	var center_col: VBoxContainer = VBoxContainer.new()
 	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_col.size_flags_stretch_ratio = 1.8
 	center_col.add_theme_constant_override("separation", 8)
 	columns.add_child(center_col)
 
@@ -415,7 +481,15 @@ func _build_ui() -> void:
 	_viewer_header_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	center_col.add_child(_viewer_header_label)
 
+	_media_notice_label = Label.new()
+	_media_notice_label.visible = false
+	_media_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_media_notice_label.add_theme_font_size_override("font_size", 12)
+	_media_notice_label.add_theme_color_override("font_color", Color(0.88, 0.80, 0.62, 1.0))
+	center_col.add_child(_media_notice_label)
+
 	var stage_panel: PanelContainer = PanelContainer.new()
+	stage_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var stage_style: StyleBoxFlat = StyleBoxFlat.new()
 	stage_style.bg_color = Color(0.045, 0.052, 0.072, 1.0)
@@ -436,6 +510,7 @@ func _build_ui() -> void:
 
 	_texture_rect = TextureRect.new()
 	_texture_rect.visible = false
+	_texture_rect.custom_minimum_size = Vector2(280.0, 260.0)
 	_texture_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_texture_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_texture_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -444,8 +519,10 @@ func _build_ui() -> void:
 
 	_text_view = RichTextLabel.new()
 	_text_view.visible = false
+	_text_view.custom_minimum_size = Vector2(0.0, 260.0)
 	_text_view.bbcode_enabled = false
 	_text_view.selection_enabled = true
+	_text_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stage_stack.add_child(_text_view)
@@ -467,15 +544,17 @@ func _build_ui() -> void:
 	stage_stack.add_child(_fallback_panel)
 
 	_fallback_text = RichTextLabel.new()
+	_fallback_text.custom_minimum_size = Vector2(0.0, 200.0)
 	_fallback_text.bbcode_enabled = false
 	_fallback_text.selection_enabled = true
+	_fallback_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_fallback_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fallback_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_fallback_panel.add_child(_fallback_text)
 
 	var nav_row: HBoxContainer = HBoxContainer.new()
 	nav_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav_row.add_theme_constant_override("separation", 12)
+	nav_row.add_theme_constant_override("separation", 10)
 	center_col.add_child(nav_row)
 
 	_prev_button = Button.new()
@@ -483,23 +562,39 @@ func _build_ui() -> void:
 	_prev_button.pressed.connect(_on_prev_pressed)
 	nav_row.add_child(_prev_button)
 
+	_pdf_mode_button = Button.new()
+	_pdf_mode_button.text = "Ver página (imagem)"
+	_pdf_mode_button.visible = false
+	_pdf_mode_button.pressed.connect(_on_pdf_mode_toggled)
+	nav_row.add_child(_pdf_mode_button)
+
 	_next_button = Button.new()
 	_next_button.text = "Próximo"
 	_next_button.pressed.connect(_on_next_pressed)
 	nav_row.add_child(_next_button)
 
-	# Coluna 3 (Direita): Post-its (anchors)
+	# Coluna 3 (Direita): Post-its (anchors) dentro de ScrollContainer leve
+	var right_scroll: ScrollContainer = ScrollContainer.new()
+	right_scroll.name = "AnchorFormScroll"
+	right_scroll.custom_minimum_size = Vector2(320.0, 0.0)
+	right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_scroll.size_flags_stretch_ratio = 1.2
+	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	columns.add_child(right_scroll)
+
 	var right_col: VBoxContainer = VBoxContainer.new()
-	right_col.custom_minimum_size = Vector2(310.0, 0.0)
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_col.add_theme_constant_override("separation", 6)
-	columns.add_child(right_col)
+	right_scroll.add_child(right_col)
 
 	var right_title: Label = Label.new()
 	right_title.text = "Post-its (Anchors)"
 	right_col.add_child(right_title)
 
 	_anchor_list = ItemList.new()
-	_anchor_list.custom_minimum_size = Vector2(0.0, 110.0)
+	_anchor_list.custom_minimum_size = Vector2(0.0, 100.0)
 	_anchor_list.item_selected.connect(_on_anchor_list_selected)
 	right_col.add_child(_anchor_list)
 
@@ -532,7 +627,7 @@ func _build_ui() -> void:
 	right_col.add_child(note_lbl)
 
 	_note_input = TextEdit.new()
-	_note_input.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_note_input.custom_minimum_size = Vector2(0.0, 110.0)
 	_note_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right_col.add_child(_note_input)
 
@@ -580,13 +675,25 @@ func _on_next_pressed() -> void:
 		_select_item(next_idx, "")
 
 
+func _on_pdf_mode_toggled() -> void:
+	if _projection == null or _current_item_index < 0 or _current_item_index >= _projection.items.size():
+		return
+	var item: ShelfItem = _projection.items[_current_item_index]
+	if not _is_pdf_page_item(item):
+		return
+	if _current_pdf_showing_image:
+		_render_item_media(item, false, false)
+	else:
+		_render_item_media(item, true, true)
+
+
 func _on_anchor_list_selected(index: int) -> void:
 	if index < 0 or index >= _matching_anchors.size():
 		return
 	_load_anchor_into_form(_matching_anchors[index])
 	if _projection != null and _current_item_index >= 0 and _current_item_index < _projection.items.size():
 		if _fallback_panel.visible:
-			_render_item_media(_projection.items[_current_item_index])
+			_render_item_media(_projection.items[_current_item_index], false, false)
 
 
 func _on_new_anchor_pressed() -> void:

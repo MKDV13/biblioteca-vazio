@@ -1,4 +1,6 @@
 pypdf
+pypdfium2
+Pillow
 python-docx
 openpyxl
 python-pptx

@@ -8,12 +8,18 @@ const TEXT_EXTENSIONS: Array[String] = ["txt", "md"]
 const DIRECT_CANDIDATE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "txt", "md"]
 const SIDECAR_EXTENSIONS: Array[String] = ["pdf", "docx", "xlsx", "xlsm", "pptx"]
 const SIDECAR_LOCATOR_PREFIXES: Array[String] = ["page:", "section:", "sheet:", "slide:"]
+const AUTO_SCANNED_IMAGE_NOTE: String = "Página escaneada sem texto extraível — exibida automaticamente como imagem."
 
 var _cache: Dictionary = {}
 var _cache_order: Array[String] = []
 
 
-func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
+func load_item(
+	source: SourceRecord,
+	locator: String,
+	prefer_image: bool = false,
+	allow_auto_image_fallback: bool = true
+) -> MediaLoadResult:
 	if source == null or source.path.strip_edges().is_empty():
 		return MediaLoadResult.failure(
 			"missing",
@@ -23,10 +29,16 @@ func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
 
 	var raw_path: String = source.path.strip_edges()
 	var clean_locator: String = locator.strip_edges()
-	var cache_key: String = _make_cache_key(source.id, raw_path, clean_locator)
-	if _cache.has(cache_key):
-		_touch_cache_key(cache_key)
-		return _cache[cache_key] as MediaLoadResult
+	var base_key: String = _make_cache_key(source.id, raw_path, clean_locator)
+	var is_pdf_page: bool = _is_pdf_page_request(raw_path, clean_locator)
+
+	if is_pdf_page:
+		var cached_pdf: MediaLoadResult = _lookup_pdf_cache(base_key, prefer_image, allow_auto_image_fallback)
+		if cached_pdf != null:
+			return cached_pdf
+	elif _cache.has(base_key):
+		_touch_cache_key(base_key)
+		return _cache[base_key] as MediaLoadResult
 
 	var result: MediaLoadResult = null
 	if clean_locator.begins_with("file:"):
@@ -37,6 +49,8 @@ func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
 		var ext: String = raw_path.get_extension().to_lower()
 		if ext == "csv" and clean_locator.begins_with("row:"):
 			result = _load_csv_row_from_file(raw_path, clean_locator.substr(4).strip_edges())
+		elif is_pdf_page:
+			result = _load_pdf_page_locator(raw_path, clean_locator, prefer_image, allow_auto_image_fallback)
 		elif SIDECAR_EXTENSIONS.has(ext) and _is_sidecar_locator(clean_locator):
 			result = _load_sidecar_locator(raw_path, clean_locator)
 		else:
@@ -52,7 +66,10 @@ func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
 		)
 
 	if result.ok:
-		_put_cache(cache_key, result)
+		var store_key: String = base_key
+		if is_pdf_page:
+			store_key = base_key + (":img" if result.kind == "image" else ":txt")
+		_put_cache(store_key, result)
 
 	return result
 
@@ -68,9 +85,13 @@ func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 		var neighbor: ShelfItem = items[idx]
 		if neighbor == null or neighbor.source == null:
 			continue
+		var neighbor_path: String = neighbor.source.path.strip_edges()
+		# Não dispara renderização/subprocesso pesado de PDF em pré-carga síncrona (fluidez na HD 4000)
+		if neighbor.source.type == "pdf_doc" or neighbor_path.get_extension().to_lower() == "pdf":
+			continue
 		var key: String = _make_cache_key(
 			neighbor.source.id,
-			neighbor.source.path.strip_edges(),
+			neighbor_path,
 			neighbor.locator.strip_edges()
 		)
 		if not _cache.has(key):
@@ -78,13 +99,12 @@ func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 
 	var current_item: ShelfItem = items[current_index]
 	if current_item != null and current_item.source != null:
-		var current_key: String = _make_cache_key(
-			current_item.source.id,
-			current_item.source.path.strip_edges(),
-			current_item.locator.strip_edges()
-		)
-		if _cache.has(current_key):
-			_touch_cache_key(current_key)
+		var current_path: String = current_item.source.path.strip_edges()
+		var current_loc: String = current_item.locator.strip_edges()
+		var current_base: String = _make_cache_key(current_item.source.id, current_path, current_loc)
+		for candidate_key: String in [current_base, current_base + ":txt", current_base + ":img"]:
+			if _cache.has(candidate_key):
+				_touch_cache_key(candidate_key)
 
 
 func get_cache_size() -> int:
@@ -368,14 +388,116 @@ func _is_sidecar_locator(clean_locator: String) -> bool:
 	return false
 
 
+func _is_pdf_page_request(raw_path: String, clean_locator: String) -> bool:
+	return raw_path.get_extension().to_lower() == "pdf" and clean_locator.begins_with("page:")
+
+
+func _lookup_pdf_cache(
+	base_key: String,
+	prefer_image: bool,
+	allow_auto_image_fallback: bool
+) -> MediaLoadResult:
+	if prefer_image:
+		var img_key: String = base_key + ":img"
+		if _cache.has(img_key):
+			_touch_cache_key(img_key)
+			return _cache[img_key] as MediaLoadResult
+		return null
+
+	var txt_key: String = base_key + ":txt"
+	if _cache.has(txt_key):
+		_touch_cache_key(txt_key)
+		return _cache[txt_key] as MediaLoadResult
+
+	if allow_auto_image_fallback:
+		var auto_img_key: String = base_key + ":img"
+		if _cache.has(auto_img_key):
+			var cached_img: MediaLoadResult = _cache[auto_img_key] as MediaLoadResult
+			if cached_img != null and cached_img.text_content == AUTO_SCANNED_IMAGE_NOTE:
+				_touch_cache_key(auto_img_key)
+				return cached_img
+
+	return null
+
+
+func _load_pdf_page_locator(
+	raw_path: String,
+	clean_locator: String,
+	prefer_image: bool,
+	allow_auto_image_fallback: bool
+) -> MediaLoadResult:
+	if prefer_image:
+		return _render_pdf_page_to_image(raw_path, clean_locator, false)
+
+	var data: Dictionary = SidecarRunner.read(raw_path, clean_locator)
+	if not bool(data.get("ok", false)):
+		return _build_sidecar_failure(data, raw_path)
+
+	var is_empty_scanned: bool = false
+	var meta_variant: Variant = data.get("meta", {})
+	if meta_variant is Dictionary:
+		is_empty_scanned = bool((meta_variant as Dictionary).get("empty_scanned_page", false))
+	var content: String = str(data.get("content", "")).strip_edges()
+
+	if allow_auto_image_fallback and (is_empty_scanned or content.is_empty()):
+		return _render_pdf_page_to_image(raw_path, clean_locator, true)
+
+	return _format_sidecar_text_result(data, raw_path, clean_locator)
+
+
+func _render_pdf_page_to_image(
+	raw_path: String,
+	clean_locator: String,
+	is_auto_scanned: bool
+) -> MediaLoadResult:
+	var tmp_png_user: String = "user://tmp_pdf_page_%d_%d.png" % [Time.get_ticks_usec(), randi()]
+	var tmp_png_fs: String = ProjectSettings.globalize_path(tmp_png_user)
+
+	var render_data: Dictionary = SidecarRunner.render_pdf_page(raw_path, clean_locator, tmp_png_fs)
+	if not bool(render_data.get("ok", false)):
+		_remove_temp_file_absolute(tmp_png_fs)
+		return _build_sidecar_failure(render_data, raw_path)
+
+	var loaded_image: Image = Image.load_from_file(tmp_png_fs)
+	_remove_temp_file_absolute(tmp_png_fs)
+
+	if loaded_image == null or loaded_image.is_empty():
+		return MediaLoadResult.failure(
+			"unsupported",
+			"IMAGE_DECODE_ERROR",
+			"Falha ao carregar imagem PNG renderizada para '%s' (%s)." % [raw_path, clean_locator],
+			raw_path
+		)
+
+	var img_result: MediaLoadResult = MediaLoadResult.success_image(
+		"%s#%s" % [raw_path, clean_locator],
+		loaded_image
+	)
+	if is_auto_scanned:
+		img_result.text_content = AUTO_SCANNED_IMAGE_NOTE
+	return img_result
+
+
+func _remove_temp_file_absolute(fs_path: String) -> void:
+	if not fs_path.is_empty() and FileAccess.file_exists(fs_path):
+		DirAccess.remove_absolute(fs_path)
+
+
 func _load_sidecar_locator(raw_path: String, clean_locator: String) -> MediaLoadResult:
 	var data: Dictionary = SidecarRunner.read(raw_path, clean_locator)
 	if not bool(data.get("ok", false)):
-		var err_code: String = str(data.get("error_code", "SIDECAR_ERROR"))
-		var err_msg: String = str(data.get("error_message", "Falha ao ler documento via sidecar."))
-		var fail_kind: String = "missing" if (err_code == "FILE_NOT_FOUND" or err_code == "LOCATOR_NOT_FOUND") else "unsupported"
-		return MediaLoadResult.failure(fail_kind, err_code, err_msg, raw_path)
+		return _build_sidecar_failure(data, raw_path)
+	return _format_sidecar_text_result(data, raw_path, clean_locator)
 
+
+func _build_sidecar_failure(data: Dictionary, raw_path: String) -> MediaLoadResult:
+	var err_code: String = str(data.get("error_code", "SIDECAR_ERROR"))
+	var err_msg: String = str(data.get("error_message", "Falha ao ler documento via sidecar."))
+	var fail_kind: String = "missing" if (err_code == "FILE_NOT_FOUND" or err_code == "LOCATOR_NOT_FOUND") else "unsupported"
+	return MediaLoadResult.failure(fail_kind, err_code, err_msg, raw_path)
+
+
+func _format_sidecar_text_result(data: Dictionary, raw_path: String, clean_locator: String) -> MediaLoadResult:
 	var content: String = str(data.get("content", ""))
 	var is_truncated: bool = bool(data.get("truncated", false))
 	var warnings_lines: PackedStringArray = PackedStringArray()

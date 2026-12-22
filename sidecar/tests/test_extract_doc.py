@@ -125,10 +125,12 @@ def test_pdf_inspect_read_and_blank_page_warning(tmp_path: Path) -> None:
     assert page1["locator"] == "page:1"
     assert "Estudo mecânico na biblioteca" in page1["content"]
     assert page1["truncated"] is False
+    assert page1["meta"]["empty_scanned_page"] is False
 
     page2 = EXTRACT_DOC.run_read(str(pdf_path), "page:2", 12000)
     assert page2["ok"] is True
     assert page2["content"] == ""
+    assert page2["meta"]["empty_scanned_page"] is True
     assert any("EMPTY_SCANNED_PAGE" in w for w in page2["warnings"])
 
 
@@ -250,3 +252,88 @@ def test_error_codes_missing_unsupported_corrupt_and_bad_locator(tmp_path: Path)
     bad_loc = EXTRACT_DOC.run_read(str(valid_xlsx), "sheet:Inexistente", 12000)
     assert bad_loc["ok"] is False
     assert bad_loc["error_code"] == "LOCATOR_NOT_FOUND"
+
+
+def test_render_pdf_blank_page_generates_png_within_max_side(tmp_path: Path) -> None:
+    pdf_path = _create_synthetic_pdf(tmp_path / "manuscrito_vazio.pdf", [""])
+    out_png = tmp_path / "page_1.png"
+    out_json = tmp_path / "render_out.json"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "render",
+            "--path",
+            str(pdf_path),
+            "--locator",
+            "page:1",
+            "--out-png",
+            str(out_png),
+            "--max-side",
+            "800",
+            "--out",
+            str(out_json),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 0
+    assert out_json.exists()
+    assert out_png.exists()
+
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    assert data["ok"] is True
+    assert data["format"] == "pdf"
+    assert data["locator"] == "page:1"
+    assert data["width"] > 0
+    assert data["height"] > 0
+    assert max(data["width"], data["height"]) <= 800
+    assert out_png.stat().st_size > 0
+
+
+def test_render_pdf_error_codes(tmp_path: Path) -> None:
+    pdf_path = _create_synthetic_pdf(tmp_path / "uma_pagina.pdf", ["Página única"])
+    bad_page = EXTRACT_DOC.run_render(
+        str(pdf_path),
+        "page:5",
+        str(tmp_path / "inexistente.png"),
+        800,
+    )
+    assert bad_page["ok"] is False
+    assert bad_page["error_code"] == "LOCATOR_NOT_FOUND"
+
+    docx_path = _create_synthetic_docx(tmp_path / "nao_pdf.docx")
+    wrong_fmt = EXTRACT_DOC.run_render(
+        str(docx_path),
+        "page:1",
+        str(tmp_path / "wrong.png"),
+        800,
+    )
+    assert wrong_fmt["ok"] is False
+    assert wrong_fmt["error_code"] == "UNSUPPORTED_FORMAT"
+
+    missing = EXTRACT_DOC.run_render(
+        str(tmp_path / "ausente.pdf"),
+        "page:1",
+        str(tmp_path / "missing.png"),
+        800,
+    )
+    assert missing["ok"] is False
+    assert missing["error_code"] == "FILE_NOT_FOUND"
+
+    enc_pdf = _create_synthetic_pdf(
+        tmp_path / "protegido_render.pdf",
+        ["Segredo"],
+        password="senha",
+    )
+    encrypted = EXTRACT_DOC.run_render(
+        str(enc_pdf),
+        "page:1",
+        str(tmp_path / "enc.png"),
+        800,
+    )
+    assert encrypted["ok"] is False
+    assert encrypted["error_code"] == "ENCRYPTED_PDF"
