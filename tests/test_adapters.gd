@@ -9,7 +9,7 @@ const TMP_JSON_VALID_PATH: String = "user://test_lote3_valid.json"
 const TMP_JSON_INVALID_PATH: String = "user://test_lote3_invalid.json"
 const TMP_ZIP_PATH: String = "user://test_lote3_notion.zip"
 const TMP_ZIP_BROKEN_PATH: String = "user://test_lote3_broken.zip"
-const TMP_PDF_PATH: String = "user://test_lote3_doc.pdf"
+const TMP_LEGACY_DOC_PATH: String = "user://test_lote3_legacy.doc"
 
 
 func get_tests() -> Array[Dictionary]:
@@ -19,7 +19,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_markdown_adapter_properties_and_tags", "callable": Callable(self, "test_markdown_adapter_properties_and_tags")},
 		{"name": "test_catalog_json_merge_and_reject_invalid", "callable": Callable(self, "test_catalog_json_merge_and_reject_invalid")},
 		{"name": "test_notion_zip_adapter_via_zippacker", "callable": Callable(self, "test_notion_zip_adapter_via_zippacker")},
-		{"name": "test_catalog_importer_rejects_pdf", "callable": Callable(self, "test_catalog_importer_rejects_pdf")},
+		{"name": "test_catalog_importer_rejects_legacy_doc", "callable": Callable(self, "test_catalog_importer_rejects_legacy_doc")},
 	]
 
 
@@ -336,23 +336,25 @@ func test_notion_zip_adapter_via_zippacker() -> bool:
 	return passed
 
 
-func test_catalog_importer_rejects_pdf() -> bool:
+func test_catalog_importer_rejects_legacy_doc() -> bool:
 	var snapshot: CatalogSnapshot = _load_sample()
 	if snapshot == null:
 		return false
 
 	var passed: bool = true
-	if not _write_text(TMP_PDF_PATH, "dummy pdf content"):
+	if not _write_text(TMP_LEGACY_DOC_PATH, "legacy binary doc"):
+		printerr("  Falha ao criar .doc temporário.")
 		return false
 
-	var result: ImportResult = CatalogImporter.import_path(snapshot, TMP_PDF_PATH)
+	var result: ImportResult = CatalogImporter.import_path(snapshot, TMP_LEGACY_DOC_PATH)
 	if result.ok:
-		printerr("[FAIL] Esperava falha ao importar PDF, mas retornou ok=true.")
+		printerr("  Esperava falha ao importar .doc legado, mas retornou ok=true.")
 		passed = false
 	if result.error_code != "UNSUPPORTED_FORMAT":
-		printerr("[FAIL] Esperava UNSUPPORTED_FORMAT, obteve: " + result.error_code)
+		printerr("  Esperava UNSUPPORTED_FORMAT, obteve: " + result.error_code)
 		passed = false
-	if not _remove_file(TMP_PDF_PATH):
+	if not _remove_file(TMP_LEGACY_DOC_PATH):
+		printerr("  Falha ao remover .doc temporário.")
 		passed = false
 
 	return passed

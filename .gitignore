@@ -1,3 +1,9 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# Python sidecar
+sidecar/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

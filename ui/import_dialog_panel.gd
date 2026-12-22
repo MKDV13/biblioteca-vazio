@@ -25,7 +25,7 @@ func _ready() -> void:
 func open_dialog() -> void:
 	visible = true
 	if _feedback_box != null:
-		_feedback_box.text = "Selecione uma pasta ou arquivo (.zip, .csv, .json, .txt, .md, .png, .jpg, .webp)."
+		_feedback_box.text = "Selecione uma pasta ou arquivo (Fase 1: .zip, .csv, .json, .txt, .md, imagens | Fase 2: .pdf, .docx, .xlsx, .xlsm, .pptx)."
 	if _path_input != null:
 		_path_input.grab_focus()
 
@@ -119,7 +119,7 @@ func _build_ui() -> void:
 	vbox.add_child(top_bar)
 
 	var header: Label = Label.new()
-	header.text = "Importar para o Catálogo (Fase 1)"
+	header.text = "Importar para o Catálogo (Fases 1 e 2)"
 	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_theme_font_size_override("font_size", 17)
 	top_bar.add_child(header)
@@ -138,7 +138,7 @@ func _build_ui() -> void:
 	vbox.add_child(path_row)
 
 	_path_input = LineEdit.new()
-	_path_input.placeholder_text = "Ex: C:\\MeusArquivos\\Caderno2017 ou export_notion.zip"
+	_path_input.placeholder_text = "Ex: C:\\MeusArquivos\\Caderno2017, export_notion.zip ou documento.pdf"
 	_path_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_path_input.text_submitted.connect(_on_path_submitted)
 	path_row.add_child(_path_input)
@@ -231,7 +231,9 @@ func _on_pick_folder_pressed() -> void:
 func _on_pick_file_pressed() -> void:
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_file_dialog.filters = PackedStringArray([
-		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp ; Arquivos suportados (Fase 1)"
+		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp, *.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; Arquivos suportados (Fases 1 e 2)",
+		"*.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; Documentos PDF e Office (Fase 2)",
+		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp ; Arquivos nativos (Fase 1)"
 	])
 	_file_dialog.title = "Escolher arquivo para importar"
 	_file_dialog.popup_centered_ratio(0.65)

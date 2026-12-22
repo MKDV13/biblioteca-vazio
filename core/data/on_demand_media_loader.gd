@@ -6,6 +6,8 @@ const MAX_READ_BYTES: int = 4 * 1024 * 1024
 const IMAGE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp"]
 const TEXT_EXTENSIONS: Array[String] = ["txt", "md"]
 const DIRECT_CANDIDATE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "txt", "md"]
+const SIDECAR_EXTENSIONS: Array[String] = ["pdf", "docx", "xlsx", "xlsm", "pptx"]
+const SIDECAR_LOCATOR_PREFIXES: Array[String] = ["page:", "section:", "sheet:", "slide:"]
 
 var _cache: Dictionary = {}
 var _cache_order: Array[String] = []
@@ -35,6 +37,8 @@ func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
 		var ext: String = raw_path.get_extension().to_lower()
 		if ext == "csv" and clean_locator.begins_with("row:"):
 			result = _load_csv_row_from_file(raw_path, clean_locator.substr(4).strip_edges())
+		elif SIDECAR_EXTENSIONS.has(ext) and _is_sidecar_locator(clean_locator):
+			result = _load_sidecar_locator(raw_path, clean_locator)
 		else:
 			result = _load_direct_file(raw_path)
 	elif _directory_exists(raw_path):
@@ -355,6 +359,44 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 		"Formato '%s' não é suportado pelo leitor 2D neste lote: %s" % [ext_label, path],
 		path
 	)
+
+
+func _is_sidecar_locator(clean_locator: String) -> bool:
+	for prefix: String in SIDECAR_LOCATOR_PREFIXES:
+		if clean_locator.begins_with(prefix):
+			return true
+	return false
+
+
+func _load_sidecar_locator(raw_path: String, clean_locator: String) -> MediaLoadResult:
+	var data: Dictionary = SidecarRunner.read(raw_path, clean_locator)
+	if not bool(data.get("ok", false)):
+		var err_code: String = str(data.get("error_code", "SIDECAR_ERROR"))
+		var err_msg: String = str(data.get("error_message", "Falha ao ler documento via sidecar."))
+		var fail_kind: String = "missing" if (err_code == "FILE_NOT_FOUND" or err_code == "LOCATOR_NOT_FOUND") else "unsupported"
+		return MediaLoadResult.failure(fail_kind, err_code, err_msg, raw_path)
+
+	var content: String = str(data.get("content", ""))
+	var is_truncated: bool = bool(data.get("truncated", false))
+	var warnings_lines: PackedStringArray = PackedStringArray()
+	var raw_warnings: Variant = data.get("warnings", [])
+	if raw_warnings is Array:
+		for item: Variant in (raw_warnings as Array):
+			var w_text: String = str(item).strip_edges()
+			if not w_text.is_empty():
+				warnings_lines.append("[Aviso] %s" % w_text)
+
+	var blocks: PackedStringArray = PackedStringArray()
+	if not warnings_lines.is_empty():
+		blocks.append("\n".join(warnings_lines))
+	if not content.is_empty():
+		blocks.append(content)
+	elif warnings_lines.is_empty():
+		blocks.append("(Conteúdo textual vazio para este locator.)")
+	if is_truncated:
+		blocks.append("\n[Texto truncado pelo limite de leitura sob demanda.]")
+
+	return MediaLoadResult.success_text("%s#%s" % [raw_path, clean_locator], "\n\n".join(blocks))
 
 
 func _is_safe_relative_subpath(rel_path: String) -> bool:

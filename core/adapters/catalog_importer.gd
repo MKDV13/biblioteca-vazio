@@ -2,6 +2,8 @@ class_name CatalogImporter
 extends RefCounted
 
 const IMAGE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp"]
+const OFFICE_PDF_EXTENSIONS: Array[String] = ["pdf", "docx", "xlsx", "xlsm", "pptx"]
+const LEGACY_OFFICE_EXTENSIONS: Array[String] = ["doc", "xls", "ppt"]
 
 
 static func import_path(
@@ -44,11 +46,18 @@ static func import_path(
 		return TextCsvAdapter.import_text_file(snapshot, normalized_path, custom_title, dominant_color)
 	if IMAGE_EXTENSIONS.has(ext):
 		return _import_single_image_file(snapshot, normalized_path, custom_title, dominant_color)
+	if OFFICE_PDF_EXTENSIONS.has(ext):
+		return OfficePdfAdapter.import_document(snapshot, normalized_path, custom_title, dominant_color)
+	if LEGACY_OFFICE_EXTENSIONS.has(ext):
+		return ImportResult.failure(
+			"UNSUPPORTED_FORMAT",
+			"Formato legado '.%s' não é suportado. Converta para o formato moderno (.docx, .xlsx ou .pptx)." % ext
+		)
 
 	var ext_label: String = "." + ext if not ext.is_empty() else "(sem extensão)"
 	return ImportResult.failure(
 		"UNSUPPORTED_FORMAT",
-		"Formato '%s' não é suportado na Fase 1 (suportados: pasta, .zip, .csv, .json, .txt, .md, .png, .jpg, .webp)." % ext_label
+		"Formato '%s' não é suportado (suportados: pasta, .zip, .csv, .json, .txt, .md, .png, .jpg, .webp, .pdf, .docx, .xlsx, .xlsm, .pptx)." % ext_label
 	)
 
 
