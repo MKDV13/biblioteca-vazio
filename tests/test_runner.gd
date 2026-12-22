@@ -1,0 +1,31 @@
+extends SceneTree
+
+var _passed: int = 0
+var _failed: int = 0
+
+
+func _initialize() -> void:
+	print("=== Biblioteca Headless Test Runner ===")
+
+	var repo_suite: TestCatalogRepository = TestCatalogRepository.new()
+	_run_suite("TestCatalogRepository", repo_suite.get_tests())
+
+	var query_suite: TestShelfQuery = TestShelfQuery.new()
+	_run_suite("TestShelfQuery", query_suite.get_tests())
+
+	var total: int = _passed + _failed
+	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
+	quit(1 if _failed > 0 else 0)
+
+
+func _run_suite(suite_name: String, tests: Array[Dictionary]) -> void:
+	for entry: Dictionary in tests:
+		var test_name: String = str(entry.get("name", "unnamed"))
+		var test_callable: Callable = entry.get("callable", Callable())
+		var outcome: Variant = test_callable.call()
+		if outcome is bool and (outcome as bool) == true:
+			_passed += 1
+			print("[PASS] %s.%s" % [suite_name, test_name])
+		else:
+			_failed += 1
+			printerr("[FAIL] %s.%s" % [suite_name, test_name])
