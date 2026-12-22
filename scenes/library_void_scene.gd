@@ -44,6 +44,7 @@ var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 
 var _hud: DeskHud = null
 var _reader_panel: BookReaderPanel = null
+var _import_panel: ImportDialogPanel = null
 
 
 func _ready() -> void:
@@ -58,6 +59,7 @@ func _ready() -> void:
 
 	_build_hud()
 	_build_reader_overlay()
+	_build_import_overlay()
 	_load_initial_catalog()
 	print("[BOOT_OK]")
 
@@ -66,12 +68,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
-			if _reader_panel != null and _reader_panel.visible:
+			if _import_panel != null and _import_panel.visible:
+				_import_panel.close_dialog()
+				get_viewport().set_input_as_handled()
+			elif _reader_panel != null and _reader_panel.visible:
 				_reader_panel.close_reader()
 				get_viewport().set_input_as_handled()
 		return
 
-	if _reader_panel != null and _reader_panel.visible:
+	if _is_modal_open():
 		return
 
 	if event is InputEventMouseButton:
@@ -114,6 +119,12 @@ func _process(delta: float) -> void:
 	_current_yaw = lerpf(_current_yaw, _target_yaw, weight)
 	_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
 	_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
+
+
+func _is_modal_open() -> bool:
+	var reader_open: bool = _reader_panel != null and _reader_panel.visible
+	var import_open: bool = _import_panel != null and _import_panel.visible
+	return reader_open or import_open
 
 
 func _build_environment() -> void:
@@ -180,32 +191,33 @@ func _build_desk_and_warm_light() -> void:
 	for idx: int in range(leg_offsets.size()):
 		_add_box_primitive(desk_root, "DeskLeg_%d" % idx, Vector3(0.08, 0.74, 0.08), leg_offsets[idx], wood_mat)
 
-	var lamp_x: float = 0.72
-	var lamp_z: float = -0.18
+	# Micro-ajuste: deslocada mais à direita e atrás para liberar a base acima do HUD
+	var lamp_x: float = 0.88
+	var lamp_z: float = -0.30
 	_add_cylinder_primitive(desk_root, "LampBase", 0.12, 0.14, 0.04, Vector3(lamp_x, 0.84, lamp_z), metal_mat)
-	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.46, Vector3(lamp_x, 1.09, lamp_z), metal_mat)
-	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.16, Vector3(lamp_x - 0.04, 1.33, lamp_z), shade_mat)
+	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.48, Vector3(lamp_x, 1.10, lamp_z), metal_mat)
+	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.15, Vector3(lamp_x - 0.04, 1.35, lamp_z), shade_mat)
 
-	# Lâmpada unshaded dentro da cúpula (zero luz dinâmica adicional)
+	# Lâmpada unshaded levemente exposta sob a borda da cúpula (zero luz dinâmica adicional)
 	var bulb_node: MeshInstance3D = MeshInstance3D.new()
 	bulb_node.name = "LampBulbVisual"
 	var bulb_mesh: SphereMesh = SphereMesh.new()
-	bulb_mesh.radius = 0.044
-	bulb_mesh.height = 0.088
+	bulb_mesh.radius = 0.052
+	bulb_mesh.height = 0.104
 	bulb_mesh.radial_segments = 12
 	bulb_mesh.rings = 8
 	bulb_node.mesh = bulb_mesh
 	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
 	bulb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bulb_mat.albedo_color = Color(1.0, 0.88, 0.64, 1.0)
+	bulb_mat.albedo_color = Color(1.0, 0.90, 0.66, 1.0)
 	bulb_node.material_override = bulb_mat
-	bulb_node.position = Vector3(lamp_x - 0.04, 1.275, lamp_z)
+	bulb_node.position = Vector3(lamp_x - 0.04, 1.245, lamp_z)
 	desk_root.add_child(bulb_node)
 
-	# Única luz dinâmica ativa na cena, posicionada para banhar o tampo sem estourar a haste
+	# Única luz dinâmica ativa na cena
 	var desk_light: OmniLight3D = OmniLight3D.new()
 	desk_light.name = "WarmDeskLight"
-	desk_light.position = Vector3(lamp_x - 0.18, 1.20, lamp_z + 0.12)
+	desk_light.position = Vector3(lamp_x - 0.24, 1.18, lamp_z + 0.16)
 	desk_light.light_color = WARM_LAMP_COLOR
 	desk_light.light_energy = 2.85
 	desk_light.omni_range = 10.8
@@ -277,6 +289,7 @@ func _build_hud() -> void:
 	_hud.filter_tag_requested.connect(_on_filter_tag_requested)
 	_hud.collapse_requested.connect(_on_collapse_requested)
 	_hud.open_reader_requested.connect(_on_open_reader_requested)
+	_hud.import_requested.connect(_on_open_import_requested)
 
 
 func _build_reader_overlay() -> void:
@@ -291,6 +304,19 @@ func _build_reader_overlay() -> void:
 	_reader_panel.closed.connect(_on_reader_closed)
 	_reader_panel.save_anchor_requested.connect(_on_save_anchor_requested)
 	_reader_panel.delete_anchor_requested.connect(_on_delete_anchor_requested)
+
+
+func _build_import_overlay() -> void:
+	var import_layer: CanvasLayer = CanvasLayer.new()
+	import_layer.name = "ImportLayer"
+	import_layer.layer = 12
+	add_child(import_layer)
+
+	_import_panel = ImportDialogPanel.new()
+	_import_panel.name = "ImportDialogPanel"
+	import_layer.add_child(_import_panel)
+	_import_panel.closed.connect(_on_import_closed)
+	_import_panel.import_requested.connect(_on_import_path_requested)
 
 
 func _load_initial_catalog() -> void:
@@ -363,6 +389,54 @@ func _on_open_reader_requested() -> void:
 		if is_instance_valid(shelf):
 			_open_shelf_in_reader(shelf)
 			return
+
+
+func _on_open_import_requested() -> void:
+	if _snapshot == null or _import_panel == null:
+		return
+	if _reader_panel != null and _reader_panel.visible:
+		_reader_panel.close_reader()
+	_is_looking = false
+	_left_pressing = false
+	_clear_hover_highlight()
+	_import_panel.open_dialog()
+
+
+func _on_import_closed() -> void:
+	_is_looking = false
+	_left_pressing = false
+
+
+func _on_import_path_requested(raw_path: String, custom_title: String, dominant_color: String) -> void:
+	if _snapshot == null:
+		_import_panel.show_error("Catálogo não carregado.")
+		return
+
+	var result: ImportResult = CatalogImporter.import_path(
+		_snapshot,
+		raw_path,
+		custom_title,
+		dominant_color
+	)
+	if not result.ok or result.snapshot == null:
+		_import_panel.show_import_result(result, false)
+		return
+
+	var must_save: bool = result.has_changes() or not FileAccess.file_exists(CatalogRepository.USER_CATALOG_PATH)
+	if must_save:
+		var save_err: Error = _repository.save_user_catalog(result.snapshot)
+		if save_err != OK:
+			var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
+			_import_panel.show_error(io_msg)
+			_hud.show_error(io_msg)
+			return
+		_origin_label = CatalogRepository.USER_CATALOG_PATH
+
+	_snapshot = result.snapshot
+	_hud.clear_error()
+	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+	_rebuild_active_view_after_mutation()
+	_import_panel.show_import_result(result, must_save)
 
 
 func _open_shelf_in_reader(shelf: ShelfBlock) -> void:

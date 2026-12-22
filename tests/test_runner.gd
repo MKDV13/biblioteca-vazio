@@ -19,6 +19,9 @@ func _initialize() -> void:
 	var media_suite: TestMediaLoader = TestMediaLoader.new()
 	_run_suite("TestMediaLoader", media_suite.get_tests())
 
+	var adapters_suite: TestAdapters = TestAdapters.new()
+	_run_suite("TestAdapters", adapters_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

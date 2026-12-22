@@ -3,6 +3,8 @@ extends RefCounted
 
 const TMP_TEXT_PATH: String = "user://test_lote2_page.txt"
 const TMP_CSV_PATH: String = "user://test_lote2_sample.csv"
+const TMP_FOLDER_PATH: String = "user://test_lote3_media_folder"
+const TMP_ZIP_PATH: String = "user://test_lote3_media.zip"
 
 
 func get_tests() -> Array[Dictionary]:
@@ -11,6 +13,9 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_csv_returns_missing_or_unsupported", "callable": Callable(self, "test_csv_returns_missing_or_unsupported")},
 		{"name": "test_loads_temporary_txt_file", "callable": Callable(self, "test_loads_temporary_txt_file")},
 		{"name": "test_cache_cap_and_clear", "callable": Callable(self, "test_cache_cap_and_clear")},
+		{"name": "test_file_locator_in_temp_folder", "callable": Callable(self, "test_file_locator_in_temp_folder")},
+		{"name": "test_zip_and_zip_row_locators", "callable": Callable(self, "test_zip_and_zip_row_locators")},
+		{"name": "test_blocks_path_traversal_in_file_locator", "callable": Callable(self, "test_blocks_path_traversal_in_file_locator")},
 	]
 
 
@@ -29,6 +34,14 @@ func _remove_temp_file(path: String) -> bool:
 	var abs_path: String = ProjectSettings.globalize_path(path)
 	var err: Error = DirAccess.remove_absolute(abs_path)
 	return err == OK and not FileAccess.file_exists(path)
+
+
+func _remove_temp_dir(path: String) -> bool:
+	var abs_path: String = ProjectSettings.globalize_path(path)
+	if not DirAccess.dir_exists_absolute(abs_path):
+		return true
+	var err: Error = DirAccess.remove_absolute(abs_path)
+	return err == OK and not DirAccess.dir_exists_absolute(abs_path)
 
 
 func test_missing_path_returns_explicit_missing() -> bool:
@@ -78,16 +91,23 @@ func test_csv_returns_missing_or_unsupported() -> bool:
 	var existing_csv_source: SourceRecord = SourceRecord.new(
 		"src_tmp_csv",
 		"CSV Temporário",
-		"notion_table",
+		"csv_table",
 		2026,
 		"2026-12-22",
 		TMP_CSV_PATH,
 		1,
 		"row"
 	)
-	var csv_res: MediaLoadResult = loader.load_item(existing_csv_source, "row:dream_042")
-	if csv_res.ok or csv_res.kind != "unsupported" or csv_res.error_code != "UNSUPPORTED_FORMAT":
-		printerr("  Esperado unsupported/UNSUPPORTED_FORMAT para CSV existente, obtido kind='%s' code='%s'" % [csv_res.kind, csv_res.error_code])
+	# Locator que NÃO é row: permanece unsupported em CSV existente
+	var non_row_res: MediaLoadResult = loader.load_item(existing_csv_source, "page:1")
+	if non_row_res.ok or non_row_res.kind != "unsupported" or non_row_res.error_code != "UNSUPPORTED_FORMAT":
+		printerr("  Esperado unsupported/UNSUPPORTED_FORMAT para CSV sem locator row:, obtido kind='%s' code='%s'" % [non_row_res.kind, non_row_res.error_code])
+		passed = false
+
+	# Locator row: carrega a linha sob demanda como texto legível
+	var row_res: MediaLoadResult = loader.load_item(existing_csv_source, "row:dream_042")
+	if not row_res.ok or row_res.kind != "text" or not row_res.text_content.contains("Hangar"):
+		printerr("  Esperado texto contendo 'Hangar' para row:dream_042, obtido ok=%s kind=%s" % [str(row_res.ok), row_res.kind])
 		passed = false
 
 	if not _remove_temp_file(TMP_CSV_PATH):
@@ -177,3 +197,105 @@ func test_cache_cap_and_clear() -> bool:
 			passed = false
 
 	return passed
+
+
+func test_file_locator_in_temp_folder() -> bool:
+	var abs_dir: String = ProjectSettings.globalize_path(TMP_FOLDER_PATH)
+	if DirAccess.make_dir_recursive_absolute(abs_dir) != OK:
+		printerr("  Falha ao criar pasta temporária de mídia.")
+		return false
+
+	var file_path: String = TMP_FOLDER_PATH + "/anotacao.txt"
+	var expected: String = "Conteúdo carregado via file:anotacao.txt"
+	var passed: bool = true
+
+	if not _write_temp_file(file_path, expected):
+		printerr("  Falha ao criar arquivo na pasta temporária.")
+		passed = false
+
+	if passed:
+		var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+		var folder_src: SourceRecord = SourceRecord.new(
+			"src_tmp_folder",
+			"Pasta Mídia",
+			"image_folder",
+			2026,
+			"2026-12-22",
+			TMP_FOLDER_PATH,
+			1,
+			"file"
+		)
+		var res: MediaLoadResult = loader.load_item(folder_src, "file:anotacao.txt")
+		if not res.ok or res.kind != "text" or res.text_content != expected:
+			printerr("  Leitura de file:anotacao.txt falhou: ok=%s kind=%s code=%s" % [str(res.ok), res.kind, res.error_code])
+			passed = false
+
+	if not (_remove_temp_file(file_path) and _remove_temp_dir(TMP_FOLDER_PATH)):
+		printerr("  Falha ao limpar pasta temporária de mídia.")
+		passed = false
+
+	return passed
+
+
+func test_zip_and_zip_row_locators() -> bool:
+	var packer: ZIPPacker = ZIPPacker.new()
+	if packer.open(TMP_ZIP_PATH) != OK:
+		printerr("  Falha ao criar ZIP temporário de mídia.")
+		return false
+
+	packer.start_file("Notes/diario.md")
+	packer.write_file("# Diário no ZIP\nTexto interno.".to_utf8_buffer())
+	packer.close_file()
+
+	packer.start_file("Tables/sonhos.csv")
+	packer.write_file("id,Titulo,Local\ns07,Biblioteca Submersa,Vazio\n".to_utf8_buffer())
+	packer.close_file()
+	packer.close()
+
+	var passed: bool = true
+	var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var zip_src: SourceRecord = SourceRecord.new(
+		"src_tmp_zip",
+		"ZIP Mídia",
+		"notion_zip",
+		2026,
+		"2026-12-22",
+		TMP_ZIP_PATH,
+		2,
+		"zip"
+	)
+
+	var md_res: MediaLoadResult = loader.load_item(zip_src, "zip:Notes/diario.md")
+	if not md_res.ok or md_res.kind != "text" or not md_res.text_content.contains("Texto interno."):
+		printerr("  Falha em zip:Notes/diario.md: ok=%s code=%s" % [str(md_res.ok), md_res.error_code])
+		passed = false
+
+	var row_res: MediaLoadResult = loader.load_item(zip_src, "zip_row:Tables/sonhos.csv:s07")
+	if not row_res.ok or row_res.kind != "text" or not row_res.text_content.contains("Biblioteca Submersa"):
+		printerr("  Falha em zip_row:Tables/sonhos.csv:s07: ok=%s code=%s" % [str(row_res.ok), row_res.error_code])
+		passed = false
+
+	if not _remove_temp_file(TMP_ZIP_PATH):
+		printerr("  Falha ao remover ZIP temporário de mídia.")
+		passed = false
+
+	return passed
+
+
+func test_blocks_path_traversal_in_file_locator() -> bool:
+	var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var folder_src: SourceRecord = SourceRecord.new(
+		"src_traversal",
+		"Pasta Teste",
+		"image_folder",
+		2026,
+		"2026-12-22",
+		TMP_FOLDER_PATH,
+		1,
+		"file"
+	)
+	var res: MediaLoadResult = loader.load_item(folder_src, "file:../segredo.txt")
+	if res.ok or res.error_code != "INVALID_LOCATOR_PATH":
+		printerr("  Path traversal deveria ser bloqueado com INVALID_LOCATOR_PATH, obteve ok=%s code=%s" % [str(res.ok), res.error_code])
+		return false
+	return true

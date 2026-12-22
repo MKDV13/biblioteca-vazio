@@ -5,11 +5,13 @@ signal raise_all_requested
 signal filter_tag_requested(raw_tag: String)
 signal collapse_requested
 signal open_reader_requested
+signal import_requested
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
 var _raise_all_button: Button = null
 var _open_reader_button: Button = null
+var _import_button: Button = null
 var _tag_selector: OptionButton = null
 var _tag_input: LineEdit = null
 var _filter_button: Button = null
@@ -80,6 +82,8 @@ func set_controls_enabled(enabled: bool) -> void:
 		_raise_all_button.disabled = not enabled
 	if _open_reader_button != null:
 		_open_reader_button.disabled = (not enabled) or (_last_shelf_count <= 0)
+	if _import_button != null:
+		_import_button.disabled = not enabled
 	if _tag_selector != null:
 		_tag_selector.disabled = (not enabled) or _tag_values.is_empty()
 	if _tag_input != null:
@@ -158,13 +162,18 @@ func _build_ui() -> void:
 	_open_reader_button.pressed.connect(_on_open_reader_pressed)
 	controls_row.add_child(_open_reader_button)
 
+	_import_button = Button.new()
+	_import_button.text = "Importar"
+	_import_button.pressed.connect(_on_import_pressed)
+	controls_row.add_child(_import_button)
+
 	_tag_selector = OptionButton.new()
-	_tag_selector.custom_minimum_size = Vector2(130.0, 0.0)
+	_tag_selector.custom_minimum_size = Vector2(118.0, 0.0)
 	controls_row.add_child(_tag_selector)
 
 	_tag_input = LineEdit.new()
 	_tag_input.placeholder_text = "#mecha"
-	_tag_input.custom_minimum_size = Vector2(150.0, 0.0)
+	_tag_input.custom_minimum_size = Vector2(126.0, 0.0)
 	_tag_input.text_submitted.connect(_on_tag_input_submitted)
 	controls_row.add_child(_tag_input)
 
@@ -191,6 +200,10 @@ func _on_raise_all_pressed() -> void:
 
 func _on_open_reader_pressed() -> void:
 	open_reader_requested.emit()
+
+
+func _on_import_pressed() -> void:
+	import_requested.emit()
 
 
 func _on_filter_pressed() -> void:

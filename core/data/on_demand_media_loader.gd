@@ -2,6 +2,7 @@ class_name OnDemandMediaLoader
 extends RefCounted
 
 const MAX_CACHE_ENTRIES: int = 3
+const MAX_READ_BYTES: int = 4 * 1024 * 1024
 const IMAGE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp"]
 const TEXT_EXTENSIONS: Array[String] = ["txt", "md"]
 const DIRECT_CANDIDATE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "txt", "md"]
@@ -26,8 +27,16 @@ func load_item(source: SourceRecord, locator: String) -> MediaLoadResult:
 		return _cache[cache_key] as MediaLoadResult
 
 	var result: MediaLoadResult = null
-	if FileAccess.file_exists(raw_path):
-		result = _load_direct_file(raw_path)
+	if clean_locator.begins_with("file:"):
+		result = _load_file_locator(raw_path, clean_locator)
+	elif clean_locator.begins_with("zip:") or clean_locator.begins_with("zip_row:"):
+		result = _load_zip_locator(raw_path, clean_locator)
+	elif FileAccess.file_exists(raw_path):
+		var ext: String = raw_path.get_extension().to_lower()
+		if ext == "csv" and clean_locator.begins_with("row:"):
+			result = _load_csv_row_from_file(raw_path, clean_locator.substr(4).strip_edges())
+		else:
+			result = _load_direct_file(raw_path)
 	elif _directory_exists(raw_path):
 		result = _load_from_directory_locator(raw_path, clean_locator)
 	else:
@@ -63,7 +72,6 @@ func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 		if not _cache.has(key):
 			load_item(neighbor.source, neighbor.locator)
 
-	# Mantém o item atual como mais recente no cache
 	var current_item: ShelfItem = items[current_index]
 	if current_item != null and current_item.source != null:
 		var current_key: String = _make_cache_key(
@@ -82,6 +90,202 @@ func get_cache_size() -> int:
 func clear_cache() -> void:
 	_cache.clear()
 	_cache_order.clear()
+
+
+func _load_file_locator(raw_path: String, clean_locator: String) -> MediaLoadResult:
+	var rel_raw: String = clean_locator.substr(5).strip_edges().replace("\\", "/")
+	if not _is_safe_relative_subpath(rel_raw):
+		return MediaLoadResult.failure(
+			"missing",
+			"INVALID_LOCATOR_PATH",
+			"Locator '%s' contém caminho inválido ou bloqueado (path traversal)." % clean_locator,
+			raw_path
+		)
+
+	if _directory_exists(raw_path):
+		var target_path: String = raw_path.path_join(rel_raw)
+		if not FileAccess.file_exists(target_path):
+			return MediaLoadResult.failure(
+				"missing",
+				"FILE_NOT_FOUND",
+				"Arquivo '%s' não encontrado em '%s'." % [rel_raw, raw_path],
+				target_path
+			)
+		return _load_direct_file(target_path)
+
+	if FileAccess.file_exists(raw_path):
+		if raw_path.get_file() != rel_raw and rel_raw != raw_path.get_file():
+			return MediaLoadResult.failure(
+				"missing",
+				"FILE_NOT_FOUND",
+				"Locator '%s' não corresponde ao arquivo '%s'." % [clean_locator, raw_path],
+				raw_path
+			)
+		return _load_direct_file(raw_path)
+
+	return MediaLoadResult.failure(
+		"missing",
+		"FILE_NOT_FOUND",
+		"Arquivo ou diretório não encontrado no disco: %s" % raw_path,
+		raw_path
+	)
+
+
+func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResult:
+	if row_key.is_empty():
+		return MediaLoadResult.failure(
+			"missing",
+			"EMPTY_ROW_KEY",
+			"Chave de linha CSV vazia para '%s'." % csv_path,
+			csv_path
+		)
+
+	var file: FileAccess = FileAccess.open(csv_path, FileAccess.READ)
+	if file == null:
+		return MediaLoadResult.failure(
+			"missing",
+			"FILE_OPEN_ERROR",
+			"Falha ao abrir CSV (%s): código %d" % [csv_path, FileAccess.get_open_error()],
+			csv_path
+		)
+	if file.get_length() > MAX_READ_BYTES:
+		file.close()
+		return MediaLoadResult.failure(
+			"unsupported",
+			"FILE_TOO_LARGE",
+			"CSV excede 4 MB para leitura sob demanda: %s" % csv_path,
+			csv_path
+		)
+	var raw_text: String = file.get_as_text()
+	file.close()
+
+	return _extract_csv_row_result(raw_text, row_key, csv_path)
+
+
+func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResult:
+	if not FileAccess.file_exists(zip_path):
+		return MediaLoadResult.failure(
+			"missing",
+			"FILE_NOT_FOUND",
+			"Arquivo .zip não encontrado no disco: %s" % zip_path,
+			zip_path
+		)
+
+	if zip_path.get_extension().to_lower() != "zip":
+		return MediaLoadResult.failure(
+			"unsupported",
+			"UNSUPPORTED_FORMAT",
+			"Locator ZIP exige origem .zip: %s" % zip_path,
+			zip_path
+		)
+
+	var is_zip_row: bool = clean_locator.begins_with("zip_row:")
+	var entry_path: String = ""
+	var row_key: String = ""
+
+	if is_zip_row:
+		var payload: String = clean_locator.substr(8).strip_edges()
+		var sep_idx: int = payload.rfind(":")
+		if sep_idx <= 0 or sep_idx >= payload.length() - 1:
+			return MediaLoadResult.failure(
+				"missing",
+				"INVALID_ZIP_LOCATOR",
+				"Locator zip_row malformado: '%s'." % clean_locator,
+				zip_path
+			)
+		entry_path = payload.substr(0, sep_idx).replace("\\", "/")
+		row_key = payload.substr(sep_idx + 1).strip_edges()
+	else:
+		entry_path = clean_locator.substr(4).strip_edges().replace("\\", "/")
+
+	if not _is_safe_relative_subpath(entry_path):
+		return MediaLoadResult.failure(
+			"missing",
+			"INVALID_LOCATOR_PATH",
+			"Entrada ZIP bloqueada ou inválida: '%s'." % entry_path,
+			zip_path
+		)
+
+	var reader: ZIPReader = ZIPReader.new()
+	var open_err: Error = reader.open(zip_path)
+	if open_err != OK:
+		return MediaLoadResult.failure(
+			"missing",
+			"ZIP_OPEN_FAILED",
+			"Falha ao abrir .zip (%s): código %d" % [zip_path, open_err],
+			zip_path
+		)
+
+	if not reader.file_exists(entry_path):
+		reader.close()
+		return MediaLoadResult.failure(
+			"missing",
+			"ZIP_ENTRY_NOT_FOUND",
+			"Entrada '%s' não encontrada em '%s'." % [entry_path, zip_path],
+			zip_path
+		)
+
+	var raw_bytes: PackedByteArray = reader.read_file(entry_path)
+	reader.close()
+
+	if raw_bytes.size() > MAX_READ_BYTES:
+		return MediaLoadResult.failure(
+			"unsupported",
+			"ENTRY_TOO_LARGE",
+			"Entrada '%s' excede 4 MB (%d bytes)." % [entry_path, raw_bytes.size()],
+			zip_path
+		)
+
+	var resolved_display: String = "%s#%s" % [zip_path, entry_path]
+	var text_content: String = raw_bytes.get_string_from_utf8()
+	if is_zip_row:
+		return _extract_csv_row_result(text_content, row_key, resolved_display)
+
+	return MediaLoadResult.success_text(resolved_display, AdapterUtils.strip_bom(text_content))
+
+
+func _extract_csv_row_result(raw_csv_text: String, row_key: String, resolved_display: String) -> MediaLoadResult:
+	var parsed_rows: Array[PackedStringArray] = AdapterUtils.parse_csv_text(raw_csv_text)
+	if parsed_rows.size() < 2:
+		return MediaLoadResult.failure(
+			"missing",
+			"CSV_ROW_NOT_FOUND",
+			"CSV sem linhas de dados em '%s'." % resolved_display,
+			resolved_display
+		)
+
+	var headers: PackedStringArray = parsed_rows[0]
+	var data_rows: Array[PackedStringArray] = []
+	for idx: int in range(1, parsed_rows.size()):
+		if not AdapterUtils.is_csv_row_empty(parsed_rows[idx]):
+			data_rows.append(parsed_rows[idx])
+
+	var id_col_index: int = -1
+	for col_idx: int in range(headers.size()):
+		if AdapterUtils.ID_HEADERS.has(AdapterUtils.normalize_header_key(headers[col_idx])):
+			id_col_index = col_idx
+			break
+
+	if id_col_index != -1:
+		for row: PackedStringArray in data_rows:
+			if id_col_index < row.size():
+				var cell_key: String = row[id_col_index].strip_edges()
+				if cell_key == row_key or cell_key == "row:" + row_key:
+					var formatted_by_id: String = AdapterUtils.format_csv_row_as_text(headers, row)
+					return MediaLoadResult.success_text(resolved_display, formatted_by_id)
+
+	if row_key.is_valid_int():
+		var idx_1based: int = row_key.to_int()
+		if idx_1based >= 1 and idx_1based <= data_rows.size():
+			var formatted_by_idx: String = AdapterUtils.format_csv_row_as_text(headers, data_rows[idx_1based - 1])
+			return MediaLoadResult.success_text(resolved_display, formatted_by_idx)
+
+	return MediaLoadResult.failure(
+		"missing",
+		"CSV_ROW_NOT_FOUND",
+		"Linha '%s' não encontrada no CSV '%s'." % [row_key, resolved_display],
+		resolved_display
+	)
 
 
 func _load_from_directory_locator(dir_path: String, clean_locator: String) -> MediaLoadResult:
@@ -151,6 +355,15 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 		"Formato '%s' não é suportado pelo leitor 2D neste lote: %s" % [ext_label, path],
 		path
 	)
+
+
+func _is_safe_relative_subpath(rel_path: String) -> bool:
+	if rel_path.is_empty() or rel_path.begins_with("/") or rel_path.contains(":"):
+		return false
+	for segment: String in rel_path.split("/"):
+		if segment.is_empty() or segment == "." or segment == "..":
+			return false
+	return true
 
 
 func _directory_exists(path: String) -> bool:
