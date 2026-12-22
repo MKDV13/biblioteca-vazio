@@ -29,7 +29,9 @@ static func normalize_tags(raw_tags: Array) -> Array[String]:
 
 func load_default() -> CatalogLoadResult:
 	if FileAccess.file_exists(USER_CATALOG_PATH):
-		return load_from_path(USER_CATALOG_PATH)
+		var user_result: CatalogLoadResult = load_from_path(USER_CATALOG_PATH)
+		user_result.is_sample_fallback = false
+		return user_result
 
 	var sample_result: CatalogLoadResult = load_from_path(SAMPLE_CATALOG_PATH)
 	sample_result.is_sample_fallback = true

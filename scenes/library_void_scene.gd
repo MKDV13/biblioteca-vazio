@@ -16,6 +16,9 @@ const CAMERA_PITCH_MAX_RAD: float = deg_to_rad(20.0)
 const CAMERA_LOOK_SENSITIVITY: float = 0.0035
 const CAMERA_SMOOTH_SPEED: float = 10.0
 
+const CLICK_DRAG_THRESHOLD_PX: float = 8.0
+const RAYCAST_MAX_DISTANCE: float = 60.0
+
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
 var _origin_label: String = "indisponível"
@@ -23,15 +26,24 @@ var _origin_label: String = "indisponível"
 var _shelves_root: Node3D = null
 var _active_shelves: Array[ShelfBlock] = []
 var _retiring_shelves: Array[ShelfBlock] = []
+var _hovered_shelf: ShelfBlock = null
+
+var _view_mode: String = "none"
+var _current_filter_tag: String = ""
+var _open_shelf_id: String = ""
 
 var _camera_pivot: Node3D = null
+var _camera: Camera3D = null
 var _is_looking: bool = false
+var _left_pressing: bool = false
+var _left_press_pos: Vector2 = Vector2.ZERO
 var _target_yaw: float = 0.0
 var _target_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 
 var _hud: DeskHud = null
+var _reader_panel: BookReaderPanel = null
 
 
 func _ready() -> void:
@@ -45,27 +57,54 @@ func _ready() -> void:
 	add_child(_shelves_root)
 
 	_build_hud()
+	_build_reader_overlay()
 	_load_initial_catalog()
 	print("[BOOT_OK]")
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key_event: InputEventKey = event as InputEventKey
+		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+			if _reader_panel != null and _reader_panel.visible:
+				_reader_panel.close_reader()
+				get_viewport().set_input_as_handled()
+		return
+
+	if _reader_panel != null and _reader_panel.visible:
+		return
+
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
 		if mouse_button.button_index == MOUSE_BUTTON_RIGHT:
 			_is_looking = mouse_button.pressed
-	elif event is InputEventMouseMotion and _is_looking:
+			if _is_looking:
+				_clear_hover_highlight()
+		elif mouse_button.button_index == MOUSE_BUTTON_LEFT:
+			if mouse_button.pressed:
+				_left_pressing = true
+				_left_press_pos = mouse_button.position
+			elif _left_pressing:
+				_left_pressing = false
+				if mouse_button.position.distance_to(_left_press_pos) <= CLICK_DRAG_THRESHOLD_PX:
+					var clicked_shelf: ShelfBlock = _pick_shelf_at(mouse_button.position)
+					if clicked_shelf != null:
+						_open_shelf_in_reader(clicked_shelf)
+	elif event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		_target_yaw = clampf(
-			_target_yaw - motion.relative.x * CAMERA_LOOK_SENSITIVITY,
-			-CAMERA_YAW_LIMIT_RAD,
-			CAMERA_YAW_LIMIT_RAD
-		)
-		_target_pitch = clampf(
-			_target_pitch - motion.relative.y * CAMERA_LOOK_SENSITIVITY,
-			CAMERA_PITCH_MIN_RAD,
-			CAMERA_PITCH_MAX_RAD
-		)
+		if _is_looking:
+			_target_yaw = clampf(
+				_target_yaw - motion.relative.x * CAMERA_LOOK_SENSITIVITY,
+				-CAMERA_YAW_LIMIT_RAD,
+				CAMERA_YAW_LIMIT_RAD
+			)
+			_target_pitch = clampf(
+				_target_pitch - motion.relative.y * CAMERA_LOOK_SENSITIVITY,
+				CAMERA_PITCH_MIN_RAD,
+				CAMERA_PITCH_MAX_RAD
+			)
+		else:
+			_update_hover_at(motion.position)
 
 
 func _process(delta: float) -> void:
@@ -88,7 +127,6 @@ func _build_environment() -> void:
 	env.ambient_light_color = Color(0.11, 0.13, 0.18, 1.0)
 	env.ambient_light_energy = 0.55
 
-	# Névoa tradicional leve, compatível com gl_compatibility (sem volumetric_fog)
 	env.fog_enabled = true
 	env.fog_light_color = VOID_BG_COLOR
 	env.fog_light_energy = 1.0
@@ -131,10 +169,8 @@ func _build_desk_and_warm_light() -> void:
 	shade_mat.albedo_color = Color(0.22, 0.28, 0.22, 1.0)
 	shade_mat.roughness = 0.65
 
-	# Tampo da mesa
 	_add_box_primitive(desk_root, "DeskTop", Vector3(2.2, 0.08, 1.05), Vector3(0.0, 0.78, 0.0), wood_mat)
 
-	# 4 pernas
 	var leg_offsets: Array[Vector3] = [
 		Vector3(-0.98, 0.37, -0.42),
 		Vector3(0.98, 0.37, -0.42),
@@ -144,21 +180,36 @@ func _build_desk_and_warm_light() -> void:
 	for idx: int in range(leg_offsets.size()):
 		_add_box_primitive(desk_root, "DeskLeg_%d" % idx, Vector3(0.08, 0.74, 0.08), leg_offsets[idx], wood_mat)
 
-	# Luminária de mesa (lado direito)
 	var lamp_x: float = 0.72
 	var lamp_z: float = -0.18
 	_add_cylinder_primitive(desk_root, "LampBase", 0.12, 0.14, 0.04, Vector3(lamp_x, 0.84, lamp_z), metal_mat)
 	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.46, Vector3(lamp_x, 1.09, lamp_z), metal_mat)
 	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.16, Vector3(lamp_x - 0.04, 1.33, lamp_z), shade_mat)
 
-	# Única luz dinâmica ativa na cena (calor na mesa, sem sombra para HD 4000)
+	# Lâmpada unshaded dentro da cúpula (zero luz dinâmica adicional)
+	var bulb_node: MeshInstance3D = MeshInstance3D.new()
+	bulb_node.name = "LampBulbVisual"
+	var bulb_mesh: SphereMesh = SphereMesh.new()
+	bulb_mesh.radius = 0.044
+	bulb_mesh.height = 0.088
+	bulb_mesh.radial_segments = 12
+	bulb_mesh.rings = 8
+	bulb_node.mesh = bulb_mesh
+	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bulb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bulb_mat.albedo_color = Color(1.0, 0.88, 0.64, 1.0)
+	bulb_node.material_override = bulb_mat
+	bulb_node.position = Vector3(lamp_x - 0.04, 1.275, lamp_z)
+	desk_root.add_child(bulb_node)
+
+	# Única luz dinâmica ativa na cena, posicionada para banhar o tampo sem estourar a haste
 	var desk_light: OmniLight3D = OmniLight3D.new()
 	desk_light.name = "WarmDeskLight"
-	desk_light.position = Vector3(lamp_x - 0.06, 1.24, lamp_z + 0.02)
+	desk_light.position = Vector3(lamp_x - 0.18, 1.20, lamp_z + 0.12)
 	desk_light.light_color = WARM_LAMP_COLOR
-	desk_light.light_energy = 2.6
-	desk_light.omni_range = 11.5
-	desk_light.omni_attenuation = 1.45
+	desk_light.light_energy = 2.85
+	desk_light.omni_range = 10.8
+	desk_light.omni_attenuation = 1.55
 	desk_light.shadow_enabled = false
 	desk_root.add_child(desk_light)
 
@@ -209,13 +260,13 @@ func _build_camera() -> void:
 	_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
 	add_child(_camera_pivot)
 
-	var camera: Camera3D = Camera3D.new()
-	camera.name = "DeskCamera"
-	camera.fov = 58.0
-	camera.near = 0.05
-	camera.far = 90.0
-	camera.current = true
-	_camera_pivot.add_child(camera)
+	_camera = Camera3D.new()
+	_camera.name = "DeskCamera"
+	_camera.fov = 58.0
+	_camera.near = 0.05
+	_camera.far = 90.0
+	_camera.current = true
+	_camera_pivot.add_child(_camera)
 
 
 func _build_hud() -> void:
@@ -225,13 +276,28 @@ func _build_hud() -> void:
 	_hud.raise_all_requested.connect(_on_raise_all_requested)
 	_hud.filter_tag_requested.connect(_on_filter_tag_requested)
 	_hud.collapse_requested.connect(_on_collapse_requested)
+	_hud.open_reader_requested.connect(_on_open_reader_requested)
+
+
+func _build_reader_overlay() -> void:
+	var reader_layer: CanvasLayer = CanvasLayer.new()
+	reader_layer.name = "ReaderLayer"
+	reader_layer.layer = 10
+	add_child(reader_layer)
+
+	_reader_panel = BookReaderPanel.new()
+	_reader_panel.name = "BookReaderPanel"
+	reader_layer.add_child(_reader_panel)
+	_reader_panel.closed.connect(_on_reader_closed)
+	_reader_panel.save_anchor_requested.connect(_on_save_anchor_requested)
+	_reader_panel.delete_anchor_requested.connect(_on_delete_anchor_requested)
 
 
 func _load_initial_catalog() -> void:
 	var result: CatalogLoadResult = _repository.load_default()
 	if not result.ok or result.snapshot == null:
 		_snapshot = null
-		_origin_label = result.origin_path.get_file() if not result.origin_path.is_empty() else "desconhecida"
+		_origin_label = result.origin_path if not result.origin_path.is_empty() else "desconhecida"
 		_hud.set_controls_enabled(false)
 		_hud.set_available_tags([])
 		_hud.show_error("[%s] %s" % [result.error_code, result.error_message])
@@ -239,19 +305,22 @@ func _load_initial_catalog() -> void:
 		return
 
 	_snapshot = result.snapshot
-	_origin_label = result.origin_path.get_file()
 	if result.is_sample_fallback:
-		_origin_label += " (exemplo)"
+		_origin_label = "%s (exemplo)" % result.origin_path.get_file()
+	else:
+		_origin_label = result.origin_path
 
 	_hud.clear_error()
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
-	_hud.set_status(_origin_label, 0, 0, "Pronto — clique direito para olhar ao redor")
+	_hud.set_status(_origin_label, 0, 0, "Clique em uma estante ou use o painel")
 
 
 func _on_raise_all_requested() -> void:
 	if _snapshot == null:
 		return
+	_view_mode = "all"
+	_current_filter_tag = ""
 	var projections: Array[ShelfProjection] = ShelfQuery.build_all_shelves(
 		_snapshot,
 		"by_source",
@@ -268,6 +337,8 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Informe ou selecione uma tag")
 		return
 
+	_view_mode = "tag"
+	_current_filter_tag = normalized
 	var projection: ShelfProjection = ShelfQuery.build_shelf_by_tag(_snapshot, normalized)
 	if projection.is_empty():
 		_retire_active_shelves()
@@ -279,8 +350,181 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 
 
 func _on_collapse_requested() -> void:
+	_view_mode = "none"
+	_current_filter_tag = ""
 	_retire_active_shelves()
 	_hud.set_status(_origin_label, 0, 0, "Estantes recolhidas")
+
+
+func _on_open_reader_requested() -> void:
+	if _active_shelves.is_empty():
+		return
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf):
+			_open_shelf_in_reader(shelf)
+			return
+
+
+func _open_shelf_in_reader(shelf: ShelfBlock) -> void:
+	if shelf == null or _reader_panel == null or _snapshot == null:
+		return
+	var projection: ShelfProjection = shelf.get_projection()
+	if projection == null:
+		return
+	_is_looking = false
+	_left_pressing = false
+	_clear_hover_highlight()
+	_open_shelf_id = projection.shelf_id
+	_reader_panel.open_projection(projection, _snapshot, 0)
+
+
+func _on_reader_closed() -> void:
+	_open_shelf_id = ""
+	_is_looking = false
+	_left_pressing = false
+
+
+func _on_save_anchor_requested(
+	anchor_id: String,
+	source_id: String,
+	locator: String,
+	title: String,
+	date_text: String,
+	note: String,
+	raw_tags: Array,
+	meta: Dictionary
+) -> void:
+	var mutation: AnchorMutationResult = CatalogEditor.upsert_anchor(
+		_snapshot,
+		anchor_id,
+		source_id,
+		locator,
+		title,
+		date_text,
+		note,
+		raw_tags,
+		meta
+	)
+	_apply_catalog_mutation(mutation, "Salvo em %s" % CatalogRepository.USER_CATALOG_PATH)
+
+
+func _on_delete_anchor_requested(anchor_id: String) -> void:
+	var mutation: AnchorMutationResult = CatalogEditor.delete_anchor(_snapshot, anchor_id)
+	_apply_catalog_mutation(mutation, "Post-it excluído e salvo em %s" % CatalogRepository.USER_CATALOG_PATH)
+
+
+func _apply_catalog_mutation(mutation: AnchorMutationResult, success_message: String) -> void:
+	if mutation == null or not mutation.ok or mutation.snapshot == null:
+		var err_code: String = mutation.error_code if mutation != null else "UNKNOWN_ERROR"
+		var err_msg: String = mutation.error_message if mutation != null else "Erro desconhecido."
+		var full_err: String = "[%s] %s" % [err_code, err_msg]
+		_reader_panel.show_feedback(full_err, true)
+		_hud.show_error(full_err)
+		return
+
+	var save_err: Error = _repository.save_user_catalog(mutation.snapshot)
+	if save_err != OK:
+		var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
+		_reader_panel.show_feedback(io_msg, true)
+		_hud.show_error(io_msg)
+		return
+
+	_snapshot = mutation.snapshot
+	_origin_label = CatalogRepository.USER_CATALOG_PATH
+	_hud.clear_error()
+	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+
+	var updated_open_projection: ShelfProjection = _rebuild_active_view_after_mutation()
+	if _reader_panel != null and _reader_panel.visible:
+		_reader_panel.refresh_after_mutation(
+			updated_open_projection,
+			_snapshot,
+			mutation.anchor_id,
+			success_message,
+			false
+		)
+
+
+func _rebuild_active_view_after_mutation() -> ShelfProjection:
+	if _snapshot == null:
+		_retire_active_shelves()
+		return null
+
+	var projections: Array[ShelfProjection] = []
+	var detail: String = ""
+
+	if _view_mode == "all":
+		projections = ShelfQuery.build_all_shelves(_snapshot, "by_source", MAX_SHELVES)
+		detail = "Modo: todas as fontes"
+		_present_projections(projections, detail)
+	elif _view_mode == "tag" and not _current_filter_tag.is_empty():
+		var tag_proj: ShelfProjection = ShelfQuery.build_shelf_by_tag(_snapshot, _current_filter_tag)
+		if tag_proj.is_empty():
+			_retire_active_shelves()
+			_hud.set_status(_origin_label, 0, 0, "Nenhuma âncora restante para #%s" % _current_filter_tag)
+			return tag_proj
+		projections = [tag_proj]
+		detail = "Filtro: #%s" % _current_filter_tag
+		_present_projections(projections, detail)
+	else:
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Catálogo atualizado")
+
+	for projection: ShelfProjection in projections:
+		if projection.shelf_id == _open_shelf_id:
+			return projection
+
+	if not projections.is_empty():
+		_open_shelf_id = projections[0].shelf_id
+		return projections[0]
+
+	if _open_shelf_id.begins_with("tag:"):
+		return ShelfQuery.build_shelf_by_tag(_snapshot, _open_shelf_id.substr(4))
+
+	return null
+
+
+func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
+	if _camera == null:
+		return null
+	var world_3d: World3D = get_world_3d()
+	if world_3d == null:
+		return null
+
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+
+	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return null
+
+	var collider_variant: Variant = hit.get("collider", null)
+	if not (collider_variant is Node):
+		return null
+	var parent_node: Node = (collider_variant as Node).get_parent()
+	if parent_node is ShelfBlock:
+		var shelf: ShelfBlock = parent_node as ShelfBlock
+		if _active_shelves.has(shelf):
+			return shelf
+	return null
+
+
+func _update_hover_at(screen_pos: Vector2) -> void:
+	var hit_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
+	if hit_shelf == _hovered_shelf:
+		return
+	_clear_hover_highlight()
+	if hit_shelf != null and is_instance_valid(hit_shelf):
+		_hovered_shelf = hit_shelf
+		_hovered_shelf.set_highlighted(true)
+
+
+func _clear_hover_highlight() -> void:
+	if _hovered_shelf != null and is_instance_valid(_hovered_shelf):
+		_hovered_shelf.set_highlighted(false)
+	_hovered_shelf = null
 
 
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:
@@ -310,7 +554,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 
 
 func _retire_active_shelves() -> void:
-	# Cliques rápidos: libera imediatamente estantes que já estavam afundando para evitar acúmulo/sobreposição
+	_clear_hover_highlight()
 	for old_shelf: ShelfBlock in _retiring_shelves:
 		if is_instance_valid(old_shelf):
 			old_shelf.cancel_and_free_immediately()

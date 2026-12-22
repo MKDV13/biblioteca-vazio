@@ -15,12 +15,19 @@ const BOOK_BASE_WIDTH: float = 0.11
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
 
+const FRAME_COLOR_NORMAL: Color = Color(0.11, 0.12, 0.14, 1.0)
+const FRAME_COLOR_HIGHLIGHT: Color = Color(0.22, 0.20, 0.17, 1.0)
+const LABEL_COLOR_NORMAL: Color = Color(0.92, 0.88, 0.80, 1.0)
+const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.90, 0.66, 1.0)
+
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
 var _frame_material: StandardMaterial3D = null
 var _books_material: StandardMaterial3D = null
 var _books_multimesh_node: MultiMeshInstance3D = null
 var _header_label: Label3D = null
+var _hitbox_shape: CollisionShape3D = null
+var _is_highlighted: bool = false
 
 
 func configure(p_projection: ShelfProjection) -> void:
@@ -30,12 +37,28 @@ func configure(p_projection: ShelfProjection) -> void:
 	_build_visuals()
 
 
+func get_projection() -> ShelfProjection:
+	return projection
+
+
+func set_highlighted(enabled: bool) -> void:
+	if _is_highlighted == enabled:
+		return
+	_is_highlighted = enabled
+	if _frame_material != null:
+		_frame_material.albedo_color = FRAME_COLOR_HIGHLIGHT if enabled else FRAME_COLOR_NORMAL
+	if _header_label != null:
+		_header_label.modulate = LABEL_COLOR_HIGHLIGHT if enabled else LABEL_COLOR_NORMAL
+
+
 func get_hidden_y() -> float:
 	return HIDDEN_Y_OFFSET
 
 
 func rise_to(target_y: float = 0.0, delay_sec: float = 0.0) -> void:
 	_kill_active_tween()
+	if _hitbox_shape != null:
+		_hitbox_shape.disabled = false
 	var tween: Tween = create_tween()
 	_active_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
@@ -47,6 +70,9 @@ func rise_to(target_y: float = 0.0, delay_sec: float = 0.0) -> void:
 
 func sink_and_free(delay_sec: float = 0.0) -> void:
 	_kill_active_tween()
+	set_highlighted(false)
+	if _hitbox_shape != null:
+		_hitbox_shape.disabled = true
 	var tween: Tween = create_tween()
 	_active_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
@@ -59,6 +85,8 @@ func sink_and_free(delay_sec: float = 0.0) -> void:
 
 func cancel_and_free_immediately() -> void:
 	_kill_active_tween()
+	if _hitbox_shape != null:
+		_hitbox_shape.disabled = true
 	queue_free()
 
 
@@ -71,9 +99,10 @@ func _kill_active_tween() -> void:
 func _build_visuals() -> void:
 	for child: Node in get_children():
 		child.queue_free()
+	_is_highlighted = false
 
 	_frame_material = StandardMaterial3D.new()
-	_frame_material.albedo_color = Color(0.11, 0.12, 0.14, 1.0)
+	_frame_material.albedo_color = FRAME_COLOR_NORMAL
 	_frame_material.roughness = 0.9
 
 	_books_material = StandardMaterial3D.new()
@@ -84,6 +113,7 @@ func _build_visuals() -> void:
 	_build_frame()
 	_build_books_multimesh()
 	_build_header_label()
+	_build_hitbox()
 
 
 func _build_frame() -> void:
@@ -91,7 +121,6 @@ func _build_frame() -> void:
 	frame_root.name = "Frame"
 	add_child(frame_root)
 
-	# Base e topo
 	_add_frame_box(
 		frame_root,
 		"Base",
@@ -105,7 +134,6 @@ func _build_frame() -> void:
 		Vector3(0.0, SHELF_HEIGHT - FRAME_THICKNESS * 0.5, 0.0)
 	)
 
-	# Laterais
 	var side_height: float = SHELF_HEIGHT - FRAME_THICKNESS * 2.0
 	var side_x: float = (SHELF_WIDTH - FRAME_THICKNESS) * 0.5
 	_add_frame_box(
@@ -121,7 +149,6 @@ func _build_frame() -> void:
 		Vector3(side_x, SHELF_HEIGHT * 0.5, 0.0)
 	)
 
-	# Fundo em +Z (a frente da estante aponta para -Z, voltada para a mesa)
 	_add_frame_box(
 		frame_root,
 		"BackPanel",
@@ -129,7 +156,6 @@ func _build_frame() -> void:
 		Vector3(0.0, SHELF_HEIGHT * 0.5, SHELF_DEPTH * 0.5 - 0.015)
 	)
 
-	# Prateleiras internas
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0
 	var inner_depth: float = SHELF_DEPTH - 0.04
 	for level: int in range(1, SHELF_LEVEL_COUNT):
@@ -216,14 +242,28 @@ func _build_header_label() -> void:
 	_header_label.text = "%s\n(%d %s)" % [title_text, count_text, "item" if count_text == 1 else "itens"]
 	_header_label.font_size = 38
 	_header_label.pixel_size = 0.0045
-	_header_label.modulate = Color(0.92, 0.88, 0.80, 1.0)
+	_header_label.modulate = LABEL_COLOR_NORMAL
 	_header_label.outline_size = 6
 	_header_label.outline_modulate = Color(0.03, 0.04, 0.06, 1.0)
 	_header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_header_label.position = Vector3(0.0, SHELF_HEIGHT + 0.24, -0.02)
-	# Label3D aponta para +Z por padrão; girar PI faz o texto encarar a mesa (-Z)
 	_header_label.rotation = Vector3(0.0, PI, 0.0)
 	add_child(_header_label)
+
+
+func _build_hitbox() -> void:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "ShelfHitbox"
+	add_child(body)
+
+	var shape_node: CollisionShape3D = CollisionShape3D.new()
+	shape_node.name = "BoxShape"
+	var box_shape: BoxShape3D = BoxShape3D.new()
+	box_shape.size = Vector3(SHELF_WIDTH, SHELF_HEIGHT, SHELF_DEPTH)
+	shape_node.shape = box_shape
+	shape_node.position = Vector3(0.0, SHELF_HEIGHT * 0.5, 0.0)
+	body.add_child(shape_node)
+	_hitbox_shape = shape_node
 
 
 func _get_level_surface_y(level_index: int) -> float:

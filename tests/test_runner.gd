@@ -13,6 +13,12 @@ func _initialize() -> void:
 	var query_suite: TestShelfQuery = TestShelfQuery.new()
 	_run_suite("TestShelfQuery", query_suite.get_tests())
 
+	var editor_suite: TestCatalogEditor = TestCatalogEditor.new()
+	_run_suite("TestCatalogEditor", editor_suite.get_tests())
+
+	var media_suite: TestMediaLoader = TestMediaLoader.new()
+	_run_suite("TestMediaLoader", media_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)
