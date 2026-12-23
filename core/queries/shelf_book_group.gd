@@ -14,6 +14,9 @@ const FALLBACK_ROW_NAME: String = "Geral"
 const MISSING_ROW_INDEX: int = 999998
 const FALLBACK_ROW_INDEX: int = 999999
 const ROW_LABEL_MAX_CHARS: int = 24
+const HEADER_TITLE_MAX_CHARS: int = 24
+const HEADER_BASE_CLEARANCE_Y: float = 0.10
+const HEADER_PER_EXTRA_ROW_Y: float = 0.025
 
 var book_id: String = ""
 var source_id: String = ""
@@ -211,13 +214,44 @@ static func compute_shelf_height(
 	return maxf(base_height, frame_thickness * 2.0 + float(safe_levels) * band_height)
 
 
+static func compute_header_label_y(shelf_height: float, level_count: int) -> float:
+	var safe_levels: int = clampi(level_count, MIN_SHELF_ROWS, MAX_SHELF_ROWS)
+	var extra_rows: int = maxi(safe_levels - MIN_SHELF_ROWS, 0)
+	return shelf_height + HEADER_BASE_CLEARANCE_Y + float(extra_rows) * HEADER_PER_EXTRA_ROW_Y
+
+
 static func truncate_row_label(raw_label: String, max_chars: int = ROW_LABEL_MAX_CHARS) -> String:
-	var clean: String = raw_label.strip_edges()
-	if max_chars <= 0 or clean.length() <= max_chars:
-		return clean
-	if max_chars <= 3:
-		return clean.substr(0, max_chars)
-	return clean.substr(0, max_chars - 3).strip_edges() + "..."
+	return _truncate_label_utf8(raw_label, max_chars)
+
+
+static func truncate_header_title(raw_title: String, max_chars: int = HEADER_TITLE_MAX_CHARS) -> String:
+	return _truncate_label_utf8(raw_title, max_chars)
+
+
+static func compute_row_book_x_positions(
+	book_widths: Array[float],
+	inner_width: float,
+	gap: float
+) -> Array[float]:
+	# Frente da estante aponta para -Z: para o observador olhando de frente, +X é esquerda e -X é direita.
+	var positions: Array[float] = []
+	if book_widths.is_empty() or inner_width <= 0.0:
+		return positions
+
+	var left_edge_x: float = inner_width * 0.5
+	var right_edge_x: float = -inner_width * 0.5
+	var cursor_x: float = left_edge_x
+	var safe_gap: float = maxf(gap, 0.0)
+
+	for idx: int in range(book_widths.size()):
+		var w: float = maxf(book_widths[idx], 0.001)
+		if idx > 0 and cursor_x - w < right_edge_x - 0.002:
+			break
+		var center_x: float = cursor_x - w * 0.5
+		positions.append(center_x)
+		cursor_x -= w + safe_gap
+
+	return positions
 
 
 static func compute_thickness_factor(p_page_count: int) -> float:
@@ -307,6 +341,9 @@ func build_cover_preview_item() -> ShelfItem:
 		if first_meta.is_empty() and not anc.meta.is_empty():
 			first_meta = anc.meta.duplicate(true)
 
+	first_meta.erase("shelf_collection")
+	first_meta.erase("shelf_collection_title")
+
 	if not shelf_row.is_empty():
 		first_meta["shelf_row"] = shelf_row
 		if shelf_row_index >= 0:
@@ -349,6 +386,15 @@ func _build_count_locator_label() -> String:
 	if kind == "section":
 		return "%d seções" % page_count
 	return "%d itens" % page_count
+
+
+static func _truncate_label_utf8(raw_text: String, max_chars: int) -> String:
+	var clean: String = raw_text.strip_edges()
+	if max_chars <= 0 or clean.length() <= max_chars:
+		return clean
+	if max_chars <= 3:
+		return clean.substr(0, max_chars)
+	return clean.substr(0, max_chars - 3).strip_edges() + "..."
 
 
 static func _extract_shelf_row_info(typed_items: Array[ShelfItem]) -> Dictionary:

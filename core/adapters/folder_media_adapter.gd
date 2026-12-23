@@ -204,8 +204,9 @@ static func _import_hierarchical_folder(
 	if folder_name.is_empty():
 		folder_name = "pasta_importada"
 	var clean_custom_title: String = custom_title.strip_edges()
-	var shelf_tag_base: String = clean_custom_title if not clean_custom_title.is_empty() else folder_name
-	var shelf_tag: String = CatalogRepository.normalize_tag(AdapterUtils.slugify_id(shelf_tag_base, 48))
+	var collection_title: String = clean_custom_title if not clean_custom_title.is_empty() else folder_name
+	var shelf_tag: String = CatalogRepository.normalize_tag(AdapterUtils.slugify_id(collection_title, 48))
+	var collection_key: String = shelf_tag if not shelf_tag.is_empty() else "estante"
 	var clean_color: String = AdapterUtils.sanitize_hex_color(dominant_color)
 
 	# Monta lista ordenada de prateleiras (subpastas nível 1 + "Geral" se houver arquivos soltos na raiz)
@@ -357,7 +358,7 @@ static func _import_hierarchical_folder(
 		var planned_anchors: Array[Dictionary] = []
 		var source_type: String = "image_folder"
 		var locator_kind: String = "file"
-		var description: String = "Prateleira: %s" % row_name
+		var description: String = "Estante: %s · Prateleira: %s" % [collection_title, row_name]
 
 		if kind == "standalone_doc":
 			var ext: String = str(plan["ext"])
@@ -381,7 +382,7 @@ static func _import_hierarchical_folder(
 				if page_count <= 0:
 					warnings.append("PDF sem páginas em '%s'." % str(plan["file_name"]))
 					continue
-				description = "Prateleira: %s · PDF (%d páginas)" % [row_name, page_count]
+				description = "Estante: %s · Prateleira: %s · PDF (%d páginas)" % [collection_title, row_name, page_count]
 				for page_num: int in range(1, page_count + 1):
 					planned_anchors.append({
 						"locator": "page:%d" % page_num,
@@ -389,6 +390,8 @@ static func _import_hierarchical_folder(
 						"tags": _combine_tags([shelf_tag, row_tag, "pdf"]),
 						"note": "",
 						"meta": {
+							"shelf_collection": collection_key,
+							"shelf_collection_title": collection_title,
 							"shelf_row": row_name,
 							"shelf_row_index": row_index,
 							"chapter_path": [],
@@ -402,7 +405,7 @@ static func _import_hierarchical_folder(
 					warnings.append("Documento '%s' sem itens extraíveis." % str(plan["file_name"]))
 					continue
 				var raw_items: Array = raw_items_var as Array
-				description = "Prateleira: %s · %s (%d itens)" % [row_name, ext.to_upper(), raw_items.size()]
+				description = "Estante: %s · Prateleira: %s · %s (%d itens)" % [collection_title, row_name, ext.to_upper(), raw_items.size()]
 				for item_var: Variant in raw_items:
 					if not (item_var is Dictionary):
 						continue
@@ -416,6 +419,8 @@ static func _import_hierarchical_folder(
 					var raw_meta: Variant = item_dict.get("meta", {})
 					if raw_meta is Dictionary:
 						item_meta = (raw_meta as Dictionary).duplicate(true)
+					item_meta["shelf_collection"] = collection_key
+					item_meta["shelf_collection_title"] = collection_title
 					item_meta["shelf_row"] = row_name
 					item_meta["shelf_row_index"] = row_index
 					item_meta["chapter_path"] = []
@@ -429,7 +434,7 @@ static func _import_hierarchical_folder(
 
 		elif kind == "loose_media":
 			var files_list: Array = plan["files"] as Array
-			description = "Prateleira: %s · Anexos soltos (%d arquivos)" % [row_name, files_list.size()]
+			description = "Estante: %s · Prateleira: %s · Anexos soltos (%d arquivos)" % [collection_title, row_name, files_list.size()]
 			for fname_var: Variant in files_list:
 				var fname: String = str(fname_var)
 				var ext: String = fname.get_extension().to_lower()
@@ -439,6 +444,8 @@ static func _import_hierarchical_folder(
 					"tags": _combine_tags([shelf_tag, row_tag]),
 					"note": "",
 					"meta": {
+						"shelf_collection": collection_key,
+						"shelf_collection_title": collection_title,
 						"shelf_row": row_name,
 						"shelf_row_index": row_index,
 						"chapter_path": [],
@@ -465,6 +472,8 @@ static func _import_hierarchical_folder(
 						"tags": _combine_tags([shelf_tag, row_tag, book_tag]),
 						"note": "",
 						"meta": {
+							"shelf_collection": collection_key,
+							"shelf_collection_title": collection_title,
 							"shelf_row": row_name,
 							"shelf_row_index": row_index,
 							"chapter_path": chapter_path,
@@ -494,6 +503,8 @@ static func _import_hierarchical_folder(
 								"tags": _combine_tags([shelf_tag, row_tag, book_tag, "pdf"]),
 								"note": "",
 								"meta": {
+									"shelf_collection": collection_key,
+									"shelf_collection_title": collection_title,
 									"shelf_row": row_name,
 									"shelf_row_index": row_index,
 									"chapter_path": chapter_path.duplicate(),
@@ -517,6 +528,8 @@ static func _import_hierarchical_folder(
 								var raw_meta: Variant = item_dict.get("meta", {})
 								if raw_meta is Dictionary:
 									item_meta = (raw_meta as Dictionary).duplicate(true)
+								item_meta["shelf_collection"] = collection_key
+								item_meta["shelf_collection_title"] = collection_title
 								item_meta["shelf_row"] = row_name
 								item_meta["shelf_row_index"] = row_index
 								item_meta["chapter_path"] = chapter_path.duplicate()
@@ -527,7 +540,7 @@ static func _import_hierarchical_folder(
 									"note": str(item_dict.get("preview", "")).strip_edges(),
 									"meta": item_meta,
 								})
-			description = "Prateleira: %s · Álbum (%d itens)" % [row_name, planned_anchors.size()]
+			description = "Estante: %s · Prateleira: %s · Álbum (%d itens)" % [collection_title, row_name, planned_anchors.size()]
 
 		if planned_anchors.is_empty():
 			continue

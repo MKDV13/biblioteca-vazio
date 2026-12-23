@@ -31,8 +31,8 @@ const FRAME_COLOR_NORMAL: Color = Color(0.082, 0.078, 0.074, 1.0)
 const FRAME_COLOR_HIGHLIGHT: Color = Color(0.18, 0.16, 0.13, 1.0)
 const LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.70, 1.0)
 const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.88, 0.62, 1.0)
-const ROW_LABEL_COLOR_NORMAL: Color = Color(0.75, 0.70, 0.60, 0.92)
-const ROW_LABEL_COLOR_HIGHLIGHT: Color = Color(0.94, 0.85, 0.66, 0.98)
+const ROW_LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.69, 0.96)
+const ROW_LABEL_COLOR_HIGHLIGHT: Color = Color(0.98, 0.89, 0.70, 1.0)
 
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
@@ -481,11 +481,11 @@ func _build_sequential_books(groups: Array[ShelfBookGroup]) -> void:
 	add_child(_books_root)
 
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0 - 0.14
-	var min_x: float = -inner_width * 0.5
-	var max_x: float = inner_width * 0.5
+	var left_edge_x: float = inner_width * 0.5
+	var right_edge_x: float = -inner_width * 0.5
 
 	var level: int = 0
-	var cursor_x: float = min_x
+	var cursor_x: float = left_edge_x
 
 	for idx: int in range(groups.size()):
 		var group: ShelfBookGroup = groups[idx]
@@ -494,14 +494,14 @@ func _build_sequential_books(groups: Array[ShelfBookGroup]) -> void:
 		var height_factor: float = 0.90 + float((idx * 7) % 5) * 0.05
 		var book_height: float = BOOK_BASE_HEIGHT * height_factor
 
-		if cursor_x + book_width > max_x and cursor_x > min_x:
+		if cursor_x - book_width < right_edge_x and cursor_x < left_edge_x:
 			level += 1
-			cursor_x = min_x
+			cursor_x = left_edge_x
 		if level >= _level_count:
 			break
 
-		var pos_x: float = cursor_x + book_width * 0.5
-		cursor_x += book_width + BOOK_GAP_X
+		var pos_x: float = cursor_x - book_width * 0.5
+		cursor_x -= book_width + BOOK_GAP_X
 		_spawn_book_node(group, level, pos_x, book_width, book_height)
 
 
@@ -511,8 +511,6 @@ func _build_labeled_row_books(rows: Array) -> void:
 	add_child(_books_root)
 
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0 - 0.14
-	var min_x: float = -inner_width * 0.5
-	var max_x: float = inner_width * 0.5
 
 	for row_idx: int in range(rows.size()):
 		if row_idx >= _level_count:
@@ -548,19 +546,24 @@ func _build_labeled_row_books(rows: Array) -> void:
 		if total_desired > inner_width and total_desired > 0.001:
 			width_scale = inner_width / total_desired
 		var row_gap: float = maxf(BOOK_GAP_X * width_scale, 0.006)
-		var cursor_x: float = min_x
 
-		for local_idx: int in range(row_books.size()):
+		var final_widths: Array[float] = []
+		for desired_w: float in desired_widths:
+			final_widths.append(maxf(desired_w * width_scale, BOOK_COMPACT_MIN_WIDTH))
+
+		var x_positions: Array[float] = ShelfBookGroup.compute_row_book_x_positions(
+			final_widths,
+			inner_width,
+			row_gap
+		)
+
+		for local_idx: int in range(x_positions.size()):
 			var group: ShelfBookGroup = row_books[local_idx]
-			var book_width: float = maxf(desired_widths[local_idx] * width_scale, BOOK_COMPACT_MIN_WIDTH)
-			if cursor_x + book_width > max_x + 0.002 and local_idx > 0:
-				break
+			var book_width: float = final_widths[local_idx]
 			var book_idx_seed: int = _book_entries.size()
 			var height_factor: float = 0.90 + float((book_idx_seed * 7) % 5) * 0.05
 			var book_height: float = BOOK_BASE_HEIGHT * height_factor
-			var pos_x: float = cursor_x + book_width * 0.5
-			cursor_x += book_width + row_gap
-			_spawn_book_node(group, level, pos_x, book_width, book_height)
+			_spawn_book_node(group, level, x_positions[local_idx], book_width, book_height)
 
 
 func _spawn_book_node(
@@ -657,10 +660,11 @@ func _build_row_label(level: int, raw_row_name: String, row_idx: int) -> void:
 	var row_label: Label3D = Label3D.new()
 	row_label.name = "RowLabel_%02d" % row_idx
 	row_label.text = truncated
-	row_label.font_size = 20
-	row_label.pixel_size = 0.0019
+	row_label.double_sided = false
+	row_label.font_size = 24
+	row_label.pixel_size = 0.00235
 	row_label.modulate = ROW_LABEL_COLOR_NORMAL
-	row_label.outline_size = 4
+	row_label.outline_size = 5
 	row_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
 	row_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var lip_y: float = _get_level_surface_y(level) - FRAME_THICKNESS * 0.45
@@ -678,12 +682,13 @@ func _mood_darken_spine_color(raw_color: Color) -> Color:
 func _build_header_label() -> void:
 	_header_label = Label3D.new()
 	_header_label.name = "HeaderLabel"
-	var title_text: String = "Estante"
+	var raw_title: String = "Estante"
 	var item_count: int = 0
 	if projection != null:
-		title_text = projection.title
+		raw_title = projection.title
 		item_count = projection.items.size()
 
+	var title_text: String = ShelfBookGroup.truncate_header_title(raw_title)
 	var book_count: int = _book_entries.size()
 	var book_word: String = "livro" if book_count == 1 else "livros"
 	var item_word: String = "item" if item_count == 1 else "itens"
@@ -701,13 +706,16 @@ func _build_header_label() -> void:
 	else:
 		_header_label.text = "%s\n(%d %s · %d %s)" % [title_text, book_count, book_word, item_count, item_word]
 
-	_header_label.font_size = 38
-	_header_label.pixel_size = 0.0045
+	_header_label.double_sided = false
+	_header_label.font_size = 34
+	_header_label.pixel_size = 0.0042
 	_header_label.modulate = LABEL_COLOR_NORMAL
 	_header_label.outline_size = 6
 	_header_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
 	_header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_header_label.position = Vector3(0.0, _shelf_height + 0.24, -0.02)
+	_header_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	var header_y: float = ShelfBookGroup.compute_header_label_y(_shelf_height, _level_count)
+	_header_label.position = Vector3(0.0, header_y, -0.02)
 	_header_label.rotation = Vector3(0.0, PI, 0.0)
 	add_child(_header_label)
 

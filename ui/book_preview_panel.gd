@@ -7,6 +7,8 @@ const FADE_IN_DURATION_SEC: float = 0.12
 const FADE_OUT_DURATION_SEC: float = 0.10
 
 const LAYOUT_META_KEYS: Array[String] = [
+	"shelf_collection",
+	"shelf_collection_title",
 	"shelf_row",
 	"shelf_row_index",
 	"page",

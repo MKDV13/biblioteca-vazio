@@ -9,6 +9,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_dynamic_height_and_level_count_3_to_6", "callable": Callable(self, "test_dynamic_height_and_level_count_3_to_6")},
 		{"name": "test_row_cap_merges_overflow_deterministically_without_losing_books", "callable": Callable(self, "test_row_cap_merges_overflow_deterministically_without_losing_books")},
 		{"name": "test_preview_shows_shelf_row_and_truncates_utf8_label", "callable": Callable(self, "test_preview_shows_shelf_row_and_truncates_utf8_label")},
+		{"name": "test_left_to_right_books_header_truncation_and_safe_y", "callable": Callable(self, "test_left_to_right_books_header_truncation_and_safe_y")},
 	]
 
 
@@ -171,4 +172,51 @@ func test_preview_shows_shelf_row_and_truncates_utf8_label() -> bool:
 	if not truncated.contains("Documentação"):
 		printerr("  Acentuação UTF-8 perdida no truncamento: '%s'" % truncated)
 		return false
+	return true
+
+
+func test_left_to_right_books_header_truncation_and_safe_y() -> bool:
+	# 1. Livros posicionados da esquerda (+X) para a direita (-X) na frente (-Z) da estante
+	var widths: Array[float] = [0.12, 0.10, 0.14]
+	var inner_width: float = 1.64
+	var gap: float = 0.024
+	var xs: Array[float] = ShelfBookGroup.compute_row_book_x_positions(widths, inner_width, gap)
+	if xs.size() != 3:
+		printerr("  Esperado 3 posições X, obtido %d." % xs.size())
+		return false
+	if not (xs[0] > xs[1] and xs[1] > xs[2]):
+		printerr("  Ordem esquerda->direita (+X -> -X) violada: %s" % str(xs))
+		return false
+	if not is_equal_approx(xs[0], inner_width * 0.5 - widths[0] * 0.5):
+		printerr("  Primeiro livro não alinhou à borda esquerda: %.4f" % xs[0])
+		return false
+	var edge_gap_01: float = (xs[0] - widths[0] * 0.5) - (xs[1] + widths[1] * 0.5)
+	if absf(edge_gap_01 - gap) > 0.001:
+		printerr("  Espaçamento entre livro 0 e 1 divergente: %.4f" % edge_gap_01)
+		return false
+
+	# 2. Truncamento UTF-8 do título do topo da estante
+	var long_title: String = "Documentação Jurídica Extraordinária de Sinistro Rodoviário"
+	var short_title: String = ShelfBookGroup.truncate_header_title(long_title)
+	if short_title.length() > ShelfBookGroup.HEADER_TITLE_MAX_CHARS or not short_title.ends_with("..."):
+		printerr("  Truncamento do título de topo falhou (len=%d): '%s'" % [short_title.length(), short_title])
+		return false
+	if not short_title.contains("Documentação"):
+		printerr("  Acentuação UTF-8 perdida no título de topo: '%s'" % short_title)
+		return false
+
+	# 3. Folga vertical segura acima da tábua superior para 3 a 6 prateleiras
+	var prev_clearance: float = 0.0
+	for levels: int in [3, 4, 5, 6]:
+		var h: float = ShelfBookGroup.compute_shelf_height(levels)
+		var header_y: float = ShelfBookGroup.compute_header_label_y(h, levels)
+		var clearance: float = header_y - h
+		if clearance < ShelfBookGroup.HEADER_BASE_CLEARANCE_Y - 0.0001:
+			printerr("  Folga do título insuficiente para %d prateleiras: %.3f" % [levels, clearance])
+			return false
+		if levels > 3 and clearance <= prev_clearance:
+			printerr("  Folga deveria crescer em estantes mais altas (%d prateleiras)." % levels)
+			return false
+		prev_clearance = clearance
+
 	return true
