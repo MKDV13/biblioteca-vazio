@@ -4,10 +4,12 @@ extends Node3D
 const COLLISION_LAYER_FLOOR: int = 4
 const COLLISION_LAYER_DESK: int = 8
 
-const VOID_BG_COLOR: Color = Color(0.031, 0.039, 0.059, 1.0)
-const WARM_LAMP_COLOR: Color = Color(1.0, 0.745, 0.463, 1.0)
-const DESK_WOOD_NORMAL: Color = Color(0.20, 0.14, 0.10, 1.0)
-const DESK_WOOD_HIGHLIGHT: Color = Color(0.30, 0.22, 0.15, 1.0)
+const VOID_BG_COLOR: Color = Color(0.018, 0.019, 0.024, 1.0)
+const WARM_LAMP_COLOR: Color = Color(1.0, 0.72, 0.41, 1.0)
+const WARM_LAMP_BASE_ENERGY: float = 2.75
+const BULB_BASE_COLOR: Color = Color(1.0, 0.87, 0.60, 1.0)
+const DESK_WOOD_NORMAL: Color = Color(0.14, 0.095, 0.068, 1.0)
+const DESK_WOOD_HIGHLIGHT: Color = Color(0.24, 0.17, 0.11, 1.0)
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
 const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
@@ -29,6 +31,8 @@ const CAMERA_SMOOTH_SPEED: float = 14.0
 
 const CLICK_DRAG_THRESHOLD_PX: float = 8.0
 const RAYCAST_MAX_DISTANCE: float = 60.0
+const WATCHER_CONE_ANGLE_DEG: float = 25.0
+const WATCHER_CONE_DISTANCE: float = 26.0
 
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
@@ -51,6 +55,8 @@ var _hand_book_material: StandardMaterial3D = null
 var _desk_book_visual: MeshInstance3D = null
 var _desk_book_material: StandardMaterial3D = null
 var _desk_top_material: StandardMaterial3D = null
+var _desk_light: OmniLight3D = null
+var _bulb_material: StandardMaterial3D = null
 
 var _view_mode: String = "none"
 var _current_filter_tag: String = ""
@@ -68,6 +74,13 @@ var _target_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 
+var _elapsed_sec: float = 0.0
+var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _scheduler: AtmosphereScheduler = AtmosphereScheduler.new()
+var _active_watcher: ShelfWatcher = null
+var _audio_player: VoidAudioPlayer = null
+var _atmosphere_overlay: AtmosphereOverlay = null
+
 var _hud: DeskHud = null
 var _preview_panel: BookPreviewPanel = null
 var _reader_panel: BookReaderPanel = null
@@ -75,6 +88,7 @@ var _import_panel: ImportDialogPanel = null
 
 
 func _ready() -> void:
+	_event_rng.randomize()
 	_build_environment()
 	_build_floor()
 	_build_desk_and_warm_light()
@@ -84,6 +98,8 @@ func _ready() -> void:
 	_shelves_root.name = "ShelvesRoot"
 	add_child(_shelves_root)
 
+	_build_audio()
+	_build_atmosphere_overlay()
 	_build_hud()
 	_build_preview_overlay()
 	_build_reader_overlay()
@@ -156,12 +172,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	if _camera_pivot == null:
-		return
-	var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
-	_current_yaw = lerpf(_current_yaw, _target_yaw, weight)
-	_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
-	_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
+	_elapsed_sec += delta
+	_update_lamp_flicker()
+
+	if _camera_pivot != null:
+		var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
+		_current_yaw = lerpf(_current_yaw, _target_yaw, weight)
+		_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
+		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
+
+	_update_temporal_events(delta)
 
 
 func _physics_process(_delta: float) -> void:
@@ -194,6 +214,148 @@ func _physics_process(_delta: float) -> void:
 
 	if _mouse_captured:
 		_update_hover_at(_get_viewport_center())
+
+
+func _update_lamp_flicker() -> void:
+	if _desk_light == null:
+		return
+	var next_energy: float = AtmosphereScheduler.compute_lamp_flicker(_elapsed_sec, WARM_LAMP_BASE_ENERGY)
+	_desk_light.light_energy = next_energy
+	if _bulb_material != null:
+		var ratio: float = clampf(next_energy / maxf(WARM_LAMP_BASE_ENERGY, 0.01), 0.78, 1.08)
+		_bulb_material.albedo_color = Color(
+			clampf(BULB_BASE_COLOR.r * ratio, 0.0, 1.0),
+			clampf(BULB_BASE_COLOR.g * ratio, 0.0, 1.0),
+			clampf(BULB_BASE_COLOR.b * ratio, 0.0, 1.0),
+			1.0
+		)
+
+
+func _update_temporal_events(delta: float) -> void:
+	var modal_open: bool = _is_modal_open()
+	if _atmosphere_overlay != null:
+		_atmosphere_overlay.set_intensity_scale(0.35 if modal_open else 1.0)
+
+	if _active_watcher != null:
+		if not is_instance_valid(_active_watcher):
+			_active_watcher = null
+		elif modal_open or not _scheduler.is_enabled():
+			_clear_active_watcher()
+		elif not _active_watcher.is_retreating():
+			var expired: bool = _active_watcher.advance_lifetime(delta)
+			var spotted: bool = false
+			if _camera != null:
+				var cam_forward: Vector3 = -_camera.global_transform.basis.z
+				spotted = AtmosphereScheduler.is_point_in_camera_cone(
+					_camera.global_position,
+					cam_forward,
+					_active_watcher.get_peek_world_position(),
+					WATCHER_CONE_ANGLE_DEG,
+					WATCHER_CONE_DISTANCE
+				)
+			if spotted or expired:
+				_active_watcher.retreat_and_free()
+				if _audio_player != null:
+					_audio_player.play_watcher_retreat()
+		return
+
+	var has_fall_candidates: bool = _has_any_fall_candidate()
+	var event_kind: String = _scheduler.step(
+		delta,
+		_active_shelves.size(),
+		has_fall_candidates,
+		modal_open
+	)
+	if event_kind == AtmosphereScheduler.EVENT_BOOK_FALL:
+		_trigger_book_fall_event()
+	elif event_kind == AtmosphereScheduler.EVENT_SHELF_WATCHER:
+		_trigger_shelf_watcher_event()
+
+
+func _has_any_fall_candidate() -> bool:
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and not shelf.get_fall_candidate_indices().is_empty():
+			return true
+	return false
+
+
+func _trigger_book_fall_event() -> void:
+	var pool: Array[Dictionary] = []
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		var indices: Array[int] = shelf.get_fall_candidate_indices()
+		for idx: int in indices:
+			pool.append({"shelf": shelf, "index": idx})
+
+	if pool.is_empty():
+		return
+
+	var chosen: Dictionary = pool[_event_rng.randi_range(0, pool.size() - 1)]
+	var target_shelf: ShelfBlock = chosen["shelf"] as ShelfBlock
+	var target_idx: int = int(chosen["index"])
+	target_shelf.drop_book(target_idx, Callable(self, "_on_book_fall_impact"))
+
+
+func _on_book_fall_impact() -> void:
+	if _audio_player != null:
+		_audio_player.play_book_thud()
+
+
+func _trigger_shelf_watcher_event() -> void:
+	if _active_shelves.is_empty() or _camera == null:
+		return
+
+	var cam_pos: Vector3 = _camera.global_position
+	var cam_fwd: Vector3 = -_camera.global_transform.basis.z
+	var peripheral_candidates: Array[ShelfBlock] = []
+	var most_peripheral: ShelfBlock = null
+	var lowest_dot: float = 2.0
+
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		var shelf_mid: Vector3 = shelf.global_position + Vector3(0.0, 1.7, 0.0)
+		var to_shelf: Vector3 = shelf_mid - cam_pos
+		if to_shelf.is_zero_approx():
+			continue
+		var dot_val: float = cam_fwd.normalized().dot(to_shelf.normalized())
+		if dot_val < lowest_dot:
+			lowest_dot = dot_val
+			most_peripheral = shelf
+		if not AtmosphereScheduler.is_point_in_camera_cone(
+			cam_pos,
+			cam_fwd,
+			shelf_mid,
+			WATCHER_CONE_ANGLE_DEG + 4.0,
+			WATCHER_CONE_DISTANCE
+		):
+			peripheral_candidates.append(shelf)
+
+	var host_shelf: ShelfBlock = most_peripheral
+	if not peripheral_candidates.is_empty():
+		host_shelf = peripheral_candidates[_event_rng.randi_range(0, peripheral_candidates.size() - 1)]
+	if host_shelf == null or not is_instance_valid(host_shelf):
+		return
+
+	var side_sign: float = -1.0 if _event_rng.randi_range(0, 1) == 0 else 1.0
+	var watcher: ShelfWatcher = ShelfWatcher.new()
+	watcher.name = "ShelfWatcher"
+	watcher.configure(
+		side_sign,
+		ShelfBlock.SHELF_WIDTH * 0.5,
+		ShelfBlock.SHELF_DEPTH,
+		1.72
+	)
+	host_shelf.add_child(watcher)
+	watcher.appear()
+	_active_watcher = watcher
+
+
+func _clear_active_watcher() -> void:
+	if _active_watcher != null and is_instance_valid(_active_watcher):
+		_active_watcher.cancel_immediately()
+	_active_watcher = null
 
 
 func _read_wasd_input() -> Vector2:
@@ -260,6 +422,8 @@ func _return_to_desk() -> void:
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
 	if _mouse_captured:
 		_set_mouse_captured(false)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	if _hud != null:
 		var detail: String = "De volta à mesa — clique na mesa para depositar e ler" if _carried_item != null else "De volta à mesa"
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
@@ -273,13 +437,13 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = VOID_BG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.11, 0.13, 0.18, 1.0)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.088, 0.084, 0.080, 1.0)
+	env.ambient_light_energy = 0.36
 
 	env.fog_enabled = true
 	env.fog_light_color = VOID_BG_COLOR
 	env.fog_light_energy = 1.0
-	env.fog_density = 0.045
+	env.fog_density = 0.068
 
 	world_env.environment = env
 	add_child(world_env)
@@ -299,8 +463,8 @@ func _build_floor() -> void:
 	floor_mesh_node.mesh = plane
 
 	var floor_mat: StandardMaterial3D = StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.045, 0.052, 0.072, 1.0)
-	floor_mat.roughness = 0.96
+	floor_mat.albedo_color = Color(0.032, 0.032, 0.036, 1.0)
+	floor_mat.roughness = 0.98
 	floor_mesh_node.material_override = floor_mat
 	floor_body.add_child(floor_mesh_node)
 
@@ -322,19 +486,19 @@ func _build_desk_and_warm_light() -> void:
 
 	_desk_top_material = StandardMaterial3D.new()
 	_desk_top_material.albedo_color = DESK_WOOD_NORMAL
-	_desk_top_material.roughness = 0.82
+	_desk_top_material.roughness = 0.90
 
 	var wood_mat: StandardMaterial3D = StandardMaterial3D.new()
 	wood_mat.albedo_color = DESK_WOOD_NORMAL
-	wood_mat.roughness = 0.82
+	wood_mat.roughness = 0.92
 
 	var metal_mat: StandardMaterial3D = StandardMaterial3D.new()
-	metal_mat.albedo_color = Color(0.14, 0.14, 0.16, 1.0)
-	metal_mat.roughness = 0.55
+	metal_mat.albedo_color = Color(0.10, 0.10, 0.11, 1.0)
+	metal_mat.roughness = 0.68
 
 	var shade_mat: StandardMaterial3D = StandardMaterial3D.new()
-	shade_mat.albedo_color = Color(0.22, 0.28, 0.22, 1.0)
-	shade_mat.roughness = 0.65
+	shade_mat.albedo_color = Color(0.15, 0.19, 0.14, 1.0)
+	shade_mat.roughness = 0.74
 
 	_add_box_primitive(desk_root, "DeskTop", Vector3(2.2, 0.08, 1.05), Vector3(0.0, 0.78, 0.0), _desk_top_material)
 
@@ -355,10 +519,9 @@ func _build_desk_and_warm_light() -> void:
 	for idx: int in range(leg_offsets.size()):
 		_add_box_primitive(desk_root, "DeskLeg_%d" % idx, Vector3(0.08, 0.74, 0.08), leg_offsets[idx], wood_mat)
 
-	# Exemplar leve depositado sobre o tampo ao abrir o leitor (base para o Lote 9)
 	_desk_book_material = StandardMaterial3D.new()
 	_desk_book_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
-	_desk_book_material.roughness = 0.78
+	_desk_book_material.roughness = 0.86
 	_desk_book_visual = MeshInstance3D.new()
 	_desk_book_visual.name = "DepositedBookVisual"
 	var desk_book_mesh: BoxMesh = BoxMesh.new()
@@ -384,23 +547,23 @@ func _build_desk_and_warm_light() -> void:
 	bulb_mesh.radial_segments = 12
 	bulb_mesh.rings = 8
 	bulb_node.mesh = bulb_mesh
-	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
-	bulb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bulb_mat.albedo_color = Color(1.0, 0.90, 0.66, 1.0)
-	bulb_node.material_override = bulb_mat
+	_bulb_material = StandardMaterial3D.new()
+	_bulb_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bulb_material.albedo_color = BULB_BASE_COLOR
+	bulb_node.material_override = _bulb_material
 	bulb_node.position = Vector3(lamp_x - 0.04, 1.245, lamp_z)
 	desk_root.add_child(bulb_node)
 
-	# Única luz dinâmica ativa na cena
-	var desk_light: OmniLight3D = OmniLight3D.new()
-	desk_light.name = "WarmDeskLight"
-	desk_light.position = Vector3(lamp_x - 0.24, 1.18, lamp_z + 0.16)
-	desk_light.light_color = WARM_LAMP_COLOR
-	desk_light.light_energy = 2.85
-	desk_light.omni_range = 10.8
-	desk_light.omni_attenuation = 1.55
-	desk_light.shadow_enabled = false
-	desk_root.add_child(desk_light)
+	# Única luz dinâmica ativa na cena (com flicker sutil em _process)
+	_desk_light = OmniLight3D.new()
+	_desk_light.name = "WarmDeskLight"
+	_desk_light.position = Vector3(lamp_x - 0.24, 1.18, lamp_z + 0.16)
+	_desk_light.light_color = WARM_LAMP_COLOR
+	_desk_light.light_energy = WARM_LAMP_BASE_ENERGY
+	_desk_light.omni_range = 10.6
+	_desk_light.omni_attenuation = 1.60
+	_desk_light.shadow_enabled = false
+	desk_root.add_child(_desk_light)
 
 
 func _add_box_primitive(
@@ -473,7 +636,6 @@ func _build_player_and_camera() -> void:
 	_camera.current = true
 	_camera_pivot.add_child(_camera)
 
-	# Exemplar leve ancorado à "mão" (filho da câmera, zero luz nova)
 	_hand_book_pivot = Node3D.new()
 	_hand_book_pivot.name = "HandBookPivot"
 	_hand_book_pivot.position = Vector3(0.30, -0.25, -0.54)
@@ -483,7 +645,7 @@ func _build_player_and_camera() -> void:
 
 	_hand_book_material = StandardMaterial3D.new()
 	_hand_book_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
-	_hand_book_material.roughness = 0.78
+	_hand_book_material.roughness = 0.86
 
 	var hand_mesh_node: MeshInstance3D = MeshInstance3D.new()
 	hand_mesh_node.name = "HandBookMesh"
@@ -494,9 +656,27 @@ func _build_player_and_camera() -> void:
 	_hand_book_pivot.add_child(hand_mesh_node)
 
 
+func _build_audio() -> void:
+	_audio_player = VoidAudioPlayer.new()
+	_audio_player.name = "VoidAudioPlayer"
+	add_child(_audio_player)
+
+
+func _build_atmosphere_overlay() -> void:
+	var atmo_layer: CanvasLayer = CanvasLayer.new()
+	atmo_layer.name = "AtmosphereLayer"
+	atmo_layer.layer = 5
+	add_child(atmo_layer)
+
+	_atmosphere_overlay = AtmosphereOverlay.new()
+	_atmosphere_overlay.name = "AtmosphereOverlay"
+	atmo_layer.add_child(_atmosphere_overlay)
+
+
 func _build_hud() -> void:
 	_hud = DeskHud.new()
 	_hud.name = "DeskHud"
+	_hud.layer = 6
 	add_child(_hud)
 	_hud.raise_all_requested.connect(_on_raise_all_requested)
 	_hud.filter_tag_requested.connect(_on_filter_tag_requested)
@@ -505,6 +685,10 @@ func _build_hud() -> void:
 	_hud.import_requested.connect(_on_open_import_requested)
 	_hud.walk_mode_toggle_requested.connect(_on_walk_mode_toggle_requested)
 	_hud.return_to_desk_requested.connect(_return_to_desk)
+	_hud.events_toggle_requested.connect(_on_events_toggle_requested)
+	_hud.audio_mute_toggle_requested.connect(_on_audio_mute_toggle_requested)
+	_hud.set_events_enabled(_scheduler.is_enabled())
+	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 
 
 func _build_preview_overlay() -> void:
@@ -572,9 +756,33 @@ func _on_walk_mode_toggle_requested() -> void:
 	_set_mouse_captured(not _mouse_captured)
 
 
+func _on_events_toggle_requested() -> void:
+	var next_state: bool = not _scheduler.is_enabled()
+	_scheduler.set_enabled(next_state)
+	if not next_state:
+		_clear_active_watcher()
+	if _hud != null:
+		_hud.set_events_enabled(next_state)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+
+
+func _on_audio_mute_toggle_requested() -> void:
+	if _audio_player == null:
+		return
+	var next_muted: bool = not _audio_player.is_muted()
+	_audio_player.set_muted(next_muted)
+	if _hud != null:
+		_hud.set_audio_muted(next_muted)
+	if not next_muted:
+		_audio_player.play_ui_click()
+
+
 func _on_raise_all_requested() -> void:
 	if _snapshot == null:
 		return
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	_view_mode = "all"
 	_current_filter_tag = ""
 	var projections: Array[ShelfProjection] = ShelfQuery.build_all_shelves(
@@ -588,6 +796,8 @@ func _on_raise_all_requested() -> void:
 func _on_filter_tag_requested(raw_tag: String) -> void:
 	if _snapshot == null:
 		return
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	var normalized: String = CatalogRepository.normalize_tag(raw_tag)
 	if normalized.is_empty():
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Informe ou selecione uma tag")
@@ -606,6 +816,8 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 
 
 func _on_collapse_requested() -> void:
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	_view_mode = "none"
 	_current_filter_tag = ""
 	_retire_active_shelves()
@@ -629,10 +841,13 @@ func _on_open_import_requested() -> void:
 		return
 	if _reader_panel != null and _reader_panel.visible:
 		_reader_panel.close_reader()
+	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
 	_clear_hover_highlight()
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	_import_panel.open_dialog()
 
 
@@ -674,12 +889,10 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
-	# 1. Se estiver carregando um livro e clicar na mesa, deposita e abre no leitor
 	if _carried_item != null and _pick_desk_at(screen_pos):
 		_deposit_carried_book_and_open()
 		return
 
-	# 2. Clique em livro individual na estante -> pega para a mão
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
 	if not book_hit.is_empty():
 		var book_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
@@ -688,7 +901,6 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 		_pickup_book(book_shelf, item_index, item)
 		return
 
-	# 3. Fallback direto: clicar na estrutura da estante abre o leitor clássico
 	var clicked_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
 	if clicked_shelf != null:
 		_open_shelf_in_reader(clicked_shelf, 0)
@@ -707,6 +919,8 @@ func _pickup_book(shelf: ShelfBlock, item_index: int, item: ShelfItem) -> void:
 
 	shelf.set_book_carried(item_index, true)
 	_clear_hover_highlight()
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 
 	var mood_color: Color = _mood_book_color(item.spine_color)
 	if _hand_book_material != null:
@@ -738,7 +952,10 @@ func _deposit_carried_book_and_open() -> void:
 		_desk_book_visual.visible = true
 	if _hud != null:
 		_hud.set_carried_book("")
+	if _audio_player != null:
+		_audio_player.play_book_thud()
 
+	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
@@ -763,8 +980,8 @@ func _clear_carried_book(restore_on_shelf: bool) -> void:
 
 
 func _mood_book_color(raw_color: Color) -> Color:
-	var muted: Color = raw_color.lerp(Color(0.16, 0.16, 0.18, 1.0), 0.28)
-	return muted.darkened(0.18)
+	var muted: Color = raw_color.lerp(Color(0.13, 0.125, 0.12, 1.0), 0.34)
+	return muted.darkened(0.22)
 
 
 func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
@@ -773,10 +990,13 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	var projection: ShelfProjection = shelf.get_projection()
 	if projection == null:
 		return
+	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
 	_clear_hover_highlight()
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 	_open_shelf_id = projection.shelf_id
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
 
@@ -1061,6 +1281,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 
 
 func _retire_active_shelves() -> void:
+	_clear_active_watcher()
 	_clear_hover_highlight()
 	_clear_carried_book(false)
 	for old_shelf: ShelfBlock in _retiring_shelves:

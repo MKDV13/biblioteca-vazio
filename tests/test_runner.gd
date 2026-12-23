@@ -31,6 +31,9 @@ func _initialize() -> void:
 	var walk_suite: TestWalkController = TestWalkController.new()
 	_run_suite("TestWalkController", walk_suite.get_tests())
 
+	var atmosphere_suite: TestAtmosphereScheduler = TestAtmosphereScheduler.new()
+	_run_suite("TestAtmosphereScheduler", atmosphere_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

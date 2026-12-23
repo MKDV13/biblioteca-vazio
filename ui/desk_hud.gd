@@ -8,6 +8,8 @@ signal open_reader_requested
 signal import_requested
 signal walk_mode_toggle_requested
 signal return_to_desk_requested
+signal events_toggle_requested
+signal audio_mute_toggle_requested
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
@@ -24,6 +26,8 @@ var _tag_input: LineEdit = null
 var _filter_button: Button = null
 var _collapse_button: Button = null
 var _status_label: Label = null
+var _events_button: Button = null
+var _audio_button: Button = null
 var _tag_values: Array[String] = []
 var _controls_enabled: bool = true
 var _last_shelf_count: int = 0
@@ -74,6 +78,16 @@ func set_walk_mode_captured(captured: bool) -> void:
 		_walk_mode_button.text = "Cursor (Tab)" if captured else "Andar (Tab)"
 	if _crosshair != null:
 		_crosshair.visible = captured
+
+
+func set_events_enabled(enabled: bool) -> void:
+	if _events_button != null:
+		_events_button.text = "Eventos: ON" if enabled else "Eventos: OFF"
+
+
+func set_audio_muted(muted: bool) -> void:
+	if _audio_button != null:
+		_audio_button.text = "Som: OFF" if muted else "Som: ON"
 
 
 func set_carried_book(book_title: String) -> void:
@@ -132,7 +146,6 @@ func _refresh_open_reader_button() -> void:
 
 
 func _build_ui() -> void:
-	# Mira discreta no centro da tela (visível apenas no modo mouse capturado)
 	_crosshair = ColorRect.new()
 	_crosshair.name = "WalkCrosshair"
 	_crosshair.visible = false
@@ -207,8 +220,8 @@ func _build_ui() -> void:
 	var bar_panel: PanelContainer = PanelContainer.new()
 	bar_panel.name = "DeskBarPanel"
 	var bar_style: StyleBoxFlat = StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.06, 0.07, 0.10, 0.86)
-	bar_style.border_color = Color(0.24, 0.26, 0.32, 0.88)
+	bar_style.bg_color = Color(0.05, 0.055, 0.072, 0.88)
+	bar_style.border_color = Color(0.24, 0.25, 0.28, 0.88)
 	bar_style.set_border_width_all(1)
 	bar_style.set_corner_radius_all(5)
 	bar_style.content_margin_left = 10
@@ -280,11 +293,30 @@ func _build_ui() -> void:
 	_collapse_button.pressed.connect(_on_collapse_pressed)
 	controls_row.add_child(_collapse_button)
 
+	var status_row: HBoxContainer = HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 6)
+	bar_content.add_child(status_row)
+
 	_status_label = Label.new()
 	_status_label.text = "Origem: carregando... | Estantes: 0 | Itens: 0"
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_label.add_theme_font_size_override("font_size", 12)
-	_status_label.add_theme_color_override("font_color", Color(0.76, 0.78, 0.84, 1.0))
-	bar_content.add_child(_status_label)
+	_status_label.add_theme_color_override("font_color", Color(0.74, 0.75, 0.78, 1.0))
+	status_row.add_child(_status_label)
+
+	_events_button = Button.new()
+	_events_button.text = "Eventos: ON"
+	_events_button.focus_mode = Control.FOCUS_NONE
+	_events_button.add_theme_font_size_override("font_size", 12)
+	_events_button.pressed.connect(_on_events_toggle_pressed)
+	status_row.add_child(_events_button)
+
+	_audio_button = Button.new()
+	_audio_button.text = "Som: ON"
+	_audio_button.focus_mode = Control.FOCUS_NONE
+	_audio_button.add_theme_font_size_override("font_size", 12)
+	_audio_button.pressed.connect(_on_audio_mute_toggle_pressed)
+	status_row.add_child(_audio_button)
 
 
 func _on_raise_all_pressed() -> void:
@@ -305,6 +337,14 @@ func _on_walk_mode_pressed() -> void:
 
 func _on_return_to_desk_pressed() -> void:
 	return_to_desk_requested.emit()
+
+
+func _on_events_toggle_pressed() -> void:
+	events_toggle_requested.emit()
+
+
+func _on_audio_mute_toggle_pressed() -> void:
+	audio_mute_toggle_requested.emit()
 
 
 func _on_filter_pressed() -> void:

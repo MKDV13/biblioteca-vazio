@@ -18,12 +18,16 @@ const BOOK_BASE_WIDTH: float = 0.11
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
 const BOOK_HOVER_PULL_Z: float = 0.055
+const BOOK_HOVER_LIFT_Y: float = 0.032
 const BOOK_HOVER_TWEEN_SEC: float = 0.12
 
-const FRAME_COLOR_NORMAL: Color = Color(0.11, 0.12, 0.14, 1.0)
-const FRAME_COLOR_HIGHLIGHT: Color = Color(0.22, 0.20, 0.17, 1.0)
-const LABEL_COLOR_NORMAL: Color = Color(0.92, 0.88, 0.80, 1.0)
-const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.90, 0.66, 1.0)
+const BOOK_FALL_TIP_SEC: float = 0.14
+const BOOK_FALL_DROP_SEC: float = 0.30
+
+const FRAME_COLOR_NORMAL: Color = Color(0.082, 0.078, 0.074, 1.0)
+const FRAME_COLOR_HIGHLIGHT: Color = Color(0.18, 0.16, 0.13, 1.0)
+const LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.70, 1.0)
+const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.88, 0.62, 1.0)
 
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
@@ -71,6 +75,101 @@ func get_book_node(item_index: int) -> StaticBody3D:
 	return null
 
 
+func is_book_fallen(item_index: int) -> bool:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return false
+	return bool(_book_entries[item_index].get("fallen", false))
+
+
+func get_fall_candidate_indices() -> Array[int]:
+	var candidates: Array[int] = []
+	for idx: int in range(_book_entries.size()):
+		var entry: Dictionary = _book_entries[idx]
+		if bool(entry.get("carried", false)) or bool(entry.get("fallen", false)):
+			continue
+		if idx == _hovered_book_index:
+			continue
+		candidates.append(idx)
+	return candidates
+
+
+func drop_book(item_index: int, on_impact: Callable = Callable()) -> bool:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return false
+	var entry: Dictionary = _book_entries[item_index]
+	if bool(entry.get("carried", false)) or bool(entry.get("fallen", false)):
+		return false
+
+	var body_variant: Variant = entry.get("body", null)
+	if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
+		return false
+
+	var body: StaticBody3D = body_variant as StaticBody3D
+	if _hovered_book_index == item_index:
+		_hovered_book_index = -1
+
+	_kill_book_tween(entry)
+	entry["fallen"] = true
+
+	var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+	var book_size: Vector3 = entry.get("size", Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)) as Vector3
+	var yaw_offset: float = deg_to_rad(float(((item_index * 29) % 36) - 18))
+	var z_offset: float = -0.44 - float((item_index * 13) % 7) * 0.025
+	var x_jitter: float = float(((item_index * 17) % 9) - 4) * 0.015
+
+	var tip_pos: Vector3 = Vector3(base_pos.x, base_pos.y - 0.02, -0.26)
+	var tip_rot: Vector3 = Vector3(deg_to_rad(-24.0), yaw_offset * 0.35, deg_to_rad(14.0))
+
+	# Deitado sobre a capa (espessura = book_size.x ao longo de Y)
+	var floor_pos: Vector3 = Vector3(
+		clampf(base_pos.x + x_jitter, -SHELF_WIDTH * 0.45, SHELF_WIDTH * 0.45),
+		book_size.x * 0.5 + 0.005,
+		z_offset
+	)
+	var floor_rot: Vector3 = Vector3(0.0, yaw_offset, PI * 0.5)
+	entry["fallen_pos"] = floor_pos
+	entry["fallen_rot"] = floor_rot
+
+	var mat_variant: Variant = entry.get("material", null)
+	if mat_variant is StandardMaterial3D:
+		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
+		mat.albedo_color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
+		mat.emission_enabled = false
+
+	var tween: Tween = create_tween()
+	tween.set_parallel(true)
+	tween.set_trans(Tween.TRANS_QUAD)
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(body, "position", tip_pos, BOOK_FALL_TIP_SEC)
+	tween.tween_property(body, "rotation", tip_rot, BOOK_FALL_TIP_SEC)
+
+	tween.chain()
+	tween.set_parallel(true)
+	tween.set_trans(Tween.TRANS_QUAD)
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(body, "position", floor_pos, BOOK_FALL_DROP_SEC)
+	tween.tween_property(body, "rotation", floor_rot, BOOK_FALL_DROP_SEC)
+
+	if on_impact.is_valid():
+		tween.chain().tween_callback(on_impact)
+
+	entry["tween"] = tween
+	return true
+
+
+func restore_fallen_book(item_index: int) -> void:
+	if item_index < 0 or item_index >= _book_entries.size():
+		return
+	var entry: Dictionary = _book_entries[item_index]
+	entry["fallen"] = false
+	_kill_book_tween(entry)
+	var body_variant: Variant = entry.get("body", null)
+	if body_variant is StaticBody3D and is_instance_valid(body_variant):
+		var body: StaticBody3D = body_variant as StaticBody3D
+		body.position = entry.get("base_pos", Vector3.ZERO) as Vector3
+		body.rotation = Vector3.ZERO
+
+
 func set_highlighted(enabled: bool) -> void:
 	if _is_highlighted == enabled:
 		return
@@ -107,22 +206,19 @@ func set_book_carried(item_index: int, carried: bool) -> void:
 		return
 	var entry: Dictionary = _book_entries[item_index]
 	entry["carried"] = carried
+	entry["fallen"] = false
 
 	if carried and _hovered_book_index == item_index:
 		_hovered_book_index = -1
 
-	var prev_tween_variant: Variant = entry.get("tween", null)
-	if prev_tween_variant is Tween:
-		var prev_tween: Tween = prev_tween_variant as Tween
-		if prev_tween.is_valid():
-			prev_tween.kill()
-	entry["tween"] = null
+	_kill_book_tween(entry)
 
 	var body_variant: Variant = entry.get("body", null)
 	if body_variant is StaticBody3D and is_instance_valid(body_variant):
 		var body: StaticBody3D = body_variant as StaticBody3D
 		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
 		body.position = base_pos
+		body.rotation = Vector3.ZERO
 		body.visible = not carried
 
 	var mat_variant: Variant = entry.get("material", null)
@@ -181,14 +277,18 @@ func _kill_active_tween() -> void:
 	_active_tween = null
 
 
+func _kill_book_tween(entry: Dictionary) -> void:
+	var tween_variant: Variant = entry.get("tween", null)
+	if tween_variant is Tween:
+		var book_tween: Tween = tween_variant as Tween
+		if book_tween.is_valid():
+			book_tween.kill()
+	entry["tween"] = null
+
+
 func _kill_all_book_tweens() -> void:
 	for entry: Dictionary in _book_entries:
-		var tween_variant: Variant = entry.get("tween", null)
-		if tween_variant is Tween:
-			var book_tween: Tween = tween_variant as Tween
-			if book_tween.is_valid():
-				book_tween.kill()
-		entry["tween"] = null
+		_kill_book_tween(entry)
 
 
 func _set_all_colliders_disabled(disabled: bool) -> void:
@@ -211,19 +311,20 @@ func _apply_book_hover_state(item_index: int, enabled: bool) -> void:
 		return
 
 	var body: StaticBody3D = body_variant as StaticBody3D
-	var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
-	var target_z: float = base_pos.z - BOOK_HOVER_PULL_Z if enabled else base_pos.z
-
-	var prev_tween_variant: Variant = entry.get("tween", null)
-	if prev_tween_variant is Tween:
-		var prev_tween: Tween = prev_tween_variant as Tween
-		if prev_tween.is_valid():
-			prev_tween.kill()
+	var is_fallen: bool = bool(entry.get("fallen", false))
+	_kill_book_tween(entry)
 
 	var tween: Tween = create_tween()
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(body, "position:z", target_z, BOOK_HOVER_TWEEN_SEC)
+	if is_fallen:
+		var fallen_pos: Vector3 = entry.get("fallen_pos", body.position) as Vector3
+		var target_y: float = fallen_pos.y + BOOK_HOVER_LIFT_Y if enabled else fallen_pos.y
+		tween.tween_property(body, "position:y", target_y, BOOK_HOVER_TWEEN_SEC)
+	else:
+		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+		var target_z: float = base_pos.z - BOOK_HOVER_PULL_Z if enabled else base_pos.z
+		tween.tween_property(body, "position:z", target_z, BOOK_HOVER_TWEEN_SEC)
 	entry["tween"] = tween
 
 	if mat_variant is StandardMaterial3D:
@@ -247,7 +348,7 @@ func _build_visuals() -> void:
 
 	_frame_material = StandardMaterial3D.new()
 	_frame_material.albedo_color = FRAME_COLOR_NORMAL
-	_frame_material.roughness = 0.9
+	_frame_material.roughness = 0.95
 
 	_build_frame()
 	_build_individual_books()
@@ -373,7 +474,7 @@ func _build_individual_books() -> void:
 
 		var book_mat: StandardMaterial3D = StandardMaterial3D.new()
 		book_mat.albedo_color = base_color
-		book_mat.roughness = 0.80
+		book_mat.roughness = 0.88
 
 		var mesh_node: MeshInstance3D = MeshInstance3D.new()
 		mesh_node.name = "SpineMesh"
@@ -398,17 +499,21 @@ func _build_individual_books() -> void:
 			"shape": shape_node,
 			"item": item,
 			"item_index": idx,
+			"size": book_size,
 			"base_pos": base_pos,
+			"fallen_pos": base_pos,
+			"fallen_rot": Vector3.ZERO,
 			"base_color": base_color,
 			"hover_color": hover_color,
 			"tween": null,
 			"carried": false,
+			"fallen": false,
 		})
 
 
 func _mood_darken_spine_color(raw_color: Color) -> Color:
-	var muted: Color = raw_color.lerp(Color(0.16, 0.16, 0.18, 1.0), 0.28)
-	return muted.darkened(0.18)
+	var muted: Color = raw_color.lerp(Color(0.13, 0.125, 0.12, 1.0), 0.34)
+	return muted.darkened(0.22)
 
 
 func _build_header_label() -> void:
@@ -425,7 +530,7 @@ func _build_header_label() -> void:
 	_header_label.pixel_size = 0.0045
 	_header_label.modulate = LABEL_COLOR_NORMAL
 	_header_label.outline_size = 6
-	_header_label.outline_modulate = Color(0.03, 0.04, 0.06, 1.0)
+	_header_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
 	_header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_header_label.position = Vector3(0.0, SHELF_HEIGHT + 0.24, -0.02)
 	_header_label.rotation = Vector3(0.0, PI, 0.0)
