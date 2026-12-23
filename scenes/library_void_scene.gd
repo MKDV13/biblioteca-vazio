@@ -73,6 +73,7 @@ var _camera_pivot: Node3D = null
 var _camera: Camera3D = null
 var _mouse_captured: bool = false
 var _is_looking: bool = false
+var _walk_latched: bool = false
 var _left_pressing: bool = false
 var _left_press_pos: Vector2 = Vector2.ZERO
 var _target_yaw: float = 0.0
@@ -205,16 +206,34 @@ func _process(delta: float) -> void:
 	_update_temporal_events(delta)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_reset_walk_state()
+
+
+func _reset_walk_state() -> void:
+	_walk_latched = true
+	_is_looking = false
+	_left_pressing = false
+	if _player_body != null:
+		_player_body.velocity = Vector3.ZERO
+
+
 func _physics_process(_delta: float) -> void:
 	if _player_body == null:
 		return
+
+	var raw_input: Vector2 = _read_wasd_input()
+	var blocked: bool = _is_modal_open() or _is_text_input_focused()
+	var gated_input: Vector2 = WalkController.gate_move_input(raw_input, blocked, _walk_latched)
+	_walk_latched = WalkController.next_latch(raw_input, blocked, _walk_latched)
 
 	if _is_modal_open():
 		_player_body.velocity = Vector3.ZERO
 		return
 
 	if not _is_text_input_focused():
-		var move_input: Vector2 = _read_wasd_input()
+		var move_input: Vector2 = gated_input
 		var vel: Vector3 = WalkController.compute_horizontal_velocity(
 			move_input,
 			_current_yaw,
@@ -417,6 +436,7 @@ func _get_viewport_center() -> Vector2:
 
 
 func _set_mouse_captured(captured: bool) -> void:
+	_reset_walk_state()
 	if captured and _is_modal_open():
 		return
 	_mouse_captured = captured
@@ -441,6 +461,7 @@ func _return_to_desk() -> void:
 	elif _book_anim_state.is_animating():
 		_cancel_book_interaction(true)
 
+	_reset_walk_state()
 	if _player_body != null:
 		_player_body.position = PLAYER_START_POS
 		_player_body.velocity = Vector3.ZERO
@@ -876,6 +897,7 @@ func _on_open_import_requested() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_clear_hover_highlight(true)
+	_reset_walk_state()
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_import_panel.open_dialog()
@@ -1161,6 +1183,7 @@ func _open_current_book_in_reader_2d() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_clear_hover_highlight(true)
+	_reset_walk_state()
 	_open_shelf_id = _carried_projection.shelf_id
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index)
 
@@ -1234,6 +1257,7 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	_is_looking = false
 	_left_pressing = false
 	_clear_hover_highlight(true)
+	_reset_walk_state()
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_open_shelf_id = projection.shelf_id

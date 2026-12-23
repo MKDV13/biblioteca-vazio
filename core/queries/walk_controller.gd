@@ -24,6 +24,20 @@ static func compute_horizontal_velocity(
 	return direction.normalized() * maxf(speed, 0.0)
 
 
+static func gate_move_input(raw_input: Vector2, blocked: bool, latched: bool) -> Vector2:
+	if blocked or latched:
+		return Vector2.ZERO
+	return raw_input
+
+
+static func next_latch(raw_input: Vector2, blocked: bool, latched: bool) -> bool:
+	if blocked:
+		return true
+	if latched and raw_input.length_squared() <= 0.0001:
+		return false
+	return latched
+
+
 static func clamp_position_to_arena(
 	pos: Vector3,
 	arena_radius: float = DEFAULT_ARENA_RADIUS,

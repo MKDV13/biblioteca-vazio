@@ -7,6 +7,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_velocity_zero_on_idle", "callable": Callable(self, "test_velocity_zero_on_idle")},
 		{"name": "test_velocity_respects_yaw_and_diagonal_cap", "callable": Callable(self, "test_velocity_respects_yaw_and_diagonal_cap")},
 		{"name": "test_arena_and_desk_clearance_clamp", "callable": Callable(self, "test_arena_and_desk_clearance_clamp")},
+		{"name": "test_move_input_blocked_and_latched_until_release", "callable": Callable(self, "test_move_input_blocked_and_latched_until_release")},
 	]
 
 
@@ -26,6 +27,32 @@ func test_velocity_respects_yaw_and_diagonal_cap() -> bool:
 		printerr("  Rotação por yaw divergente: %s" % str(rotated))
 		return false
 	return true
+
+
+func test_move_input_blocked_and_latched_until_release() -> bool:
+	var held: Vector2 = Vector2(1.0, 0.0)
+	if WalkController.gate_move_input(held, false, false) != held:
+		printerr("  Input livre deveria passar.")
+		return false
+	if WalkController.gate_move_input(held, true, false) != Vector2.ZERO:
+		printerr("  Input com modal aberto deveria ser zerado.")
+		return false
+	var latched: bool = WalkController.next_latch(held, true, false)
+	if not latched:
+		printerr("  Bloqueio deveria armar o latch.")
+		return false
+	if WalkController.gate_move_input(held, false, latched) != Vector2.ZERO:
+		printerr("  Tecla presa residual deveria continuar ignorada.")
+		return false
+	latched = WalkController.next_latch(held, false, latched)
+	if not latched:
+		printerr("  Latch nao deveria soltar com tecla ainda segurada.")
+		return false
+	latched = WalkController.next_latch(Vector2.ZERO, false, latched)
+	if latched:
+		printerr("  Latch deveria soltar apos teclas liberadas.")
+		return false
+	return WalkController.gate_move_input(held, false, latched) == held
 
 
 func test_arena_and_desk_clearance_clamp() -> bool:
