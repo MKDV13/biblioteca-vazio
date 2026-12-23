@@ -34,6 +34,12 @@ func _initialize() -> void:
 	var atmosphere_suite: TestAtmosphereScheduler = TestAtmosphereScheduler.new()
 	_run_suite("TestAtmosphereScheduler", atmosphere_suite.get_tests())
 
+	var book_anim_suite: TestBookAnimationState = TestBookAnimationState.new()
+	_run_suite("TestBookAnimationState", book_anim_suite.get_tests())
+
+	var grouping_suite: TestShelfBookGrouping = TestShelfBookGrouping.new()
+	_run_suite("TestShelfBookGrouping", grouping_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

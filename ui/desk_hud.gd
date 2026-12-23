@@ -10,11 +10,20 @@ signal walk_mode_toggle_requested
 signal return_to_desk_requested
 signal events_toggle_requested
 signal audio_mute_toggle_requested
+signal desk_page_turn_requested(delta: int)
+signal desk_open_reader_2d_requested
+signal desk_close_book_requested
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
 var _carry_banner: PanelContainer = null
 var _carry_label: Label = null
+var _desk_book_banner: PanelContainer = null
+var _desk_book_label: Label = null
+var _desk_prev_button: Button = null
+var _desk_next_button: Button = null
+var _desk_reader_2d_button: Button = null
+var _desk_close_book_button: Button = null
 var _crosshair: ColorRect = null
 var _raise_all_button: Button = null
 var _open_reader_button: Button = null
@@ -32,6 +41,7 @@ var _tag_values: Array[String] = []
 var _controls_enabled: bool = true
 var _last_shelf_count: int = 0
 var _has_carried_book: bool = false
+var _has_desk_book: bool = false
 
 
 func _ready() -> void:
@@ -97,11 +107,41 @@ func set_carried_book(book_title: String) -> void:
 	if _carry_banner == null or _carry_label == null:
 		return
 	if _has_carried_book:
-		_carry_label.text = "Na mão: %s — clique na mesa para depositar e ler (ou R para voltar à mesa)" % clean
+		_carry_label.text = "Na mão: %s — clique na mesa para depositar e abrir (ou R para voltar à mesa)" % clean
 		_carry_banner.visible = true
 	else:
 		_carry_label.text = ""
 		_carry_banner.visible = false
+
+
+func set_desk_book_mode(
+	active: bool,
+	title: String = "",
+	position_text: String = "",
+	can_prev: bool = false,
+	can_next: bool = false,
+	turning: bool = false
+) -> void:
+	_has_desk_book = active
+	_refresh_open_reader_button()
+	if _desk_book_banner == null:
+		return
+	_desk_book_banner.visible = active
+	if not active:
+		return
+
+	var clean_title: String = title.strip_edges()
+	if clean_title.is_empty():
+		clean_title = "Livro aberto"
+	if not position_text.strip_edges().is_empty():
+		_desk_book_label.text = "Na mesa: %s (%s)" % [clean_title, position_text.strip_edges()]
+	else:
+		_desk_book_label.text = "Na mesa: %s" % clean_title
+
+	_desk_prev_button.disabled = turning or not can_prev
+	_desk_next_button.disabled = turning or not can_next
+	_desk_reader_2d_button.disabled = not _controls_enabled
+	_desk_close_book_button.disabled = false
 
 
 func show_error(message: String) -> void:
@@ -137,12 +177,15 @@ func set_controls_enabled(enabled: bool) -> void:
 		_filter_button.disabled = not enabled
 	if _collapse_button != null:
 		_collapse_button.disabled = not enabled
+	if _desk_reader_2d_button != null:
+		_desk_reader_2d_button.disabled = not enabled
 
 
 func _refresh_open_reader_button() -> void:
 	if _open_reader_button == null:
 		return
-	_open_reader_button.disabled = (not _controls_enabled) or (_last_shelf_count <= 0 and not _has_carried_book)
+	var has_target: bool = _last_shelf_count > 0 or _has_carried_book or _has_desk_book
+	_open_reader_button.disabled = (not _controls_enabled) or (not has_target)
 
 
 func _build_ui() -> void:
@@ -216,6 +259,60 @@ func _build_ui() -> void:
 	_carry_label.add_theme_font_size_override("font_size", 12)
 	_carry_label.add_theme_color_override("font_color", Color(0.96, 0.88, 0.72, 1.0))
 	_carry_banner.add_child(_carry_label)
+
+	# Barra híbrida para o livro 3D aberto na mesa (folhear 3D + atalho para Leitor 2D)
+	_desk_book_banner = PanelContainer.new()
+	_desk_book_banner.name = "DeskBookBanner"
+	_desk_book_banner.visible = false
+	var desk_book_style: StyleBoxFlat = StyleBoxFlat.new()
+	desk_book_style.bg_color = Color(0.09, 0.08, 0.065, 0.94)
+	desk_book_style.border_color = Color(0.66, 0.52, 0.30, 0.95)
+	desk_book_style.set_border_width_all(1)
+	desk_book_style.set_corner_radius_all(4)
+	desk_book_style.content_margin_left = 10
+	desk_book_style.content_margin_right = 10
+	desk_book_style.content_margin_top = 4
+	desk_book_style.content_margin_bottom = 4
+	_desk_book_banner.add_theme_stylebox_override("panel", desk_book_style)
+	stack.add_child(_desk_book_banner)
+
+	var desk_book_row: HBoxContainer = HBoxContainer.new()
+	desk_book_row.add_theme_constant_override("separation", 6)
+	_desk_book_banner.add_child(desk_book_row)
+
+	_desk_book_label = Label.new()
+	_desk_book_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_desk_book_label.add_theme_font_size_override("font_size", 12)
+	_desk_book_label.add_theme_color_override("font_color", Color(0.96, 0.89, 0.75, 1.0))
+	desk_book_row.add_child(_desk_book_label)
+
+	_desk_prev_button = Button.new()
+	_desk_prev_button.text = "◀ Anterior"
+	_desk_prev_button.focus_mode = Control.FOCUS_NONE
+	_desk_prev_button.add_theme_font_size_override("font_size", 12)
+	_desk_prev_button.pressed.connect(_on_desk_prev_pressed)
+	desk_book_row.add_child(_desk_prev_button)
+
+	_desk_next_button = Button.new()
+	_desk_next_button.text = "Próxima ▶"
+	_desk_next_button.focus_mode = Control.FOCUS_NONE
+	_desk_next_button.add_theme_font_size_override("font_size", 12)
+	_desk_next_button.pressed.connect(_on_desk_next_pressed)
+	desk_book_row.add_child(_desk_next_button)
+
+	_desk_reader_2d_button = Button.new()
+	_desk_reader_2d_button.text = "Leitor 2D (Zoom)"
+	_desk_reader_2d_button.focus_mode = Control.FOCUS_NONE
+	_desk_reader_2d_button.add_theme_font_size_override("font_size", 12)
+	_desk_reader_2d_button.pressed.connect(_on_desk_reader_2d_pressed)
+	desk_book_row.add_child(_desk_reader_2d_button)
+
+	_desk_close_book_button = Button.new()
+	_desk_close_book_button.text = "Fechar livro"
+	_desk_close_book_button.focus_mode = Control.FOCUS_NONE
+	_desk_close_book_button.add_theme_font_size_override("font_size", 12)
+	_desk_close_book_button.pressed.connect(_on_desk_close_book_pressed)
+	desk_book_row.add_child(_desk_close_book_button)
 
 	var bar_panel: PanelContainer = PanelContainer.new()
 	bar_panel.name = "DeskBarPanel"
@@ -345,6 +442,22 @@ func _on_events_toggle_pressed() -> void:
 
 func _on_audio_mute_toggle_pressed() -> void:
 	audio_mute_toggle_requested.emit()
+
+
+func _on_desk_prev_pressed() -> void:
+	desk_page_turn_requested.emit(-1)
+
+
+func _on_desk_next_pressed() -> void:
+	desk_page_turn_requested.emit(1)
+
+
+func _on_desk_reader_2d_pressed() -> void:
+	desk_open_reader_2d_requested.emit()
+
+
+func _on_desk_close_book_pressed() -> void:
+	desk_close_book_requested.emit()
 
 
 func _on_filter_pressed() -> void:

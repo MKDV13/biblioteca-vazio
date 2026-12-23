@@ -34,6 +34,10 @@ const RAYCAST_MAX_DISTANCE: float = 60.0
 const WATCHER_CONE_ANGLE_DEG: float = 25.0
 const WATCHER_CONE_DISTANCE: float = 26.0
 
+const HAND_BOOK_BASE_WIDTH: float = 0.082
+const HAND_BOOK_MIN_WIDTH: float = 0.052
+const HAND_BOOK_MAX_WIDTH: float = 0.145
+
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
 var _origin_label: String = "indisponível"
@@ -46,14 +50,16 @@ var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
 var _hovered_desk: bool = false
 
+var _book_anim_state: BookAnimationState = BookAnimationState.new()
 var _carried_shelf: ShelfBlock = null
-var _carried_item_index: int = -1
+var _carried_slot_index: int = -1
+var _carried_book_group: ShelfBookGroup = null
 var _carried_item: ShelfItem = null
 var _carried_projection: ShelfProjection = null
 var _hand_book_pivot: Node3D = null
+var _hand_book_mesh_node: MeshInstance3D = null
 var _hand_book_material: StandardMaterial3D = null
-var _desk_book_visual: MeshInstance3D = null
-var _desk_book_material: StandardMaterial3D = null
+var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
@@ -122,6 +128,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif _mouse_captured:
 					_set_mouse_captured(false)
 					get_viewport().set_input_as_handled()
+				elif _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
+					_close_desk_book_animated()
+					get_viewport().set_input_as_handled()
+				elif _book_anim_state.has_active_book():
+					_cancel_book_interaction(true)
+					get_viewport().set_input_as_handled()
 				return
 
 			if _is_modal_open() or _is_text_input_focused():
@@ -135,6 +147,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_return_to_desk()
 				get_viewport().set_input_as_handled()
 				return
+			if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
+				if key_event.keycode == KEY_LEFT:
+					_on_desk_page_turn_requested(-1)
+					get_viewport().set_input_as_handled()
+					return
+				if key_event.keycode == KEY_RIGHT:
+					_on_desk_page_turn_requested(1)
+					get_viewport().set_input_as_handled()
+					return
 		return
 
 	if _is_modal_open():
@@ -411,6 +432,15 @@ func _set_mouse_captured(captured: bool) -> void:
 func _return_to_desk() -> void:
 	if _is_modal_open():
 		return
+
+	if _book_anim_state.state == BookAnimationState.State.PICKING_UP:
+		if _desk_book_rig != null:
+			_desk_book_rig.cancel_transit_tween()
+		if _book_anim_state.finish_pickup() and _carried_book_group != null:
+			_apply_book_in_hand_visuals(_carried_book_group)
+	elif _book_anim_state.is_animating():
+		_cancel_book_interaction(true)
+
 	if _player_body != null:
 		_player_body.position = PLAYER_START_POS
 		_player_body.velocity = Vector3.ZERO
@@ -425,7 +455,11 @@ func _return_to_desk() -> void:
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	if _hud != null:
-		var detail: String = "De volta à mesa — clique na mesa para depositar e ler" if _carried_item != null else "De volta à mesa"
+		var detail: String = "De volta à mesa"
+		if _book_anim_state.state == BookAnimationState.State.CARRYING:
+			detail = "De volta à mesa — clique na mesa para depositar e abrir"
+		elif _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
+			detail = "Livro aberto na mesa — folheie com ◀/▶ ou abra o Leitor 2D"
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
 
 
@@ -519,19 +553,11 @@ func _build_desk_and_warm_light() -> void:
 	for idx: int in range(leg_offsets.size()):
 		_add_box_primitive(desk_root, "DeskLeg_%d" % idx, Vector3(0.08, 0.74, 0.08), leg_offsets[idx], wood_mat)
 
-	_desk_book_material = StandardMaterial3D.new()
-	_desk_book_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
-	_desk_book_material.roughness = 0.86
-	_desk_book_visual = MeshInstance3D.new()
-	_desk_book_visual.name = "DepositedBookVisual"
-	var desk_book_mesh: BoxMesh = BoxMesh.new()
-	desk_book_mesh.size = Vector3(0.28, 0.055, 0.36)
-	_desk_book_visual.mesh = desk_book_mesh
-	_desk_book_visual.material_override = _desk_book_material
-	_desk_book_visual.position = Vector3(-0.08, 0.848, 0.04)
-	_desk_book_visual.rotation = Vector3(0.0, deg_to_rad(-8.0), 0.0)
-	_desk_book_visual.visible = false
-	desk_root.add_child(_desk_book_visual)
+	_desk_book_rig = DeskBookRig.new()
+	_desk_book_rig.name = "DeskBookRig"
+	_desk_book_rig.position = Vector3(0.04, 0.82, 0.05)
+	_desk_book_rig.rotation = Vector3(0.0, deg_to_rad(-5.0), 0.0)
+	desk_root.add_child(_desk_book_rig)
 
 	var lamp_x: float = 0.88
 	var lamp_z: float = -0.30
@@ -554,7 +580,7 @@ func _build_desk_and_warm_light() -> void:
 	bulb_node.position = Vector3(lamp_x - 0.04, 1.245, lamp_z)
 	desk_root.add_child(bulb_node)
 
-	# Única luz dinâmica ativa na cena (com flicker sutil em _process)
+	# Única luz dinâmica ativa na cena
 	_desk_light = OmniLight3D.new()
 	_desk_light.name = "WarmDeskLight"
 	_desk_light.position = Vector3(lamp_x - 0.24, 1.18, lamp_z + 0.16)
@@ -647,13 +673,13 @@ func _build_player_and_camera() -> void:
 	_hand_book_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
 	_hand_book_material.roughness = 0.86
 
-	var hand_mesh_node: MeshInstance3D = MeshInstance3D.new()
-	hand_mesh_node.name = "HandBookMesh"
+	_hand_book_mesh_node = MeshInstance3D.new()
+	_hand_book_mesh_node.name = "HandBookMesh"
 	var hand_box: BoxMesh = BoxMesh.new()
-	hand_box.size = Vector3(0.09, 0.28, 0.22)
-	hand_mesh_node.mesh = hand_box
-	hand_mesh_node.material_override = _hand_book_material
-	_hand_book_pivot.add_child(hand_mesh_node)
+	hand_box.size = Vector3(HAND_BOOK_BASE_WIDTH, 0.28, 0.22)
+	_hand_book_mesh_node.mesh = hand_box
+	_hand_book_mesh_node.material_override = _hand_book_material
+	_hand_book_pivot.add_child(_hand_book_mesh_node)
 
 
 func _build_audio() -> void:
@@ -687,6 +713,9 @@ func _build_hud() -> void:
 	_hud.return_to_desk_requested.connect(_return_to_desk)
 	_hud.events_toggle_requested.connect(_on_events_toggle_requested)
 	_hud.audio_mute_toggle_requested.connect(_on_audio_mute_toggle_requested)
+	_hud.desk_page_turn_requested.connect(_on_desk_page_turn_requested)
+	_hud.desk_open_reader_2d_requested.connect(_open_current_book_in_reader_2d)
+	_hud.desk_close_book_requested.connect(_close_desk_book_animated)
 	_hud.set_events_enabled(_scheduler.is_enabled())
 	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 
@@ -825,8 +854,8 @@ func _on_collapse_requested() -> void:
 
 
 func _on_open_reader_requested() -> void:
-	if _carried_item != null and _carried_projection != null:
-		_deposit_carried_book_and_open()
+	if _book_anim_state.has_active_book() and _carried_projection != null:
+		_open_current_book_in_reader_2d()
 		return
 	if _active_shelves.is_empty():
 		return
@@ -841,11 +870,12 @@ func _on_open_import_requested() -> void:
 		return
 	if _reader_panel != null and _reader_panel.visible:
 		_reader_panel.close_reader()
+	_cancel_book_interaction(true)
 	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
-	_clear_hover_highlight()
+	_clear_hover_highlight(true)
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_import_panel.open_dialog()
@@ -889,16 +919,23 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
-	if _carried_item != null and _pick_desk_at(screen_pos):
-		_deposit_carried_book_and_open()
+	if _book_anim_state.is_animating():
 		return
+
+	if _pick_desk_at(screen_pos):
+		if _book_anim_state.state == BookAnimationState.State.CARRYING:
+			_begin_deposit_carried_book()
+			return
+		if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
+			_open_current_book_in_reader_2d()
+			return
 
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
 	if not book_hit.is_empty():
 		var book_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
-		var item_index: int = int(book_hit["item_index"])
-		var item: ShelfItem = book_hit["item"] as ShelfItem
-		_pickup_book(book_shelf, item_index, item)
+		var book_index: int = int(book_hit["item_index"])
+		var group: ShelfBookGroup = book_hit["group"] as ShelfBookGroup
+		_pickup_book(book_shelf, book_index, group)
 		return
 
 	var clicked_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
@@ -906,77 +943,277 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 		_open_shelf_in_reader(clicked_shelf, 0)
 
 
-func _pickup_book(shelf: ShelfBlock, item_index: int, item: ShelfItem) -> void:
-	if shelf == null or item == null:
+func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> void:
+	if shelf == null or group == null or group.items.is_empty():
 		return
-	if _carried_item != null:
-		_clear_carried_book(true)
+
+	var book_projection: ShelfProjection = group.to_projection(shelf.get_projection())
+	if book_projection == null or book_projection.items.is_empty():
+		return
+
+	var start_global: Transform3D = shelf.global_transform
+	var book_node: StaticBody3D = shelf.get_book_node(book_index)
+	if book_node != null and is_instance_valid(book_node):
+		start_global = book_node.global_transform
+
+	if _book_anim_state.has_active_book():
+		_cancel_book_interaction(true)
+
+	if not _book_anim_state.begin_pickup(
+		book_projection.shelf_id,
+		group.source_id,
+		0,
+		book_projection.items.size()
+	):
+		return
 
 	_carried_shelf = shelf
-	_carried_item_index = item_index
-	_carried_item = item
-	_carried_projection = shelf.get_projection()
+	_carried_slot_index = book_index
+	_carried_book_group = group
+	_carried_projection = book_projection
+	_carried_item = book_projection.items[0]
 
-	shelf.set_book_carried(item_index, true)
-	_clear_hover_highlight()
+	shelf.set_book_carried(book_index, true)
+	_clear_hover_highlight(true)
+	if _hand_book_pivot != null:
+		_hand_book_pivot.visible = false
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 
-	var mood_color: Color = _mood_book_color(item.spine_color)
+	var mood_color: Color = _mood_book_color(group.spine_color)
+	if _desk_book_rig != null and _hand_book_pivot != null:
+		_desk_book_rig.play_pickup_arc(
+			start_global,
+			_hand_book_pivot,
+			mood_color,
+			group.page_count,
+			Callable(self, "_on_pickup_arc_finished")
+		)
+	else:
+		_on_pickup_arc_finished()
+
+
+func _on_pickup_arc_finished() -> void:
+	if not _book_anim_state.finish_pickup() or _carried_book_group == null:
+		return
+	_apply_book_in_hand_visuals(_carried_book_group)
+
+
+func _apply_book_in_hand_visuals(group: ShelfBookGroup) -> void:
+	var mood_color: Color = _mood_book_color(group.spine_color)
 	if _hand_book_material != null:
 		_hand_book_material.albedo_color = mood_color
+	if _hand_book_mesh_node != null and _hand_book_mesh_node.mesh is BoxMesh:
+		var factor: float = ShelfBookGroup.compute_thickness_factor(group.page_count)
+		var hand_w: float = clampf(HAND_BOOK_BASE_WIDTH * factor, HAND_BOOK_MIN_WIDTH, HAND_BOOK_MAX_WIDTH)
+		(_hand_book_mesh_node.mesh as BoxMesh).size = Vector3(hand_w, 0.28, 0.22)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = true
-	if _desk_book_visual != null:
-		_desk_book_visual.visible = false
 
-	var label_title: String = item.display_title if not item.display_title.is_empty() else item.locator
+	var label_title: String = group.title
+	if group.page_count > 1:
+		label_title += " (%d pág.)" % group.page_count
 	if _hud != null:
+		_hud.set_desk_book_mode(false)
 		_hud.set_carried_book(label_title)
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Carregando: %s" % label_title)
 
 
-func _deposit_carried_book_and_open() -> void:
-	if _carried_projection == null or _carried_item == null or _reader_panel == null or _snapshot == null:
+func _get_carried_page_count() -> int:
+	if _carried_book_group != null:
+		return maxi(_carried_book_group.page_count, 1)
+	if _carried_projection != null:
+		return maxi(_carried_projection.items.size(), 1)
+	return 1
+
+
+func _begin_deposit_carried_book() -> void:
+	if _carried_projection == null or _carried_item == null or _desk_book_rig == null:
+		return
+	if not _book_anim_state.begin_deposit():
 		return
 
-	var target_projection: ShelfProjection = _carried_projection
-	var target_index: int = maxi(_carried_item_index, 0)
-	var mood_color: Color = _mood_book_color(_carried_item.spine_color)
+	var start_global: Transform3D = _hand_book_pivot.global_transform if _hand_book_pivot != null else _desk_book_rig.get_desk_closed_global_transform()
+	var cover_src_color: Color = _carried_book_group.spine_color if _carried_book_group != null else _carried_item.spine_color
+	var mood_color: Color = _mood_book_color(cover_src_color)
 
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
-	if _desk_book_material != null:
-		_desk_book_material.albedo_color = mood_color
-	if _desk_book_visual != null:
-		_desk_book_visual.visible = true
 	if _hud != null:
 		_hud.set_carried_book("")
+	_clear_active_watcher()
+	_clear_hover_highlight(true)
+
+	_desk_book_rig.play_deposit_arc(
+		start_global,
+		mood_color,
+		_get_carried_page_count(),
+		Callable(self, "_on_deposit_arc_finished")
+	)
+
+
+func _on_deposit_arc_finished() -> void:
+	if not _book_anim_state.finish_deposit_and_open():
+		return
 	if _audio_player != null:
 		_audio_player.play_book_thud()
+	if _desk_book_rig != null:
+		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
+	else:
+		_on_desk_cover_opened()
+
+
+func _on_desk_cover_opened() -> void:
+	if not _book_anim_state.finish_opening():
+		return
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	if _mouse_captured:
+		_set_mouse_captured(false)
+	_sync_desk_book_ui(false)
+
+
+func _on_desk_page_turn_requested(delta: int) -> void:
+	if _is_modal_open():
+		return
+	if not _book_anim_state.begin_turn_page(delta):
+		return
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_sync_desk_book_ui(true)
+	if _desk_book_rig != null:
+		_desk_book_rig.play_page_turn(
+			_book_anim_state.turn_direction,
+			Callable(self, "_on_desk_page_turn_finished")
+		)
+	else:
+		_on_desk_page_turn_finished()
+
+
+func _on_desk_page_turn_finished() -> void:
+	if not _book_anim_state.finish_turn_page():
+		return
+	if _carried_projection != null and _book_anim_state.item_index >= 0 and _book_anim_state.item_index < _carried_projection.items.size():
+		_carried_item = _carried_projection.items[_book_anim_state.item_index]
+	_sync_desk_book_ui(false)
+
+
+func _sync_desk_book_ui(turning: bool) -> void:
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+	var current_item: ShelfItem = _carried_projection.items[current_idx]
+	_carried_item = current_item
+
+	var pos_text: String = "%d / %d" % [current_idx + 1, _carried_projection.items.size()]
+	var book_title: String = _carried_book_group.title if _carried_book_group != null else _carried_projection.title
+	var page_label: String = current_item.display_title if not current_item.display_title.is_empty() else current_item.locator
+	var banner_title: String = book_title if page_label == book_title else "%s — %s" % [book_title, page_label]
+
+	if _hud != null:
+		_hud.set_desk_book_mode(
+			true,
+			banner_title,
+			pos_text,
+			_book_anim_state.can_turn_prev(),
+			_book_anim_state.can_turn_next(),
+			turning
+		)
+		_hud.set_status(
+			_origin_label,
+			_active_shelves.size(),
+			_count_active_items(),
+			"Livro aberto na mesa (%s) · clique na mesa ou em Leitor 2D para zoom" % pos_text
+		)
+
+	if _preview_panel != null and not _is_modal_open():
+		_preview_panel.show_preview(current_item, current_idx, _carried_projection.items.size())
+
+
+func _open_current_book_in_reader_2d() -> void:
+	if _carried_projection == null or _reader_panel == null or _snapshot == null:
+		return
+
+	if _book_anim_state.state == BookAnimationState.State.PICKING_UP:
+		if _desk_book_rig != null:
+			_desk_book_rig.cancel_transit_tween()
+		_book_anim_state.finish_pickup()
+
+	if not _book_anim_state.enter_reader_2d():
+		return
+
+	var target_index: int = clampi(_book_anim_state.item_index, 0, maxi(_carried_projection.items.size() - 1, 0))
+	var cover_src_color: Color = _carried_book_group.spine_color if _carried_book_group != null else SourceRecord.DEFAULT_SPINE_COLOR
+	var cover_color: Color = _mood_book_color(cover_src_color)
+
+	if _hand_book_pivot != null:
+		_hand_book_pivot.visible = false
+	if _desk_book_rig != null:
+		_desk_book_rig.set_open_static(cover_color, _get_carried_page_count())
+	if _hud != null:
+		_hud.set_carried_book("")
+		_hud.set_desk_book_mode(false)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 
 	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
-	_clear_hover_highlight()
-	_open_shelf_id = target_projection.shelf_id
-	_reader_panel.open_projection(target_projection, _snapshot, target_index)
+	_clear_hover_highlight(true)
+	_open_shelf_id = _carried_projection.shelf_id
+	_reader_panel.open_projection(_carried_projection, _snapshot, target_index)
 
 
-func _clear_carried_book(restore_on_shelf: bool) -> void:
-	if restore_on_shelf and _carried_shelf != null and is_instance_valid(_carried_shelf) and _carried_item_index >= 0:
-		_carried_shelf.set_book_carried(_carried_item_index, false)
+func _close_desk_book_animated() -> void:
+	if not _book_anim_state.begin_closing():
+		_cancel_book_interaction(true)
+		return
+
+	if _hud != null:
+		_hud.set_desk_book_mode(false)
+		_hud.set_carried_book("")
+	if _preview_panel != null:
+		_preview_panel.hide_preview(false)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+
+	if _desk_book_rig != null:
+		_desk_book_rig.play_close_cover(Callable(self, "_on_desk_cover_closed"))
+	else:
+		_on_desk_cover_closed()
+
+
+func _on_desk_cover_closed() -> void:
+	if not _book_anim_state.finish_closing():
+		return
+	_restore_and_clear_carried_refs(true)
+	if _hud != null:
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Livro devolvido à estante")
+
+
+func _cancel_book_interaction(restore_on_shelf: bool) -> void:
+	if _desk_book_rig != null:
+		_desk_book_rig.cancel_and_hide()
+	_book_anim_state.cancel_to_idle()
+	_restore_and_clear_carried_refs(restore_on_shelf)
+	if _preview_panel != null:
+		_preview_panel.hide_preview(true)
+
+
+func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
+	if restore_on_shelf and _carried_shelf != null and is_instance_valid(_carried_shelf) and _carried_slot_index >= 0:
+		_carried_shelf.set_book_carried(_carried_slot_index, false)
 	_carried_shelf = null
-	_carried_item_index = -1
+	_carried_slot_index = -1
+	_carried_book_group = null
 	_carried_item = null
 	_carried_projection = null
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
-	if _desk_book_visual != null:
-		_desk_book_visual.visible = false
 	if _hud != null:
 		_hud.set_carried_book("")
+		_hud.set_desk_book_mode(false)
 
 
 func _mood_book_color(raw_color: Color) -> Color:
@@ -990,11 +1227,13 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	var projection: ShelfProjection = shelf.get_projection()
 	if projection == null:
 		return
+	if _book_anim_state.has_active_book():
+		_cancel_book_interaction(true)
 	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
-	_clear_hover_highlight()
+	_clear_hover_highlight(true)
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_open_shelf_id = projection.shelf_id
@@ -1005,8 +1244,8 @@ func _on_reader_closed() -> void:
 	_open_shelf_id = ""
 	_is_looking = false
 	_left_pressing = false
-	if _desk_book_visual != null and _desk_book_visual.visible:
-		_clear_carried_book(true)
+	if _book_anim_state.state == BookAnimationState.State.READER_2D:
+		_close_desk_book_animated()
 
 
 func _on_save_anchor_requested(
@@ -1094,16 +1333,26 @@ func _rebuild_active_view_after_mutation() -> ShelfProjection:
 	else:
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Catálogo atualizado")
 
+	var parsed_id: Dictionary = ShelfBookGroup.parse_book_shelf_id(_open_shelf_id)
+	var parent_id: String = str(parsed_id.get("parent_shelf_id", _open_shelf_id))
+	var grouped_source_id: String = str(parsed_id.get("source_id", ""))
+
 	for projection: ShelfProjection in projections:
-		if projection.shelf_id == _open_shelf_id:
+		if projection.shelf_id == parent_id:
+			if not grouped_source_id.is_empty():
+				var group: ShelfBookGroup = ShelfBookGroup.find_group_for_source(projection, grouped_source_id)
+				if group != null:
+					var book_proj: ShelfProjection = group.to_projection(projection)
+					_open_shelf_id = book_proj.shelf_id
+					return book_proj
 			return projection
 
 	if not projections.is_empty():
 		_open_shelf_id = projections[0].shelf_id
 		return projections[0]
 
-	if _open_shelf_id.begins_with("tag:"):
-		return ShelfQuery.build_shelf_by_tag(_snapshot, _open_shelf_id.substr(4))
+	if parent_id.begins_with("tag:"):
+		return ShelfQuery.build_shelf_by_tag(_snapshot, parent_id.substr(4))
 
 	return null
 
@@ -1158,15 +1407,17 @@ func _pick_book_at(screen_pos: Vector2) -> Dictionary:
 	if not is_instance_valid(shelf) or not _active_shelves.has(shelf):
 		return {}
 
-	var item_index: int = int(body.get_meta("item_index"))
-	var item: ShelfItem = shelf.get_book_item(item_index)
-	if item == null:
+	var book_index: int = int(body.get_meta("item_index"))
+	var group: ShelfBookGroup = shelf.get_book_group(book_index)
+	var preview_item: ShelfItem = shelf.get_book_item(book_index)
+	if group == null or preview_item == null:
 		return {}
 
 	return {
 		"shelf": shelf,
-		"item_index": item_index,
-		"item": item,
+		"item_index": book_index,
+		"item": preview_item,
+		"group": group,
 	}
 
 
@@ -1200,12 +1451,26 @@ func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 
 
 func _update_hover_at(screen_pos: Vector2) -> void:
-	if _carried_item != null and _pick_desk_at(screen_pos):
+	if _book_anim_state.is_animating():
+		return
+
+	var desk_interactive: bool = (
+		_book_anim_state.state == BookAnimationState.State.CARRYING
+		or _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+	)
+	if desk_interactive and _pick_desk_at(screen_pos):
 		if not _hovered_desk:
-			_clear_hover_highlight()
+			_clear_hover_highlight(false)
 			_hovered_desk = true
 			if _desk_top_material != null:
 				_desk_top_material.albedo_color = DESK_WOOD_HIGHLIGHT
+		return
+
+	if _book_anim_state.is_open_on_desk():
+		if _hovered_desk:
+			_hovered_desk = false
+			if _desk_top_material != null:
+				_desk_top_material.albedo_color = DESK_WOOD_NORMAL
 		return
 
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
@@ -1217,7 +1482,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if hit_shelf == _hovered_book_shelf and hit_index == _hovered_book_index:
 			return
 
-		_clear_hover_highlight()
+		_clear_hover_highlight(false)
 		_hovered_book_shelf = hit_shelf
 		_hovered_book_index = hit_index
 		_hovered_book_shelf.set_book_highlighted(hit_index, true)
@@ -1229,13 +1494,13 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if shelf_hit == _hovered_shelf and _hovered_book_shelf == null and not _hovered_desk:
 		return
 
-	_clear_hover_highlight()
+	_clear_hover_highlight(false)
 	if shelf_hit != null and is_instance_valid(shelf_hit):
 		_hovered_shelf = shelf_hit
 		_hovered_shelf.set_highlighted(true)
 
 
-func _clear_hover_highlight() -> void:
+func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	if _hovered_book_shelf != null and is_instance_valid(_hovered_book_shelf):
 		_hovered_book_shelf.clear_book_highlights()
 	_hovered_book_shelf = null
@@ -1250,7 +1515,7 @@ func _clear_hover_highlight() -> void:
 		if _desk_top_material != null:
 			_desk_top_material.albedo_color = DESK_WOOD_NORMAL
 
-	if _preview_panel != null:
+	if _preview_panel != null and (force_hide_preview or not _book_anim_state.is_open_on_desk()):
 		_preview_panel.hide_preview(false)
 
 
@@ -1282,8 +1547,8 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 
 func _retire_active_shelves() -> void:
 	_clear_active_watcher()
-	_clear_hover_highlight()
-	_clear_carried_book(false)
+	_cancel_book_interaction(false)
+	_clear_hover_highlight(true)
 	for old_shelf: ShelfBlock in _retiring_shelves:
 		if is_instance_valid(old_shelf):
 			old_shelf.cancel_and_free_immediately()
