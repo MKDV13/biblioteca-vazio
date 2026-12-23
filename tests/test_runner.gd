@@ -43,6 +43,9 @@ func _initialize() -> void:
 	var folder_shelf_suite: TestFolderShelfImport = TestFolderShelfImport.new()
 	_run_suite("TestFolderShelfImport", folder_shelf_suite.get_tests())
 
+	var row_layout_suite: TestShelfRowLayout = TestShelfRowLayout.new()
+	_run_suite("TestShelfRowLayout", row_layout_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

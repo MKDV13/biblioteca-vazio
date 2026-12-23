@@ -336,7 +336,7 @@ func _trigger_shelf_watcher_event() -> void:
 	for shelf: ShelfBlock in _active_shelves:
 		if not is_instance_valid(shelf):
 			continue
-		var shelf_mid: Vector3 = shelf.global_position + Vector3(0.0, 1.7, 0.0)
+		var shelf_mid: Vector3 = shelf.global_position + Vector3(0.0, shelf.get_watcher_peek_y(), 0.0)
 		var to_shelf: Vector3 = shelf_mid - cam_pos
 		if to_shelf.is_zero_approx():
 			continue
@@ -366,7 +366,7 @@ func _trigger_shelf_watcher_event() -> void:
 		side_sign,
 		ShelfBlock.SHELF_WIDTH * 0.5,
 		ShelfBlock.SHELF_DEPTH,
-		1.72
+		host_shelf.get_watcher_peek_y()
 	)
 	host_shelf.add_child(watcher)
 	watcher.appear()

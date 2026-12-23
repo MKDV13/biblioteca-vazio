@@ -6,6 +6,13 @@ const EMPTY_NOTE_TEXT: String = "Sem nota cadastrada."
 const FADE_IN_DURATION_SEC: float = 0.12
 const FADE_OUT_DURATION_SEC: float = 0.10
 
+const LAYOUT_META_KEYS: Array[String] = [
+	"shelf_row",
+	"shelf_row_index",
+	"page",
+	"total_pages",
+]
+
 const FORMAT_LABELS: Dictionary = {
 	"pdf_doc": "PDF",
 	"docx_doc": "DOCX",
@@ -26,6 +33,7 @@ var _format_label: Label = null
 var _position_label: Label = null
 var _title_label: Label = null
 var _source_locator_label: Label = null
+var _shelf_row_label: Label = null
 var _tags_label: Label = null
 var _excerpt_label: Label = null
 var _fade_tween: Tween = null
@@ -49,6 +57,7 @@ static func build_preview_data(
 	var source_title: String = "Fonte desconhecida"
 	var format_label: String = "ITEM"
 	var locator: String = ""
+	var shelf_row: String = ""
 	var tags_text: String = "Sem tags"
 	var excerpt: String = EMPTY_NOTE_TEXT
 	var item_position: String = ""
@@ -63,6 +72,7 @@ static func build_preview_data(
 			"source_title": source_title,
 			"format_label": format_label,
 			"locator": locator,
+			"shelf_row": shelf_row,
 			"tags_text": tags_text,
 			"excerpt": excerpt,
 			"item_position": item_position,
@@ -89,6 +99,9 @@ static func build_preview_data(
 		title = source_title
 
 	if item.anchor != null:
+		if not item.anchor.meta.is_empty():
+			shelf_row = str(item.anchor.meta.get("shelf_row", "")).strip_edges()
+
 		if not item.anchor.tags.is_empty():
 			var formatted_tags: PackedStringArray = PackedStringArray()
 			for tag: String in item.anchor.tags:
@@ -111,6 +124,7 @@ static func build_preview_data(
 		"source_title": source_title,
 		"format_label": format_label,
 		"locator": locator,
+		"shelf_row": shelf_row,
 		"tags_text": tags_text,
 		"excerpt": excerpt,
 		"item_position": item_position,
@@ -124,7 +138,13 @@ func show_preview(item: ShelfItem, item_index: int = 0, total_items: int = 0) ->
 		return
 
 	var data: Dictionary = build_preview_data(item, item_index, total_items)
-	var preview_key: String = "%s|%s|%d|%d" % [item.source_id, item.locator, item_index, total_items]
+	var preview_key: String = "%s|%s|%s|%d|%d" % [
+		item.source_id,
+		item.locator,
+		str(data.get("shelf_row", "")),
+		item_index,
+		total_items,
+	]
 	if preview_key != _current_key or not visible:
 		_current_key = preview_key
 		_apply_preview_data(data)
@@ -179,6 +199,14 @@ func _apply_preview_data(data: Dictionary) -> void:
 	else:
 		_source_locator_label.text = src_text
 
+	var row_text: String = str(data.get("shelf_row", "")).strip_edges()
+	if not row_text.is_empty():
+		_shelf_row_label.text = "Prateleira: %s" % row_text
+		_shelf_row_label.visible = true
+	else:
+		_shelf_row_label.text = ""
+		_shelf_row_label.visible = false
+
 	_tags_label.text = str(data.get("tags_text", "Sem tags"))
 	_excerpt_label.text = str(data.get("excerpt", EMPTY_NOTE_TEXT))
 
@@ -200,15 +228,14 @@ func _build_ui() -> void:
 	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
 
-	# Âncoras e offsets aplicados após add_child para posicionamento estável no canto direito
 	_panel.anchor_left = 1.0
 	_panel.anchor_right = 1.0
 	_panel.anchor_top = 0.5
 	_panel.anchor_bottom = 0.5
 	_panel.offset_left = -336.0
 	_panel.offset_right = -20.0
-	_panel.offset_top = -140.0
-	_panel.offset_bottom = 140.0
+	_panel.offset_top = -148.0
+	_panel.offset_bottom = 148.0
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
@@ -263,6 +290,15 @@ func _build_ui() -> void:
 	_source_locator_label.add_theme_color_override("font_color", Color(0.64, 0.66, 0.71, 1.0))
 	content.add_child(_source_locator_label)
 
+	_shelf_row_label = Label.new()
+	_shelf_row_label.name = "ShelfRowLabel"
+	_shelf_row_label.visible = false
+	_shelf_row_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shelf_row_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_shelf_row_label.add_theme_font_size_override("font_size", 11)
+	_shelf_row_label.add_theme_color_override("font_color", Color(0.76, 0.70, 0.58, 1.0))
+	content.add_child(_shelf_row_label)
+
 	_tags_label = Label.new()
 	_tags_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tags_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -314,15 +350,17 @@ static func _build_meta_summary(meta: Dictionary) -> String:
 	var pairs: PackedStringArray = PackedStringArray()
 	for raw_key: Variant in keys:
 		var key_str: String = str(raw_key).strip_edges()
-		if key_str.is_empty():
+		if key_str.is_empty() or LAYOUT_META_KEYS.has(key_str):
 			continue
 		var val: Variant = meta[raw_key]
 		var val_str: String = ""
 		if val is Array:
 			var arr_parts: PackedStringArray = PackedStringArray()
 			for entry: Variant in (val as Array):
-				arr_parts.append(str(entry))
-			val_str = ", ".join(arr_parts)
+				var clean_entry: String = _collapse_whitespace(str(entry))
+				if not clean_entry.is_empty():
+					arr_parts.append(clean_entry)
+			val_str = " / ".join(arr_parts) if key_str == "chapter_path" else ", ".join(arr_parts)
 		elif val is bool:
 			val_str = "sim" if (val as bool) else "não"
 		else:

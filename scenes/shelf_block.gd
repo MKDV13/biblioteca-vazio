@@ -5,16 +5,17 @@ const COLLISION_LAYER_SHELF: int = 1
 const COLLISION_LAYER_BOOK: int = 2
 
 const SHELF_WIDTH: float = 1.9
-const SHELF_HEIGHT: float = 2.4
+const SHELF_HEIGHT: float = ShelfBookGroup.DEFAULT_SHELF_HEIGHT
 const SHELF_DEPTH: float = 0.42
-const FRAME_THICKNESS: float = 0.06
-const HIDDEN_Y_OFFSET: float = -SHELF_HEIGHT - 0.6
+const FRAME_THICKNESS: float = ShelfBookGroup.DEFAULT_FRAME_THICKNESS
+const HIDDEN_Y_MARGIN: float = 0.6
 const RISE_DURATION_SEC: float = 0.65
 const SINK_DURATION_SEC: float = 0.35
 
-const SHELF_LEVEL_COUNT: int = 3
+const SHELF_LEVEL_COUNT: int = ShelfBookGroup.MIN_SHELF_ROWS
 const BOOK_BASE_WIDTH: float = 0.105
 const BOOK_MIN_WIDTH: float = 0.068
+const BOOK_COMPACT_MIN_WIDTH: float = 0.032
 const BOOK_MAX_WIDTH: float = 0.205
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
@@ -30,17 +31,23 @@ const FRAME_COLOR_NORMAL: Color = Color(0.082, 0.078, 0.074, 1.0)
 const FRAME_COLOR_HIGHLIGHT: Color = Color(0.18, 0.16, 0.13, 1.0)
 const LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.70, 1.0)
 const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.88, 0.62, 1.0)
+const ROW_LABEL_COLOR_NORMAL: Color = Color(0.75, 0.70, 0.60, 0.92)
+const ROW_LABEL_COLOR_HIGHLIGHT: Color = Color(0.94, 0.85, 0.66, 0.98)
 
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
 var _frame_material: StandardMaterial3D = null
 var _trim_material: StandardMaterial3D = null
 var _header_label: Label3D = null
+var _row_labels: Array[Label3D] = []
 var _hitbox_shape: CollisionShape3D = null
 var _books_root: Node3D = null
 var _book_entries: Array[Dictionary] = []
 var _is_highlighted: bool = false
 var _hovered_book_index: int = -1
+var _level_count: int = SHELF_LEVEL_COUNT
+var _shelf_height: float = SHELF_HEIGHT
+var _labeled_row_count: int = 0
 
 
 func configure(p_projection: ShelfProjection) -> void:
@@ -52,6 +59,18 @@ func configure(p_projection: ShelfProjection) -> void:
 
 func get_projection() -> ShelfProjection:
 	return projection
+
+
+func get_shelf_height() -> float:
+	return _shelf_height
+
+
+func get_level_count() -> int:
+	return _level_count
+
+
+func get_watcher_peek_y() -> float:
+	return clampf(_shelf_height * 0.72, 1.65, 2.35)
 
 
 func get_book_count() -> int:
@@ -190,6 +209,9 @@ func set_highlighted(enabled: bool) -> void:
 		_frame_material.albedo_color = FRAME_COLOR_HIGHLIGHT if enabled else FRAME_COLOR_NORMAL
 	if _header_label != null:
 		_header_label.modulate = LABEL_COLOR_HIGHLIGHT if enabled else LABEL_COLOR_NORMAL
+	for row_lbl: Label3D in _row_labels:
+		if is_instance_valid(row_lbl):
+			row_lbl.modulate = ROW_LABEL_COLOR_HIGHLIGHT if enabled else ROW_LABEL_COLOR_NORMAL
 
 
 func set_book_highlighted(book_index: int, enabled: bool) -> void:
@@ -246,7 +268,7 @@ func set_book_carried(book_index: int, carried: bool) -> void:
 
 
 func get_hidden_y() -> float:
-	return HIDDEN_Y_OFFSET
+	return -_shelf_height - HIDDEN_Y_MARGIN
 
 
 func rise_to(target_y: float = 0.0, delay_sec: float = 0.0) -> void:
@@ -272,7 +294,7 @@ func sink_and_free(delay_sec: float = 0.0) -> void:
 	tween.set_ease(Tween.EASE_IN)
 	if delay_sec > 0.0:
 		tween.tween_interval(delay_sec)
-	tween.tween_property(self, "position:y", HIDDEN_Y_OFFSET, SINK_DURATION_SEC)
+	tween.tween_property(self, "position:y", get_hidden_y(), SINK_DURATION_SEC)
 	tween.tween_callback(queue_free)
 
 
@@ -353,10 +375,24 @@ func _apply_book_hover_state(book_index: int, enabled: bool) -> void:
 func _build_visuals() -> void:
 	_kill_all_book_tweens()
 	_book_entries.clear()
+	_row_labels.clear()
 	_hovered_book_index = -1
 	for child: Node in get_children():
 		child.queue_free()
 	_is_highlighted = false
+
+	var groups: Array[ShelfBookGroup] = ShelfBookGroup.group_projection_items(projection)
+	var row_layout: Dictionary = ShelfBookGroup.build_shelf_rows(groups, ShelfBookGroup.MAX_SHELF_ROWS)
+	var has_labeled_rows: bool = bool(row_layout.get("has_labeled_rows", false))
+
+	_level_count = clampi(
+		int(row_layout.get("level_count", SHELF_LEVEL_COUNT)),
+		ShelfBookGroup.MIN_SHELF_ROWS,
+		ShelfBookGroup.MAX_SHELF_ROWS
+	)
+	_shelf_height = ShelfBookGroup.compute_shelf_height(_level_count, SHELF_HEIGHT, FRAME_THICKNESS)
+	var rows: Array = row_layout.get("rows", []) as Array
+	_labeled_row_count = rows.size() if has_labeled_rows else 0
 
 	_frame_material = StandardMaterial3D.new()
 	_frame_material.albedo_color = FRAME_COLOR_NORMAL
@@ -368,7 +404,10 @@ func _build_visuals() -> void:
 	_trim_material.roughness = 0.54
 
 	_build_frame()
-	_build_grouped_books()
+	if has_labeled_rows:
+		_build_labeled_row_books(rows)
+	else:
+		_build_sequential_books(groups)
 	_build_header_label()
 	_build_hitbox()
 
@@ -388,34 +427,34 @@ func _build_frame() -> void:
 		frame_root,
 		"Top",
 		Vector3(SHELF_WIDTH, FRAME_THICKNESS, SHELF_DEPTH),
-		Vector3(0.0, SHELF_HEIGHT - FRAME_THICKNESS * 0.5, 0.0)
+		Vector3(0.0, _shelf_height - FRAME_THICKNESS * 0.5, 0.0)
 	)
 
-	var side_height: float = SHELF_HEIGHT - FRAME_THICKNESS * 2.0
+	var side_height: float = _shelf_height - FRAME_THICKNESS * 2.0
 	var side_x: float = (SHELF_WIDTH - FRAME_THICKNESS) * 0.5
 	_add_frame_box(
 		frame_root,
 		"LeftSide",
 		Vector3(FRAME_THICKNESS, side_height, SHELF_DEPTH),
-		Vector3(-side_x, SHELF_HEIGHT * 0.5, 0.0)
+		Vector3(-side_x, _shelf_height * 0.5, 0.0)
 	)
 	_add_frame_box(
 		frame_root,
 		"RightSide",
 		Vector3(FRAME_THICKNESS, side_height, SHELF_DEPTH),
-		Vector3(side_x, SHELF_HEIGHT * 0.5, 0.0)
+		Vector3(side_x, _shelf_height * 0.5, 0.0)
 	)
 
 	_add_frame_box(
 		frame_root,
 		"BackPanel",
 		Vector3(SHELF_WIDTH - FRAME_THICKNESS * 2.0, side_height, 0.03),
-		Vector3(0.0, SHELF_HEIGHT * 0.5, SHELF_DEPTH * 0.5 - 0.015)
+		Vector3(0.0, _shelf_height * 0.5, SHELF_DEPTH * 0.5 - 0.015)
 	)
 
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0
 	var inner_depth: float = SHELF_DEPTH - 0.04
-	for level: int in range(1, SHELF_LEVEL_COUNT):
+	for level: int in range(1, _level_count):
 		var shelf_y: float = _get_level_surface_y(level) - FRAME_THICKNESS * 0.5
 		_add_frame_box(
 			frame_root,
@@ -436,12 +475,11 @@ func _add_frame_box(parent: Node3D, box_name: String, size: Vector3, pos: Vector
 	parent.add_child(mesh_instance)
 
 
-func _build_grouped_books() -> void:
+func _build_sequential_books(groups: Array[ShelfBookGroup]) -> void:
 	_books_root = Node3D.new()
 	_books_root.name = "BooksRoot"
 	add_child(_books_root)
 
-	var groups: Array[ShelfBookGroup] = ShelfBookGroup.group_projection_items(projection)
 	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0 - 0.14
 	var min_x: float = -inner_width * 0.5
 	var max_x: float = inner_width * 0.5
@@ -459,87 +497,177 @@ func _build_grouped_books() -> void:
 		if cursor_x + book_width > max_x and cursor_x > min_x:
 			level += 1
 			cursor_x = min_x
-		if level >= SHELF_LEVEL_COUNT:
+		if level >= _level_count:
 			break
 
-		var book_size: Vector3 = Vector3(book_width, book_height, BOOK_BASE_DEPTH)
-		var surface_y: float = _get_level_surface_y(level)
 		var pos_x: float = cursor_x + book_width * 0.5
 		cursor_x += book_width + BOOK_GAP_X
+		_spawn_book_node(group, level, pos_x, book_width, book_height)
 
-		var base_pos: Vector3 = Vector3(
-			pos_x,
-			surface_y + book_size.y * 0.5,
-			-0.02
-		)
 
-		var book_body: StaticBody3D = StaticBody3D.new()
-		book_body.name = "Book_%02d" % idx
-		book_body.position = base_pos
-		book_body.collision_layer = COLLISION_LAYER_BOOK
-		book_body.collision_mask = 0
+func _build_labeled_row_books(rows: Array) -> void:
+	_books_root = Node3D.new()
+	_books_root.name = "BooksRoot"
+	add_child(_books_root)
 
-		var first_anchor_id: String = ""
-		if not group.items.is_empty() and group.items[0].anchor != null:
-			first_anchor_id = group.items[0].anchor.id
+	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0 - 0.14
+	var min_x: float = -inner_width * 0.5
+	var max_x: float = inner_width * 0.5
 
-		book_body.set_meta("shelf_block", self)
-		book_body.set_meta("item_index", idx)
-		book_body.set_meta("source_id", group.source_id)
-		book_body.set_meta("anchor_id", first_anchor_id)
-		book_body.set_meta("page_count", group.page_count)
+	for row_idx: int in range(rows.size()):
+		if row_idx >= _level_count:
+			break
+		var row_dict: Dictionary = rows[row_idx] as Dictionary
+		var level: int = _level_count - 1 - row_idx
+		var row_name: String = str(row_dict.get("row_name", ""))
+		_build_row_label(level, row_name, row_idx)
 
-		var base_color: Color = _mood_darken_spine_color(group.spine_color)
-		var hover_color: Color = base_color.lightened(0.24)
+		var raw_books_var: Variant = row_dict.get("books", [])
+		if not (raw_books_var is Array):
+			continue
+		var row_books: Array[ShelfBookGroup] = []
+		for b_var: Variant in (raw_books_var as Array):
+			if b_var is ShelfBookGroup:
+				row_books.append(b_var as ShelfBookGroup)
+		if row_books.is_empty():
+			continue
 
-		var book_mat: StandardMaterial3D = StandardMaterial3D.new()
-		book_mat.albedo_color = base_color
-		book_mat.roughness = 0.88
+		var desired_widths: Array[float] = []
+		var total_desired: float = 0.0
+		for book: ShelfBookGroup in row_books:
+			var w: float = clampf(
+				BOOK_BASE_WIDTH * ShelfBookGroup.compute_thickness_factor(book.page_count),
+				BOOK_MIN_WIDTH,
+				BOOK_MAX_WIDTH
+			)
+			desired_widths.append(w)
+			total_desired += w
+		total_desired += BOOK_GAP_X * float(maxi(row_books.size() - 1, 0))
 
-		var mesh_node: MeshInstance3D = MeshInstance3D.new()
-		mesh_node.name = "SpineMesh"
-		var box_mesh: BoxMesh = BoxMesh.new()
-		box_mesh.size = book_size
-		mesh_node.mesh = box_mesh
-		mesh_node.material_override = book_mat
-		book_body.add_child(mesh_node)
+		var width_scale: float = 1.0
+		if total_desired > inner_width and total_desired > 0.001:
+			width_scale = inner_width / total_desired
+		var row_gap: float = maxf(BOOK_GAP_X * width_scale, 0.006)
+		var cursor_x: float = min_x
 
-		# Friso discreto na lombada frontal (-Z) para dar presença física sem custo extra de luz
-		var trim_node: MeshInstance3D = MeshInstance3D.new()
-		trim_node.name = "SpineTrim"
-		var trim_mesh: BoxMesh = BoxMesh.new()
-		trim_mesh.size = Vector3(book_size.x + 0.004, 0.012, 0.006)
-		trim_node.mesh = trim_mesh
-		trim_node.material_override = _trim_material
-		trim_node.position = Vector3(0.0, book_size.y * 0.30, -book_size.z * 0.5 - 0.001)
-		book_body.add_child(trim_node)
+		for local_idx: int in range(row_books.size()):
+			var group: ShelfBookGroup = row_books[local_idx]
+			var book_width: float = maxf(desired_widths[local_idx] * width_scale, BOOK_COMPACT_MIN_WIDTH)
+			if cursor_x + book_width > max_x + 0.002 and local_idx > 0:
+				break
+			var book_idx_seed: int = _book_entries.size()
+			var height_factor: float = 0.90 + float((book_idx_seed * 7) % 5) * 0.05
+			var book_height: float = BOOK_BASE_HEIGHT * height_factor
+			var pos_x: float = cursor_x + book_width * 0.5
+			cursor_x += book_width + row_gap
+			_spawn_book_node(group, level, pos_x, book_width, book_height)
 
-		var shape_node: CollisionShape3D = CollisionShape3D.new()
-		shape_node.name = "BookCollider"
-		var box_shape: BoxShape3D = BoxShape3D.new()
-		box_shape.size = book_size
-		shape_node.shape = box_shape
-		book_body.add_child(shape_node)
 
-		_books_root.add_child(book_body)
-		_book_entries.append({
-			"body": book_body,
-			"mesh": mesh_node,
-			"material": book_mat,
-			"shape": shape_node,
-			"group": group,
-			"preview_item": group.build_cover_preview_item(),
-			"item_index": idx,
-			"size": book_size,
-			"base_pos": base_pos,
-			"fallen_pos": base_pos,
-			"fallen_rot": Vector3.ZERO,
-			"base_color": base_color,
-			"hover_color": hover_color,
-			"tween": null,
-			"carried": false,
-			"fallen": false,
-		})
+func _spawn_book_node(
+	group: ShelfBookGroup,
+	level: int,
+	pos_x: float,
+	book_width: float,
+	book_height: float
+) -> void:
+	var idx: int = _book_entries.size()
+	var book_size: Vector3 = Vector3(book_width, book_height, BOOK_BASE_DEPTH)
+	var surface_y: float = _get_level_surface_y(level)
+	var base_pos: Vector3 = Vector3(
+		pos_x,
+		surface_y + book_size.y * 0.5,
+		-0.02
+	)
+
+	var book_body: StaticBody3D = StaticBody3D.new()
+	book_body.name = "Book_%02d" % idx
+	book_body.position = base_pos
+	book_body.collision_layer = COLLISION_LAYER_BOOK
+	book_body.collision_mask = 0
+
+	var first_anchor_id: String = ""
+	if not group.items.is_empty() and group.items[0].anchor != null:
+		first_anchor_id = group.items[0].anchor.id
+
+	book_body.set_meta("shelf_block", self)
+	book_body.set_meta("item_index", idx)
+	book_body.set_meta("source_id", group.source_id)
+	book_body.set_meta("anchor_id", first_anchor_id)
+	book_body.set_meta("page_count", group.page_count)
+	book_body.set_meta("shelf_row", group.shelf_row)
+
+	var base_color: Color = _mood_darken_spine_color(group.spine_color)
+	var hover_color: Color = base_color.lightened(0.24)
+
+	var book_mat: StandardMaterial3D = StandardMaterial3D.new()
+	book_mat.albedo_color = base_color
+	book_mat.roughness = 0.88
+
+	var mesh_node: MeshInstance3D = MeshInstance3D.new()
+	mesh_node.name = "SpineMesh"
+	var box_mesh: BoxMesh = BoxMesh.new()
+	box_mesh.size = book_size
+	mesh_node.mesh = box_mesh
+	mesh_node.material_override = book_mat
+	book_body.add_child(mesh_node)
+
+	var trim_node: MeshInstance3D = MeshInstance3D.new()
+	trim_node.name = "SpineTrim"
+	var trim_mesh: BoxMesh = BoxMesh.new()
+	trim_mesh.size = Vector3(book_size.x + 0.004, 0.012, 0.006)
+	trim_node.mesh = trim_mesh
+	trim_node.material_override = _trim_material
+	trim_node.position = Vector3(0.0, book_size.y * 0.30, -book_size.z * 0.5 - 0.001)
+	book_body.add_child(trim_node)
+
+	var shape_node: CollisionShape3D = CollisionShape3D.new()
+	shape_node.name = "BookCollider"
+	var box_shape: BoxShape3D = BoxShape3D.new()
+	box_shape.size = book_size
+	shape_node.shape = box_shape
+	book_body.add_child(shape_node)
+
+	_books_root.add_child(book_body)
+	_book_entries.append({
+		"body": book_body,
+		"mesh": mesh_node,
+		"material": book_mat,
+		"shape": shape_node,
+		"group": group,
+		"preview_item": group.build_cover_preview_item(),
+		"item_index": idx,
+		"level": level,
+		"size": book_size,
+		"base_pos": base_pos,
+		"fallen_pos": base_pos,
+		"fallen_rot": Vector3.ZERO,
+		"base_color": base_color,
+		"hover_color": hover_color,
+		"tween": null,
+		"carried": false,
+		"fallen": false,
+	})
+
+
+func _build_row_label(level: int, raw_row_name: String, row_idx: int) -> void:
+	var truncated: String = ShelfBookGroup.truncate_row_label(raw_row_name)
+	if truncated.is_empty():
+		return
+
+	var row_label: Label3D = Label3D.new()
+	row_label.name = "RowLabel_%02d" % row_idx
+	row_label.text = truncated
+	row_label.font_size = 20
+	row_label.pixel_size = 0.0019
+	row_label.modulate = ROW_LABEL_COLOR_NORMAL
+	row_label.outline_size = 4
+	row_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
+	row_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var lip_y: float = _get_level_surface_y(level) - FRAME_THICKNESS * 0.45
+	row_label.position = Vector3(0.0, lip_y, -SHELF_DEPTH * 0.5 - 0.008)
+	row_label.rotation = Vector3(0.0, PI, 0.0)
+	add_child(row_label)
+	_row_labels.append(row_label)
 
 
 func _mood_darken_spine_color(raw_color: Color) -> Color:
@@ -559,7 +687,16 @@ func _build_header_label() -> void:
 	var book_count: int = _book_entries.size()
 	var book_word: String = "livro" if book_count == 1 else "livros"
 	var item_word: String = "item" if item_count == 1 else "itens"
-	if book_count == item_count:
+	if _labeled_row_count > 0:
+		var row_word: String = "prateleira" if _labeled_row_count == 1 else "prateleiras"
+		_header_label.text = "%s\n(%d %s · %d %s)" % [
+			title_text,
+			book_count,
+			book_word,
+			_labeled_row_count,
+			row_word,
+		]
+	elif book_count == item_count:
 		_header_label.text = "%s\n(%d %s)" % [title_text, book_count, book_word]
 	else:
 		_header_label.text = "%s\n(%d %s · %d %s)" % [title_text, book_count, book_word, item_count, item_word]
@@ -570,7 +707,7 @@ func _build_header_label() -> void:
 	_header_label.outline_size = 6
 	_header_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
 	_header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_header_label.position = Vector3(0.0, SHELF_HEIGHT + 0.24, -0.02)
+	_header_label.position = Vector3(0.0, _shelf_height + 0.24, -0.02)
 	_header_label.rotation = Vector3(0.0, PI, 0.0)
 	add_child(_header_label)
 
@@ -585,14 +722,14 @@ func _build_hitbox() -> void:
 	var shape_node: CollisionShape3D = CollisionShape3D.new()
 	shape_node.name = "BoxShape"
 	var box_shape: BoxShape3D = BoxShape3D.new()
-	box_shape.size = Vector3(SHELF_WIDTH, SHELF_HEIGHT, SHELF_DEPTH)
+	box_shape.size = Vector3(SHELF_WIDTH, _shelf_height, SHELF_DEPTH)
 	shape_node.shape = box_shape
-	shape_node.position = Vector3(0.0, SHELF_HEIGHT * 0.5, 0.0)
+	shape_node.position = Vector3(0.0, _shelf_height * 0.5, 0.0)
 	body.add_child(shape_node)
 	_hitbox_shape = shape_node
 
 
 func _get_level_surface_y(level_index: int) -> float:
-	var usable_height: float = SHELF_HEIGHT - FRAME_THICKNESS * 2.0
-	var band_height: float = usable_height / float(SHELF_LEVEL_COUNT)
+	var usable_height: float = _shelf_height - FRAME_THICKNESS * 2.0
+	var band_height: float = usable_height / float(_level_count)
 	return FRAME_THICKNESS + float(level_index) * band_height

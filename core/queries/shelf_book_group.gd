@@ -5,6 +5,16 @@ const BOOK_SHELF_ID_SEPARATOR: String = "::"
 const MIN_THICKNESS_FACTOR: float = 0.62
 const MAX_THICKNESS_FACTOR: float = 1.85
 
+const MIN_SHELF_ROWS: int = 3
+const MAX_SHELF_ROWS: int = 6
+const DEFAULT_SHELF_HEIGHT: float = 2.4
+const DEFAULT_FRAME_THICKNESS: float = 0.06
+const DYNAMIC_BAND_HEIGHT: float = 0.56
+const FALLBACK_ROW_NAME: String = "Geral"
+const MISSING_ROW_INDEX: int = 999998
+const FALLBACK_ROW_INDEX: int = 999999
+const ROW_LABEL_MAX_CHARS: int = 24
+
 var book_id: String = ""
 var source_id: String = ""
 var source: SourceRecord = null
@@ -12,6 +22,8 @@ var title: String = ""
 var spine_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
 var items: Array[ShelfItem] = []
 var page_count: int = 0
+var shelf_row: String = ""
+var shelf_row_index: int = -1
 
 
 func _init(
@@ -20,7 +32,9 @@ func _init(
 	p_source: SourceRecord = null,
 	p_title: String = "",
 	p_spine_color: Color = SourceRecord.DEFAULT_SPINE_COLOR,
-	p_items: Array[ShelfItem] = []
+	p_items: Array[ShelfItem] = [],
+	p_shelf_row: String = "",
+	p_shelf_row_index: int = -1
 ) -> void:
 	book_id = p_book_id
 	source_id = p_source_id
@@ -29,6 +43,12 @@ func _init(
 	spine_color = p_spine_color
 	items = p_items.duplicate()
 	page_count = items.size()
+	shelf_row = p_shelf_row.strip_edges()
+	shelf_row_index = p_shelf_row_index
+
+
+func has_shelf_row() -> bool:
+	return not shelf_row.is_empty()
 
 
 static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBookGroup]:
@@ -70,6 +90,7 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 		else:
 			resolved_title = first.source_id
 
+		var row_info: Dictionary = _extract_shelf_row_info(typed_items)
 		var color: Color = src.get_spine_color() if src != null else first.spine_color
 		var group: ShelfBookGroup = ShelfBookGroup.new(
 			"book:" + key,
@@ -77,11 +98,126 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 			src,
 			resolved_title,
 			color,
-			typed_items
+			typed_items,
+			str(row_info.get("shelf_row", "")),
+			int(row_info.get("shelf_row_index", -1))
 		)
 		groups.append(group)
 
 	return groups
+
+
+static func build_shelf_rows(
+	groups: Array[ShelfBookGroup],
+	max_rows: int = MAX_SHELF_ROWS
+) -> Dictionary:
+	var safe_max_rows: int = maxi(max_rows, 1)
+	var has_any_row: bool = false
+	for group: ShelfBookGroup in groups:
+		if group != null and group.has_shelf_row():
+			has_any_row = true
+			break
+
+	if not has_any_row:
+		return {
+			"has_labeled_rows": false,
+			"level_count": MIN_SHELF_ROWS,
+			"rows": [],
+			"overflow_merged": false,
+		}
+
+	var buckets_by_name: Dictionary = {}
+	var ordered_buckets: Array[Dictionary] = []
+
+	for group: ShelfBookGroup in groups:
+		if group == null:
+			continue
+		var row_name: String = group.shelf_row
+		var sort_index: int = group.shelf_row_index
+		if row_name.is_empty():
+			row_name = FALLBACK_ROW_NAME
+			sort_index = FALLBACK_ROW_INDEX
+		elif sort_index < 0:
+			sort_index = MISSING_ROW_INDEX
+
+		if not buckets_by_name.has(row_name):
+			var bucket_books: Array[ShelfBookGroup] = [group]
+			var bucket: Dictionary = {
+				"row_name": row_name,
+				"row_index": sort_index,
+				"books": bucket_books,
+				"is_overflow": false,
+				"overflow_row_count": 0,
+			}
+			buckets_by_name[row_name] = bucket
+			ordered_buckets.append(bucket)
+		else:
+			var existing: Dictionary = buckets_by_name[row_name] as Dictionary
+			(existing["books"] as Array[ShelfBookGroup]).append(group)
+			if sort_index < int(existing["row_index"]):
+				existing["row_index"] = sort_index
+
+	ordered_buckets.sort_custom(
+		func(a: Dictionary, b: Dictionary) -> bool:
+			return _compare_row_buckets(a, b)
+	)
+
+	var overflow_merged: bool = false
+	var final_rows: Array[Dictionary] = []
+
+	if ordered_buckets.size() <= safe_max_rows:
+		final_rows = ordered_buckets
+	else:
+		overflow_merged = true
+		var keep_individual: int = maxi(safe_max_rows - 1, 0)
+		for idx: int in range(keep_individual):
+			final_rows.append(ordered_buckets[idx])
+
+		var merged_books: Array[ShelfBookGroup] = []
+		var merged_count: int = ordered_buckets.size() - keep_individual
+		for idx: int in range(keep_individual, ordered_buckets.size()):
+			var raw_books_var: Variant = ordered_buckets[idx].get("books", [])
+			if raw_books_var is Array:
+				for b_var: Variant in (raw_books_var as Array):
+					if b_var is ShelfBookGroup:
+						merged_books.append(b_var as ShelfBookGroup)
+
+		final_rows.append({
+			"row_name": "Outros (%d)" % merged_count,
+			"row_index": FALLBACK_ROW_INDEX,
+			"books": merged_books,
+			"is_overflow": true,
+			"overflow_row_count": merged_count,
+		})
+
+	var level_count: int = clampi(final_rows.size(), MIN_SHELF_ROWS, maxi(safe_max_rows, MIN_SHELF_ROWS))
+	return {
+		"has_labeled_rows": true,
+		"level_count": level_count,
+		"rows": final_rows,
+		"overflow_merged": overflow_merged,
+	}
+
+
+static func compute_shelf_height(
+	level_count: int,
+	base_height: float = DEFAULT_SHELF_HEIGHT,
+	frame_thickness: float = DEFAULT_FRAME_THICKNESS,
+	band_height: float = DYNAMIC_BAND_HEIGHT
+) -> float:
+	var safe_levels: int = clampi(level_count, MIN_SHELF_ROWS, MAX_SHELF_ROWS)
+	if safe_levels <= MIN_SHELF_ROWS:
+		return base_height
+	return maxf(base_height, frame_thickness * 2.0 + float(safe_levels) * band_height)
+
+
+static func truncate_row_label(raw_label: String, max_chars: int = ROW_LABEL_MAX_CHARS) -> String:
+	var clean: String = raw_label.strip_edges()
+	if max_chars <= 0 or clean.length() <= max_chars:
+		return clean
+	if max_chars <= 3:
+		return clean.substr(0, max_chars)
+	return clean.substr(0, max_chars - 3).strip_edges() + "..."
 
 
 static func compute_thickness_factor(p_page_count: int) -> float:
@@ -171,6 +307,11 @@ func build_cover_preview_item() -> ShelfItem:
 		if first_meta.is_empty() and not anc.meta.is_empty():
 			first_meta = anc.meta.duplicate(true)
 
+	if not shelf_row.is_empty():
+		first_meta["shelf_row"] = shelf_row
+		if shelf_row_index >= 0:
+			first_meta["shelf_row_index"] = shelf_row_index
+
 	var locator_label: String = _build_count_locator_label()
 	var preview_anchor: AnchorRecord = AnchorRecord.new(
 		book_id,
@@ -208,3 +349,38 @@ func _build_count_locator_label() -> String:
 	if kind == "section":
 		return "%d seções" % page_count
 	return "%d itens" % page_count
+
+
+static func _extract_shelf_row_info(typed_items: Array[ShelfItem]) -> Dictionary:
+	var resolved_row: String = ""
+	var resolved_index: int = -1
+	for item: ShelfItem in typed_items:
+		if item == null or item.anchor == null or item.anchor.meta.is_empty():
+			continue
+		var meta: Dictionary = item.anchor.meta
+		var raw_row: String = str(meta.get("shelf_row", "")).strip_edges()
+		if raw_row.is_empty():
+			continue
+		resolved_row = raw_row
+		if meta.has("shelf_row_index"):
+			var idx_val: Variant = meta["shelf_row_index"]
+			if idx_val is int or idx_val is float:
+				resolved_index = int(idx_val)
+		break
+	return {
+		"shelf_row": resolved_row,
+		"shelf_row_index": resolved_index,
+	}
+
+
+static func _compare_row_buckets(a: Dictionary, b: Dictionary) -> bool:
+	var idx_a: int = int(a.get("row_index", MISSING_ROW_INDEX))
+	var idx_b: int = int(b.get("row_index", MISSING_ROW_INDEX))
+	if idx_a != idx_b:
+		return idx_a < idx_b
+	var name_a: String = str(a.get("row_name", ""))
+	var name_b: String = str(b.get("row_name", ""))
+	var cmp: int = name_a.naturalnocasecmp_to(name_b)
+	if cmp != 0:
+		return cmp < 0
+	return name_a < name_b
