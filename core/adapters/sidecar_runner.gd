@@ -38,6 +38,47 @@ static func inspect(file_path: String, python_override: String = "") -> Dictiona
 	return _run_sidecar(sub_args, python_override)
 
 
+static func inspect_batch(file_paths: Array[String], python_override: String = "") -> Dictionary:
+	if file_paths.is_empty():
+		return {
+			"ok": true,
+			"error_code": "",
+			"error_message": "",
+			"format": "batch",
+			"title": "inspect_batch",
+			"locator_kind": "",
+			"item_count": 0,
+			"warnings": [],
+			"results": [],
+		}
+
+	var fs_paths: Array[String] = []
+	for raw_path: String in file_paths:
+		var clean_path: String = AdapterUtils.normalize_slashes(raw_path)
+		fs_paths.append(AdapterUtils.to_filesystem_path(clean_path))
+
+	var manifest_user_path: String = "user://sidecar_batch_in_%d_%d.json" % [Time.get_ticks_usec(), randi()]
+	var manifest_fs_path: String = ProjectSettings.globalize_path(manifest_user_path)
+
+	var manifest_file: FileAccess = FileAccess.open(manifest_fs_path, FileAccess.WRITE)
+	if manifest_file == null:
+		return _make_error(
+			"MANIFEST_WRITE_FAILED",
+			"Falha ao gravar manifesto temporário de inspeção em lote (código %d)." % FileAccess.get_open_error()
+		)
+	manifest_file.store_string(JSON.stringify({"paths": fs_paths}))
+	manifest_file.close()
+
+	var sub_args: PackedStringArray = PackedStringArray([
+		"inspect-batch",
+		"--manifest",
+		manifest_fs_path,
+	])
+	var payload: Dictionary = _run_sidecar(sub_args, python_override)
+	_cleanup_temp_file(manifest_fs_path)
+	return payload
+
+
 static func read(
 	file_path: String,
 	locator: String,

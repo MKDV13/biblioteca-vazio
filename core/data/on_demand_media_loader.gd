@@ -42,7 +42,7 @@ func load_item(
 
 	var result: MediaLoadResult = null
 	if clean_locator.begins_with("file:"):
-		result = _load_file_locator(raw_path, clean_locator)
+		result = _load_file_locator(raw_path, clean_locator, prefer_image, allow_auto_image_fallback)
 	elif clean_locator.begins_with("zip:") or clean_locator.begins_with("zip_row:"):
 		result = _load_zip_locator(raw_path, clean_locator)
 	elif FileAccess.file_exists(raw_path):
@@ -86,16 +86,17 @@ func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 		if neighbor == null or neighbor.source == null:
 			continue
 		var neighbor_path: String = neighbor.source.path.strip_edges()
-		# Não dispara renderização/subprocesso pesado de PDF em pré-carga síncrona (fluidez na HD 4000)
-		if neighbor.source.type == "pdf_doc" or neighbor_path.get_extension().to_lower() == "pdf":
+		var neighbor_loc: String = neighbor.locator.strip_edges()
+		# Não dispara subprocesso do sidecar em pré-carga síncrona (fluidez na HD 4000)
+		if _is_sidecar_backed_neighbor(neighbor.source, neighbor_path, neighbor_loc):
 			continue
 		var key: String = _make_cache_key(
 			neighbor.source.id,
 			neighbor_path,
-			neighbor.locator.strip_edges()
+			neighbor_loc
 		)
 		if not _cache.has(key):
-			load_item(neighbor.source, neighbor.locator)
+			load_item(neighbor.source, neighbor_loc)
 
 	var current_item: ShelfItem = items[current_index]
 	if current_item != null and current_item.source != null:
@@ -116,8 +117,67 @@ func clear_cache() -> void:
 	_cache_order.clear()
 
 
-func _load_file_locator(raw_path: String, clean_locator: String) -> MediaLoadResult:
-	var rel_raw: String = clean_locator.substr(5).strip_edges().replace("\\", "/")
+func _is_sidecar_backed_neighbor(source: SourceRecord, raw_path: String, clean_locator: String) -> bool:
+	if source != null and source.type == "pdf_doc":
+		return true
+	var ext: String = raw_path.get_extension().to_lower()
+	if SIDECAR_EXTENSIONS.has(ext):
+		return true
+	if clean_locator.begins_with("file:"):
+		var parsed: Dictionary = _parse_file_locator(clean_locator)
+		if not str(parsed.get("sub_locator", "")).is_empty():
+			return true
+	return false
+
+
+func _parse_file_locator(clean_locator: String) -> Dictionary:
+	var payload: String = clean_locator.substr(5).strip_edges()
+	var hash_idx: int = payload.rfind("#")
+	if hash_idx != -1:
+		var fragment: String = payload.substr(hash_idx + 1).strip_edges()
+		var candidate_rel: String = payload.substr(0, hash_idx).strip_edges().replace("\\", "/")
+		if fragment.begins_with("page="):
+			return {
+				"rel_path": candidate_rel,
+				"sub_locator": "page:" + fragment.substr(5).strip_edges(),
+				"is_pdf_page": true,
+			}
+		if fragment.begins_with("section="):
+			return {
+				"rel_path": candidate_rel,
+				"sub_locator": "section:" + fragment.substr(8).strip_edges(),
+				"is_pdf_page": false,
+			}
+		if fragment.begins_with("sheet="):
+			return {
+				"rel_path": candidate_rel,
+				"sub_locator": "sheet:" + fragment.substr(6).strip_edges(),
+				"is_pdf_page": false,
+			}
+		if fragment.begins_with("slide="):
+			return {
+				"rel_path": candidate_rel,
+				"sub_locator": "slide:" + fragment.substr(6).strip_edges(),
+				"is_pdf_page": false,
+			}
+
+	return {
+		"rel_path": payload.replace("\\", "/"),
+		"sub_locator": "",
+		"is_pdf_page": false,
+	}
+
+
+func _load_file_locator(
+	raw_path: String,
+	clean_locator: String,
+	prefer_image: bool,
+	allow_auto_image_fallback: bool
+) -> MediaLoadResult:
+	var parsed: Dictionary = _parse_file_locator(clean_locator)
+	var rel_raw: String = str(parsed.get("rel_path", ""))
+	var sub_locator: String = str(parsed.get("sub_locator", ""))
+
 	if not _is_safe_relative_subpath(rel_raw):
 		return MediaLoadResult.failure(
 			"missing",
@@ -126,8 +186,9 @@ func _load_file_locator(raw_path: String, clean_locator: String) -> MediaLoadRes
 			raw_path
 		)
 
+	var target_path: String = ""
 	if _directory_exists(raw_path):
-		var target_path: String = raw_path.path_join(rel_raw)
+		target_path = raw_path.path_join(rel_raw)
 		if not FileAccess.file_exists(target_path):
 			return MediaLoadResult.failure(
 				"missing",
@@ -135,24 +196,37 @@ func _load_file_locator(raw_path: String, clean_locator: String) -> MediaLoadRes
 				"Arquivo '%s' não encontrado em '%s'." % [rel_raw, raw_path],
 				target_path
 			)
-		return _load_direct_file(target_path)
-
-	if FileAccess.file_exists(raw_path):
-		if raw_path.get_file() != rel_raw and rel_raw != raw_path.get_file():
+	elif FileAccess.file_exists(raw_path):
+		if raw_path.get_file() != rel_raw:
 			return MediaLoadResult.failure(
 				"missing",
 				"FILE_NOT_FOUND",
 				"Locator '%s' não corresponde ao arquivo '%s'." % [clean_locator, raw_path],
 				raw_path
 			)
-		return _load_direct_file(raw_path)
+		target_path = raw_path
+	else:
+		return MediaLoadResult.failure(
+			"missing",
+			"FILE_NOT_FOUND",
+			"Arquivo ou diretório não encontrado no disco: %s" % raw_path,
+			raw_path
+		)
 
-	return MediaLoadResult.failure(
-		"missing",
-		"FILE_NOT_FOUND",
-		"Arquivo ou diretório não encontrado no disco: %s" % raw_path,
-		raw_path
-	)
+	if not sub_locator.is_empty():
+		var target_ext: String = target_path.get_extension().to_lower()
+		if target_ext == "pdf" and sub_locator.begins_with("page:"):
+			return _load_pdf_page_locator(target_path, sub_locator, prefer_image, allow_auto_image_fallback)
+		if SIDECAR_EXTENSIONS.has(target_ext) and _is_sidecar_locator(sub_locator):
+			return _load_sidecar_locator(target_path, sub_locator)
+		return MediaLoadResult.failure(
+			"unsupported",
+			"UNSUPPORTED_FORMAT",
+			"Locator composto '%s' não é suportado para '%s'." % [sub_locator, target_path],
+			target_path
+		)
+
+	return _load_direct_file(target_path)
 
 
 func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResult:
@@ -389,7 +463,14 @@ func _is_sidecar_locator(clean_locator: String) -> bool:
 
 
 func _is_pdf_page_request(raw_path: String, clean_locator: String) -> bool:
-	return raw_path.get_extension().to_lower() == "pdf" and clean_locator.begins_with("page:")
+	if raw_path.get_extension().to_lower() == "pdf" and clean_locator.begins_with("page:"):
+		return true
+	if clean_locator.begins_with("file:"):
+		var parsed: Dictionary = _parse_file_locator(clean_locator)
+		if bool(parsed.get("is_pdf_page", false)):
+			var rel_path: String = str(parsed.get("rel_path", ""))
+			return rel_path.get_extension().to_lower() == "pdf"
+	return false
 
 
 func _lookup_pdf_cache(

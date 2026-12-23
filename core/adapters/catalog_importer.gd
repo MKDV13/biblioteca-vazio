@@ -26,7 +26,7 @@ static func import_path(
 			normalized_path,
 			custom_title,
 			dominant_color,
-			false
+			true
 		)
 
 	if not FileAccess.file_exists(normalized_path):
@@ -57,7 +57,7 @@ static func import_path(
 	var ext_label: String = "." + ext if not ext.is_empty() else "(sem extensão)"
 	return ImportResult.failure(
 		"UNSUPPORTED_FORMAT",
-		"Formato '%s' não é suportado (suportados: pasta, .zip, .csv, .json, .txt, .md, .png, .jpg, .webp, .pdf, .docx, .xlsx, .xlsm, .pptx)." % ext_label
+		"Formato '%s' não é suportado (suportados: pasta, .zip, .csv, .json, .txt, .md, .png, .jpg, .jpeg, .webp, .pdf, .docx, .xlsx, .xlsm, .pptx)." % ext_label
 	)
 
 

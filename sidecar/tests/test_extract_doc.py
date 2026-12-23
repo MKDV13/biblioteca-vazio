@@ -337,3 +337,79 @@ def test_render_pdf_error_codes(tmp_path: Path) -> None:
     )
     assert encrypted["ok"] is False
     assert encrypted["error_code"] == "ENCRYPTED_PDF"
+
+
+def test_inspect_batch_manifest_returns_pdf_counts_and_isolates_errors(tmp_path: Path) -> None:
+    pdf_dup_ext = _create_synthetic_pdf(
+        tmp_path / "Boletim de Ocorrência.pdf.pdf",
+        ["Página 1", "", "Página 3"],
+    )
+    docx_path = _create_synthetic_docx(tmp_path / "Relatório Técnico.docx")
+    encrypted_pdf = _create_synthetic_pdf(
+        tmp_path / "sigiloso.pdf",
+        ["Confidencial"],
+        password="senha",
+    )
+    legacy_doc = tmp_path / "antigo.doc"
+    legacy_doc.write_text("conteudo legado", encoding="utf-8")
+    missing_pdf = tmp_path / "inexistente.pdf"
+
+    manifest = tmp_path / "batch_manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "paths": [
+                    str(pdf_dup_ext),
+                    str(docx_path),
+                    str(encrypted_pdf),
+                    str(legacy_doc),
+                    str(missing_pdf),
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    out_json = tmp_path / "batch_out.json"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "inspect-batch",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(out_json),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 0
+    assert out_json.exists()
+
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    assert data["ok"] is True
+    assert data["format"] == "batch"
+    assert data["item_count"] == 5
+
+    results = data["results"]
+    assert results[0]["ok"] is True
+    assert results[0]["format"] == "pdf"
+    assert results[0]["page_count"] == 3
+    assert results[0]["items"] == []
+
+    assert results[1]["ok"] is True
+    assert results[1]["format"] == "docx"
+    assert results[1]["item_count"] == 2
+
+    assert results[2]["ok"] is False
+    assert results[2]["error_code"] == "ENCRYPTED_PDF"
+
+    assert results[3]["ok"] is False
+    assert results[3]["error_code"] == "UNSUPPORTED_FORMAT"
+
+    assert results[4]["ok"] is False
+    assert results[4]["error_code"] == "FILE_NOT_FOUND"

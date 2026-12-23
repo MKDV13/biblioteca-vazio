@@ -223,6 +223,31 @@ def _inspect_pdf(file_path: Path) -> dict[str, Any]:
     return payload
 
 
+def _inspect_pdf_fast_counts(file_path: Path) -> dict[str, Any]:
+    """Conta páginas de PDF em lote sem extrair texto nem renderizar imagens."""
+    reader = _open_pdf_reader(file_path)
+    warnings: list[str] = []
+    total_pages = len(reader.pages)
+    capped_pages = min(total_pages, MAX_PDF_PAGES)
+    if total_pages > MAX_PDF_PAGES:
+        warnings.append(
+            f"PDF possui {total_pages} páginas; indexação limitada às primeiras {MAX_PDF_PAGES}."
+        )
+
+    payload = _base_payload(
+        ok=True,
+        fmt="pdf",
+        title=file_path.stem,
+        locator_kind="page",
+        item_count=capped_pages,
+        warnings=warnings,
+    )
+    payload["page_count"] = capped_pages
+    payload["total_pages"] = total_pages
+    payload["items"] = []
+    return payload
+
+
 def _read_pdf(file_path: Path, locator: str, max_chars: int) -> dict[str, Any]:
     page_num = _parse_positive_index(locator, "page", "pdf", "page")
     reader = _open_pdf_reader(file_path)
@@ -960,6 +985,93 @@ def run_inspect(path_str: str) -> dict[str, Any]:
         return payload
 
 
+def run_inspect_batch(paths: list[str]) -> dict[str, Any]:
+    results: list[dict[str, Any]] = []
+    batch_warnings: list[str] = []
+
+    for raw_path in paths:
+        path_str = str(raw_path).strip()
+        file_path = Path(path_str)
+        try:
+            fmt, _ = _resolve_document_meta(file_path)
+            if fmt == "pdf":
+                entry = _inspect_pdf_fast_counts(file_path)
+            elif fmt == "docx":
+                entry = _inspect_docx(file_path)
+                entry["page_count"] = entry["item_count"]
+            elif fmt == "xlsx":
+                entry = _inspect_xlsx(file_path)
+                entry["page_count"] = entry["item_count"]
+            elif fmt == "pptx":
+                entry = _inspect_pptx(file_path)
+                entry["page_count"] = entry["item_count"]
+            else:
+                raise SidecarError("UNSUPPORTED_FORMAT", f"Formato não suportado: {fmt}")
+            entry["path"] = path_str
+            results.append(entry)
+        except SidecarError as err:
+            entry = _base_payload(
+                ok=False,
+                error_code=err.error_code,
+                error_message=err.error_message,
+                fmt=err.fmt,
+                title=file_path.stem,
+                locator_kind=err.locator_kind,
+                item_count=0,
+                warnings=err.warnings,
+            )
+            entry["path"] = path_str
+            entry["page_count"] = 0
+            entry["items"] = []
+            results.append(entry)
+
+    payload = _base_payload(
+        ok=True,
+        fmt="batch",
+        title="inspect_batch",
+        locator_kind="",
+        item_count=len(results),
+        warnings=batch_warnings,
+    )
+    payload["results"] = results
+    return payload
+
+
+def _load_batch_paths(manifest_path: str, cli_paths: list[str]) -> list[str]:
+    paths: list[str] = []
+    if manifest_path:
+        manifest_file = Path(manifest_path)
+        if not manifest_file.exists() or not manifest_file.is_file():
+            raise SidecarError(
+                "FILE_NOT_FOUND",
+                f"Manifesto de lote não encontrado: {manifest_file}",
+                fmt="batch",
+            )
+        try:
+            raw_data = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise SidecarError(
+                "PARSE_ERROR",
+                f"Falha ao ler manifesto JSON '{manifest_file.name}': {exc}",
+                fmt="batch",
+            ) from exc
+
+        if isinstance(raw_data, list):
+            paths.extend(str(item) for item in raw_data)
+        elif isinstance(raw_data, dict) and isinstance(raw_data.get("paths"), list):
+            paths.extend(str(item) for item in raw_data["paths"])
+        else:
+            raise SidecarError(
+                "PARSE_ERROR",
+                "Manifesto de lote inválido (esperado lista ou objeto com campo 'paths').",
+                fmt="batch",
+            )
+
+    if cli_paths:
+        paths.extend(cli_paths)
+    return paths
+
+
 def run_read(path_str: str, locator: str, max_chars: int = 12000) -> dict[str, Any]:
     file_path = Path(path_str)
     try:
@@ -1038,6 +1150,23 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("--path", required=True, help="Caminho do documento.")
     inspect_parser.add_argument("--out", default="", help="Arquivo JSON UTF-8 de saída.")
 
+    batch_parser = subparsers.add_parser(
+        "inspect-batch",
+        help="Inspeciona vários documentos em lote (PDF retorna page_count rápido sem renderizar).",
+    )
+    batch_parser.add_argument(
+        "--manifest",
+        default="",
+        help="Arquivo JSON UTF-8 contendo lista de caminhos ou {'paths': [...]}.",
+    )
+    batch_parser.add_argument(
+        "--paths",
+        nargs="*",
+        default=[],
+        help="Lista opcional de caminhos diretamente via CLI.",
+    )
+    batch_parser.add_argument("--out", default="", help="Arquivo JSON UTF-8 de saída.")
+
     read_parser = subparsers.add_parser("read", help="Lê conteúdo de um locator específico.")
     read_parser.add_argument("--path", required=True, help="Caminho do documento.")
     read_parser.add_argument("--locator", required=True, help="Locator (page:, section:, sheet:, slide:).")
@@ -1085,6 +1214,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "inspect":
         payload = run_inspect(args.path)
+    elif args.command == "inspect-batch":
+        try:
+            batch_paths = _load_batch_paths(args.manifest, list(args.paths))
+            payload = run_inspect_batch(batch_paths)
+        except SidecarError as err:
+            payload = _base_payload(
+                ok=False,
+                error_code=err.error_code,
+                error_message=err.error_message,
+                fmt="batch",
+                item_count=0,
+                warnings=err.warnings,
+            )
+            payload["results"] = []
     elif args.command == "read":
         payload = run_read(args.path, args.locator, args.max_chars)
     elif args.command == "render":
