@@ -43,7 +43,9 @@ var _right_scroll: ScrollContainer = null
 
 var _header_title_label: Label = null
 var _close_button: Button = null
-var _item_list: ItemList = null
+var _chapter_tree: Tree = null
+var _tree_leaf_by_index: Dictionary = {}
+var _syncing_tree: bool = false
 
 var _viewer_header_label: Label = null
 var _media_notice_label: Label = null
@@ -126,6 +128,7 @@ func close_reader() -> void:
 	_set_focus_mode(false)
 	_clear_loaded_texture()
 	_media_loader.clear_cache()
+	_clear_chapter_tree()
 	_projection = null
 	_matching_anchors.clear()
 	_current_item_index = -1
@@ -141,8 +144,14 @@ func _clear_loaded_texture() -> void:
 	_current_texture = null
 
 
+func _clear_chapter_tree() -> void:
+	_tree_leaf_by_index.clear()
+	if _chapter_tree != null:
+		_chapter_tree.clear()
+
+
 func _refresh_projection_view(requested_index: int, preferred_anchor_id: String) -> void:
-	_item_list.clear()
+	_clear_chapter_tree()
 	if _projection == null:
 		_header_title_label.text = "Leitor 2D"
 		_show_empty_shelf_state()
@@ -153,14 +162,79 @@ func _refresh_projection_view(requested_index: int, preferred_anchor_id: String)
 		_show_empty_shelf_state()
 		return
 
-	for item: ShelfItem in _projection.items:
-		var source_title: String = item.source.title if item.source != null else item.source_id
-		var entry_label: String = "%s — %s\n%s" % [item.display_title, source_title, item.locator]
-		_item_list.add_item(entry_label)
+	var tree_model: Dictionary = BookChapterTree.build(_projection.items)
+	_populate_chapter_tree(tree_model)
 
 	var clamped_index: int = clampi(requested_index, 0, _projection.items.size() - 1)
-	_item_list.select(clamped_index)
 	_select_item(clamped_index, preferred_anchor_id)
+
+
+func _populate_chapter_tree(tree_model: Dictionary) -> void:
+	if _chapter_tree == null:
+		return
+	_syncing_tree = true
+	_chapter_tree.clear()
+	_tree_leaf_by_index.clear()
+
+	var root_item: TreeItem = _chapter_tree.create_item()
+	var nodes_var: Variant = tree_model.get("nodes", [])
+	if nodes_var is Array:
+		_append_tree_nodes(root_item, nodes_var as Array)
+
+	_syncing_tree = false
+
+
+func _append_tree_nodes(parent_item: TreeItem, nodes: Array) -> void:
+	for node_var: Variant in nodes:
+		if not (node_var is Dictionary):
+			continue
+		var node: Dictionary = node_var as Dictionary
+		var kind: String = str(node.get("kind", ""))
+		var label: String = str(node.get("label", ""))
+		var tooltip: String = str(node.get("tooltip", label))
+
+		var tree_item: TreeItem = _chapter_tree.create_item(parent_item)
+		tree_item.set_text(0, label)
+		tree_item.set_tooltip_text(0, tooltip)
+
+		if kind == BookChapterTree.KIND_GROUP:
+			tree_item.set_metadata(0, {"kind": BookChapterTree.KIND_GROUP})
+			tree_item.collapsed = true
+			if str(node.get("group_kind", "")) == BookChapterTree.GROUP_PDF_DOC:
+				tree_item.set_custom_color(0, Color(0.86, 0.78, 0.62, 1.0))
+			else:
+				tree_item.set_custom_color(0, Color(0.88, 0.86, 0.80, 1.0))
+			var children_var: Variant = node.get("children", [])
+			if children_var is Array:
+				_append_tree_nodes(tree_item, children_var as Array)
+		else:
+			var item_index: int = int(node.get("item_index", -1))
+			tree_item.set_metadata(0, {
+				"kind": BookChapterTree.KIND_LEAF,
+				"item_index": item_index,
+			})
+			if item_index >= 0:
+				_tree_leaf_by_index[item_index] = tree_item
+
+
+func _sync_tree_selection(index: int) -> void:
+	if _chapter_tree == null or not _tree_leaf_by_index.has(index):
+		return
+	var leaf_var: Variant = _tree_leaf_by_index[index]
+	if not (leaf_var is TreeItem):
+		return
+	var leaf: TreeItem = leaf_var as TreeItem
+
+	_syncing_tree = true
+	var root_item: TreeItem = _chapter_tree.get_root()
+	var parent: TreeItem = leaf.get_parent()
+	while parent != null and parent != root_item:
+		parent.collapsed = false
+		parent = parent.get_parent()
+
+	leaf.select(0)
+	_chapter_tree.scroll_to_item(leaf, false)
+	_syncing_tree = false
 
 
 func _show_empty_shelf_state() -> void:
@@ -190,6 +264,8 @@ func _select_item(index: int, preferred_anchor_id: String = "") -> void:
 		return
 
 	_current_item_index = index
+	_sync_tree_selection(index)
+
 	var item: ShelfItem = _projection.items[index]
 	var source_title: String = item.source.title if item.source != null else item.source_id
 	_viewer_header_label.text = "%s — %s (%s)" % [item.display_title, source_title, item.locator]
@@ -205,8 +281,16 @@ func _select_item(index: int, preferred_anchor_id: String = "") -> void:
 func _is_pdf_page_item(item: ShelfItem) -> bool:
 	if item == null or item.source == null:
 		return false
+	var clean_loc: String = item.locator.strip_edges()
 	var ext: String = item.source.path.strip_edges().get_extension().to_lower()
-	return ext == "pdf" and item.locator.strip_edges().begins_with("page:")
+	if ext == "pdf" and clean_loc.begins_with("page:"):
+		return true
+	if clean_loc.begins_with("file:"):
+		var hash_idx: int = clean_loc.rfind("#page=")
+		if hash_idx > 5:
+			var rel_path: String = clean_loc.substr(5, hash_idx - 5).strip_edges()
+			return rel_path.get_extension().to_lower() == "pdf"
+	return false
 
 
 func _render_item_media(
@@ -534,7 +618,7 @@ func _build_ui() -> void:
 	columns.add_theme_constant_override("separation", 14)
 	root_vbox.add_child(columns)
 
-	# Coluna 1 (Esquerda): itens da estante aberta
+	# Coluna 1 (Esquerda): sumário recolhível (capítulos/subcapítulos/PDFs)
 	var left_col: VBoxContainer = VBoxContainer.new()
 	_left_col = left_col
 	left_col.custom_minimum_size = Vector2(260.0, 0.0)
@@ -545,15 +629,28 @@ func _build_ui() -> void:
 	columns.add_child(left_col)
 
 	var left_title: Label = Label.new()
-	left_title.text = "Itens da Estante"
+	left_title.text = "Sumário"
 	left_col.add_child(left_title)
 
-	_item_list = ItemList.new()
-	_item_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_item_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_item_list.same_column_width = false
-	_item_list.item_selected.connect(_on_item_list_selected)
-	left_col.add_child(_item_list)
+	_chapter_tree = Tree.new()
+	_chapter_tree.name = "ChapterTree"
+	_chapter_tree.hide_root = true
+	_chapter_tree.columns = 1
+	_chapter_tree.select_mode = Tree.SELECT_SINGLE
+	_chapter_tree.allow_reselect = false
+	_chapter_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chapter_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var tree_style: StyleBoxFlat = StyleBoxFlat.new()
+	tree_style.bg_color = Color(0.052, 0.060, 0.082, 1.0)
+	tree_style.border_color = Color(0.22, 0.24, 0.30, 1.0)
+	tree_style.set_border_width_all(1)
+	tree_style.set_corner_radius_all(4)
+	tree_style.set_content_margin_all(4)
+	_chapter_tree.add_theme_stylebox_override("panel", tree_style)
+	_chapter_tree.add_theme_color_override("font_color", Color(0.84, 0.85, 0.88, 1.0))
+	_chapter_tree.add_theme_color_override("font_selected_color", Color(1.0, 0.93, 0.78, 1.0))
+	_chapter_tree.item_selected.connect(_on_chapter_tree_item_selected)
+	left_col.add_child(_chapter_tree)
 
 	# Coluna 2 (Centro): visualizador sob demanda
 	var center_col: VBoxContainer = VBoxContainer.new()
@@ -801,22 +898,42 @@ func _build_ui() -> void:
 	right_col.add_child(_feedback_label)
 
 
-func _on_item_list_selected(index: int) -> void:
-	_select_item(index, "")
+func _on_chapter_tree_item_selected() -> void:
+	if _syncing_tree or _chapter_tree == null:
+		return
+	var selected: TreeItem = _chapter_tree.get_selected()
+	if selected == null:
+		return
+
+	var meta_var: Variant = selected.get_metadata(0)
+	if not (meta_var is Dictionary):
+		return
+	var meta: Dictionary = meta_var as Dictionary
+	var kind: String = str(meta.get("kind", ""))
+
+	# Clicar em nó de grupo apenas expande/recolhe sem acionar o sidecar/loader
+	if kind == BookChapterTree.KIND_GROUP:
+		_syncing_tree = true
+		selected.collapsed = not selected.collapsed
+		selected.deselect(0)
+		_syncing_tree = false
+		return
+
+	if kind == BookChapterTree.KIND_LEAF:
+		var item_index: int = int(meta.get("item_index", -1))
+		if item_index < 0 or item_index == _current_item_index:
+			return
+		_select_item(item_index, "")
 
 
 func _on_prev_pressed() -> void:
 	if _current_item_index > 0:
-		var next_idx: int = _current_item_index - 1
-		_item_list.select(next_idx)
-		_select_item(next_idx, "")
+		_select_item(_current_item_index - 1, "")
 
 
 func _on_next_pressed() -> void:
 	if _projection != null and _current_item_index < _projection.items.size() - 1:
-		var next_idx: int = _current_item_index + 1
-		_item_list.select(next_idx)
-		_select_item(next_idx, "")
+		_select_item(_current_item_index + 1, "")
 
 
 func _on_pdf_mode_toggled() -> void:

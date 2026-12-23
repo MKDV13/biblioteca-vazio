@@ -46,6 +46,9 @@ func _initialize() -> void:
 	var row_layout_suite: TestShelfRowLayout = TestShelfRowLayout.new()
 	_run_suite("TestShelfRowLayout", row_layout_suite.get_tests())
 
+	var chapter_tree_suite: TestBookChapterTree = TestBookChapterTree.new()
+	_run_suite("TestBookChapterTree", chapter_tree_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)
