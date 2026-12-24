@@ -68,7 +68,7 @@ var _hovered_desk: bool = false
 var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
 
-# Cor escolhida no bloquinho da mesa; consumida pelo Lote 11C (arrasta-e-solta no leitor).
+# Cor escolhida no bloquinho da mesa; consumida ao abrir o leitor (entra armado com a cor).
 var pending_postit_color: String = ""
 
 var _book_anim_state: BookAnimationState = BookAnimationState.new()
@@ -824,8 +824,11 @@ func _build_reader_overlay() -> void:
 	_reader_panel.name = "BookReaderPanel"
 	reader_layer.add_child(_reader_panel)
 	_reader_panel.closed.connect(_on_reader_closed)
-	_reader_panel.save_anchor_requested.connect(_on_save_anchor_requested)
-	_reader_panel.delete_anchor_requested.connect(_on_delete_anchor_requested)
+	_reader_panel.postit_create_requested.connect(_on_postit_create_requested)
+	_reader_panel.postit_move_requested.connect(_on_postit_move_requested)
+	_reader_panel.postit_edit_requested.connect(_on_postit_edit_requested)
+	_reader_panel.postit_delete_requested.connect(_on_postit_delete_requested)
+	_reader_panel.page_changed.connect(_on_reader_page_changed)
 
 
 func _build_import_overlay() -> void:
@@ -1232,6 +1235,9 @@ func _open_current_book_in_reader_2d() -> void:
 			_desk_book_rig.cancel_transit_tween()
 		_book_anim_state.finish_pickup()
 
+	var armed_color: String = pending_postit_color
+	pending_postit_color = ""
+
 	if not _book_anim_state.enter_reader_2d():
 		return
 
@@ -1257,7 +1263,7 @@ func _open_current_book_in_reader_2d() -> void:
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_open_shelf_id = _carried_projection.shelf_id
-	_reader_panel.open_projection(_carried_projection, _snapshot, target_index)
+	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
 
 
 func _close_desk_book_animated() -> void:
@@ -1350,66 +1356,120 @@ func _on_reader_closed() -> void:
 		_refresh_all_shelf_postit_tabs()
 
 
-func _on_save_anchor_requested(
-	anchor_id: String,
+func _on_reader_page_changed(item_index: int) -> void:
+	if _book_anim_state.state != BookAnimationState.State.READER_2D or _carried_projection == null:
+		return
+	if item_index < 0 or item_index >= _carried_projection.items.size():
+		return
+	_book_anim_state.item_index = item_index
+	_carried_item = _carried_projection.items[item_index]
+	_refresh_desk_postits()
+
+
+func _on_postit_create_requested(
 	source_id: String,
 	locator: String,
-	title: String,
-	date_text: String,
-	note: String,
-	raw_tags: Array,
-	meta: Dictionary
+	color: String,
+	u: float,
+	v: float,
+	edge: String
 ) -> void:
-	var mutation: AnchorMutationResult = CatalogEditor.upsert_anchor(
+	var mutation: AnchorMutationResult = CatalogEditor.create_postit(
 		_snapshot,
-		anchor_id,
 		source_id,
 		locator,
-		title,
-		date_text,
+		"",
+		[],
+		color,
+		u,
+		v,
+		edge
+	)
+	_apply_postit_mutation(mutation, "Post-it colado e salvo.", true)
+
+
+func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: String) -> void:
+	var existing: AnchorRecord = _find_snapshot_anchor(postit_id)
+	if existing == null:
+		var missing: AnchorMutationResult = AnchorMutationResult.failure(
+			"ANCHOR_NOT_FOUND",
+			"Post-it não encontrado: '%s'." % postit_id,
+			postit_id
+		)
+		_apply_postit_mutation(missing, "", false)
+		return
+	var mutation: AnchorMutationResult = CatalogEditor.update_postit(
+		_snapshot,
+		postit_id,
+		existing.note,
+		existing.tags,
+		PostitQuery.extract_color(existing),
+		u,
+		v,
+		edge,
+		existing.title
+	)
+	_apply_postit_mutation(mutation, "Post-it movido e salvo.", false)
+
+
+func _on_postit_edit_requested(postit_id: String, note: String, raw_tags: Array, color: String) -> void:
+	var existing: AnchorRecord = _find_snapshot_anchor(postit_id)
+	var pos: Vector2 = PostitQuery.extract_pos(existing)
+	var edge: String = PostitQuery.extract_edge(existing)
+	var mutation: AnchorMutationResult = CatalogEditor.update_postit(
+		_snapshot,
+		postit_id,
 		note,
 		raw_tags,
-		meta
+		color,
+		pos.x,
+		pos.y,
+		edge
 	)
-	_apply_catalog_mutation(mutation, "Salvo em %s" % CatalogRepository.USER_CATALOG_PATH)
+	_apply_postit_mutation(mutation, "Post-it salvo.", false)
 
 
-func _on_delete_anchor_requested(anchor_id: String) -> void:
-	var mutation: AnchorMutationResult = CatalogEditor.delete_anchor(_snapshot, anchor_id)
-	_apply_catalog_mutation(mutation, "Post-it excluído e salvo em %s" % CatalogRepository.USER_CATALOG_PATH)
+func _on_postit_delete_requested(postit_id: String) -> void:
+	var mutation: AnchorMutationResult = CatalogEditor.delete_postit(_snapshot, postit_id)
+	_apply_postit_mutation(mutation, "Post-it arrancado.", false)
 
 
-func _apply_catalog_mutation(mutation: AnchorMutationResult, success_message: String) -> void:
+func _find_snapshot_anchor(anchor_id: String) -> AnchorRecord:
+	if _snapshot == null:
+		return null
+	for anchor: AnchorRecord in _snapshot.anchors:
+		if anchor != null and anchor.id == anchor_id:
+			return anchor
+	return null
+
+
+func _apply_postit_mutation(
+	mutation: AnchorMutationResult,
+	success_message: String,
+	focus_note: bool
+) -> void:
 	if mutation == null or not mutation.ok or mutation.snapshot == null:
 		var err_code: String = mutation.error_code if mutation != null else "UNKNOWN_ERROR"
 		var err_msg: String = mutation.error_message if mutation != null else "Erro desconhecido."
 		var full_err: String = "[%s] %s" % [err_code, err_msg]
-		_reader_panel.show_feedback(full_err, true)
 		_hud.show_error(full_err)
+		_reader_panel.refresh_postits(_snapshot, "", full_err, true)
 		return
 
 	var save_err: Error = _repository.save_user_catalog(mutation.snapshot)
 	if save_err != OK:
 		var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
-		_reader_panel.show_feedback(io_msg, true)
 		_hud.show_error(io_msg)
+		_reader_panel.refresh_postits(_snapshot, "", io_msg, true)
 		return
 
 	_snapshot = mutation.snapshot
 	_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
-
-	var updated_open_projection: ShelfProjection = _rebuild_active_view_after_mutation()
 	_refresh_desk_postits()
-	if _reader_panel != null and _reader_panel.visible:
-		_reader_panel.refresh_after_mutation(
-			updated_open_projection,
-			_snapshot,
-			mutation.anchor_id,
-			success_message,
-			false
-		)
+	_refresh_all_shelf_postit_tabs()
+	_reader_panel.refresh_postits(_snapshot, mutation.anchor_id, success_message, false, focus_note)
 
 
 func _rebuild_active_view_after_mutation() -> ShelfProjection:
