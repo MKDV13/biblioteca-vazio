@@ -2,11 +2,13 @@ class_name ProceduralTextureBakery
 extends RefCounted
 
 const DEFAULT_TEX_SIZE: int = 256
+const DEFAULT_DUST_TEX_SIZE: int = 32
 const MIN_TEX_SIZE: int = 16
 const MAX_TEX_SIZE: int = 1024
 
 const WOOD_PRESET_DESK: String = "desk_wood"
 const WOOD_PRESET_SHELF: String = "shelf_wood"
+const WOOD_PRESET_FLOOR: String = "floor_wood"
 
 const COVER_STYLE_LEATHER: String = "leather"
 const COVER_STYLE_LINEN: String = "linen"
@@ -24,8 +26,8 @@ static func clamp_tex_size(tex_size: int) -> int:
 
 static func normalize_wood_preset(preset: String) -> String:
 	var clean: String = preset.strip_edges().to_lower()
-	if clean == WOOD_PRESET_DESK:
-		return WOOD_PRESET_DESK
+	if clean == WOOD_PRESET_DESK or clean == WOOD_PRESET_FLOOR:
+		return clean
 	return WOOD_PRESET_SHELF
 
 
@@ -51,12 +53,14 @@ static func bake_wood_maps(
 	var safe_size: int = clamp_tex_size(tex_size)
 	var resolved_preset: String = normalize_wood_preset(preset)
 	var is_desk: bool = resolved_preset == WOOD_PRESET_DESK
+	var is_floor: bool = resolved_preset == WOOD_PRESET_FLOOR
 
+	var primary_freq: float = 0.018 if is_desk else (0.020 if is_floor else 0.024)
 	var primary_noise: PackedFloat32Array = _sample_seamless_noise(
 		safe_size,
 		seed_val,
 		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
-		0.018 if is_desk else 0.024,
+		primary_freq,
 		4
 	)
 	var fine_noise: PackedFloat32Array = _sample_seamless_noise(
@@ -75,12 +79,30 @@ static func bake_wood_maps(
 	rough_bytes.resize(total_pixels * 4)
 	heights.resize(total_pixels)
 
-	var col_light: Color = Color(0.27, 0.175, 0.112, 1.0) if is_desk else Color(0.135, 0.112, 0.095, 1.0)
-	var col_dark: Color = Color(0.145, 0.085, 0.052, 1.0) if is_desk else Color(0.068, 0.056, 0.048, 1.0)
-	var rough_polish: float = 0.36 if is_desk else 0.72
-	var rough_pore: float = 0.74 if is_desk else 0.94
-	var plank_count: float = 3.0 if is_desk else 2.0
-	var ring_freq: float = 6.0 if is_desk else 5.0
+	var col_light: Color = Color(0.135, 0.112, 0.095, 1.0)
+	var col_dark: Color = Color(0.068, 0.056, 0.048, 1.0)
+	var rough_polish: float = 0.72
+	var rough_pore: float = 0.94
+	var plank_count: float = 2.0
+	var ring_freq: float = 5.0
+	var seam_width: float = 0.028
+
+	if is_desk:
+		col_light = Color(0.27, 0.175, 0.112, 1.0)
+		col_dark = Color(0.145, 0.085, 0.052, 1.0)
+		rough_polish = 0.36
+		rough_pore = 0.74
+		plank_count = 3.0
+		ring_freq = 6.0
+	elif is_floor:
+		col_light = Color(0.095, 0.078, 0.062, 1.0)
+		col_dark = Color(0.042, 0.035, 0.029, 1.0)
+		rough_polish = 0.80
+		rough_pore = 0.97
+		plank_count = 4.0
+		ring_freq = 4.0
+		seam_width = 0.042
+
 	var inv_size: float = 1.0 / float(safe_size)
 
 	for y: int in range(safe_size):
@@ -89,8 +111,9 @@ static func bake_wood_maps(
 		var plank_idx: int = int(floor(plank_coord))
 		var plank_local: float = plank_coord - float(plank_idx)
 		var seam_dist: float = minf(plank_local, 1.0 - plank_local)
-		var seam_mask: float = 1.0 - smoothstep(0.0, 0.028, seam_dist)
+		var seam_mask: float = 1.0 - smoothstep(0.0, seam_width, seam_dist)
 		var plank_tint: float = 0.94 + float((plank_idx * 17 + seed_val) % 7) * 0.02
+		var cross_joint_u: float = fposmod(float(plank_idx) * 0.37 + float(seed_val % 11) * 0.07, 1.0)
 		var row_offset: int = y * safe_size
 
 		for x: int in range(safe_size):
@@ -99,6 +122,13 @@ static func bake_wood_maps(
 			var n_big: float = primary_noise[idx]
 			var n_fine: float = fine_noise[idx]
 
+			var combined_seam: float = seam_mask
+			if is_floor:
+				var du: float = absf(u - cross_joint_u)
+				du = minf(du, 1.0 - du)
+				var cross_mask: float = 1.0 - smoothstep(0.0, 0.018, du)
+				combined_seam = maxf(combined_seam, cross_mask * 0.85)
+
 			# Veios alongados na horizontal + anéis periódicos sem costura em Y
 			var streak_x: int = (x / 4 + plank_idx * 11) % safe_size
 			var streak_sample: float = fine_noise[row_offset + streak_x]
@@ -106,11 +136,13 @@ static func bake_wood_maps(
 			var fiber: float = sin((v * 24.0 + u * 2.0 + n_fine * 1.8) * TAU) * 0.5 + 0.5
 			var grain: float = clampf(ring_wave * 0.62 + streak_sample * 0.24 + fiber * 0.14, 0.0, 1.0)
 
-			var height_val: float = clampf(grain * 0.78 + n_fine * 0.22 - seam_mask * 0.55, 0.0, 1.0)
+			var seam_depth: float = 0.72 if is_floor else 0.55
+			var height_val: float = clampf(grain * 0.78 + n_fine * 0.22 - combined_seam * seam_depth, 0.0, 1.0)
 			heights[idx] = height_val
 
 			var base_col: Color = col_dark.lerp(col_light, grain)
-			var shade: float = plank_tint * (1.0 - seam_mask * 0.42)
+			var seam_darken: float = 0.58 if is_floor else 0.42
+			var shade: float = plank_tint * (1.0 - combined_seam * seam_darken)
 			var final_col: Color = Color(
 				clampf(base_col.r * shade, 0.0, 1.0),
 				clampf(base_col.g * shade, 0.0, 1.0),
@@ -119,19 +151,46 @@ static func bake_wood_maps(
 			)
 			_write_rgba8(albedo_bytes, idx, final_col)
 
-			var pore_factor: float = clampf((1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35 + seam_mask * 0.35, 0.0, 1.0)
+			var pore_factor: float = clampf((1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35 + combined_seam * 0.35, 0.0, 1.0)
 			var rough_val: float = clampf(lerpf(rough_polish, rough_pore, pore_factor), 0.15, 0.98)
 			_write_gray_rgba8(rough_bytes, idx, rough_val)
 
+	var normal_strength: float = 2.2 if is_desk else (2.8 if is_floor else 2.5)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
-	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.2 if is_desk else 2.5, true)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
 	return {
 		"albedo": albedo_img,
 		"roughness": rough_img,
 		"normal": normal_img,
 	}
+
+
+static func bake_dust_particle_image(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> Image:
+	var safe_size: int = clamp_tex_size(tex_size)
+	var total_pixels: int = safe_size * safe_size
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(total_pixels * 4)
+
+	var half: float = maxf(float(safe_size - 1) * 0.5, 0.5)
+	for y: int in range(safe_size):
+		var dy: float = (float(y) - half) / half
+		var row_offset: int = y * safe_size
+		for x: int in range(safe_size):
+			var dx: float = (float(x) - half) / half
+			var dist: float = sqrt(dx * dx + dy * dy)
+			var falloff: float = 1.0 - smoothstep(0.0, 1.0, dist)
+			var alpha: float = clampf(falloff * falloff, 0.0, 1.0)
+			var clamped_dist: float = clampf(dist, 0.0, 1.0)
+
+			var off: int = (row_offset + x) * 4
+			bytes[off] = 255
+			bytes[off + 1] = clampi(int(round((0.97 - 0.07 * clamped_dist) * 255.0)), 0, 255)
+			bytes[off + 2] = clampi(int(round((0.88 - 0.12 * clamped_dist) * 255.0)), 0, 255)
+			bytes[off + 3] = clampi(int(round(alpha * 255.0)), 0, 255)
+
+	return Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, bytes)
 
 
 static func bake_book_cover_maps(

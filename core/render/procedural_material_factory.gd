@@ -2,16 +2,20 @@ class_name ProceduralMaterialFactory
 extends RefCounted
 
 const DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_TEX_SIZE
+const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
 const BOOK_VARIANT_COUNT: int = 8
 
 const SEED_DESK_WOOD: int = 101
 const SEED_SHELF_WOOD: int = 131
+const SEED_FLOOR_WOOD: int = 163
 const SEED_OPEN_PAGE: int = 303
 const SEED_PAGE_EDGES: int = 337
 const SEED_LAMP_METAL: int = 404
 const SEED_BOOK_COVER_BASE: int = 202
 
 const LAMP_METAL_BASE_COLOR: Color = Color(0.24, 0.20, 0.15, 1.0)
+const FLOOR_TRIPLANAR_SCALE: Vector3 = Vector3(0.42, 0.42, 0.42)
+const DUST_PARTICLE_TINT: Color = Color(1.0, 0.90, 0.72, 0.24)
 
 # Paleta sóbria de biblioteca escura (8 variantes fixas no pool compartilhado)
 const BOOK_COVER_VARIANTS: Array[Dictionary] = [
@@ -79,13 +83,17 @@ func get_wood_material(
 		return _material_cache[cache_key] as StandardMaterial3D
 
 	var is_desk: bool = resolved_preset == ProceduralTextureBakery.WOOD_PRESET_DESK
-	var seed_val: int = SEED_DESK_WOOD if is_desk else SEED_SHELF_WOOD
+	var is_floor: bool = resolved_preset == ProceduralTextureBakery.WOOD_PRESET_FLOOR
+	var seed_val: int = SEED_DESK_WOOD if is_desk else (SEED_FLOOR_WOOD if is_floor else SEED_SHELF_WOOD)
+	var normal_scale: float = 0.38 if is_desk else (0.42 if is_floor else 0.46)
+
 	var maps: Dictionary = ProceduralTextureBakery.bake_wood_maps(resolved_preset, seed_val, safe_size)
-	var mat: StandardMaterial3D = _build_pbr_material(
-		maps,
-		0.38 if is_desk else 0.46,
-		0.0
-	)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0)
+	if is_floor:
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
+
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -124,6 +132,27 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 		safe_size
 	)
 	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.32, 0.78)
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_dust_particle_material(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> StandardMaterial3D:
+	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
+	var cache_key: String = "dust_particle:%d" % safe_size
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var dust_img: Image = ProceduralTextureBakery.bake_dust_particle_image(safe_size)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_color = DUST_PARTICLE_TINT
+	mat.vertex_color_use_as_albedo = true
+	if dust_img != null and not dust_img.is_empty():
+		mat.albedo_texture = ImageTexture.create_from_image(dust_img)
+
 	_material_cache[cache_key] = mat
 	return mat
 
