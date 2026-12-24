@@ -4,11 +4,15 @@ extends Node
 const MIX_RATE: int = 22050
 const AMBIENT_VOLUME_DB: float = -23.0
 const SFX_VOLUME_DB: float = -10.0
+const DISTANT_VOLUME_DB: float = -5.0
+const DEFAULT_MASTER_VOLUME: float = 0.85
+const SILENT_MASTER_VOLUME_DB: float = -80.0
 const RUSTLE_DURATION_SEC: float = 0.82
 const STEP_DURATION_SEC: float = 0.34
 const STEP_INTERVAL_SEC: float = 0.52
 
 var _muted: bool = false
+var _master_volume: float = DEFAULT_MASTER_VOLUME
 var _is_headless: bool = false
 var _ambient_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
@@ -19,6 +23,8 @@ var _thud_stream: AudioStreamWAV = null
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
+var _sfx_base_volume_db: float = SFX_VOLUME_DB
+var _distant_base_volume_db: float = DISTANT_VOLUME_DB
 
 
 func _ready() -> void:
@@ -33,12 +39,12 @@ func _ready() -> void:
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientDronePlayer"
 	_ambient_player.stream = _ambient_stream
-	_ambient_player.volume_db = AMBIENT_VOLUME_DB
+	_ambient_player.volume_db = AMBIENT_VOLUME_DB + _get_master_volume_db()
 	add_child(_ambient_player)
 
 	_sfx_player = AudioStreamPlayer.new()
 	_sfx_player.name = "DrySfxPlayer"
-	_sfx_player.volume_db = SFX_VOLUME_DB
+	_sfx_player.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
 	add_child(_sfx_player)
 
 	_distant_player = AudioStreamPlayer.new()
@@ -87,6 +93,27 @@ func is_muted() -> bool:
 	return _muted
 
 
+func set_master_volume(value: float) -> void:
+	_master_volume = clampf(value, 0.0, 1.0)
+	var master_db: float = _get_master_volume_db()
+	if _ambient_player != null:
+		_ambient_player.volume_db = AMBIENT_VOLUME_DB + master_db
+	if _sfx_player != null:
+		_sfx_player.volume_db = _sfx_base_volume_db + master_db
+	if _distant_player != null and _distant_player.stream != null:
+		_distant_player.volume_db = _distant_base_volume_db + master_db
+
+
+func get_master_volume() -> float:
+	return _master_volume
+
+
+func _get_master_volume_db() -> float:
+	if _master_volume <= 0.001:
+		return SILENT_MASTER_VOLUME_DB
+	return linear_to_db(_master_volume)
+
+
 func play_book_thud() -> void:
 	_play_sfx(_thud_stream, SFX_VOLUME_DB)
 
@@ -121,7 +148,8 @@ func play_distant_sound_cue(cue: Dictionary) -> void:
 	_distant_player.stop()
 	_distant_player.stream = null
 	_distant_player.stream = stream
-	_distant_player.volume_db = linear_to_db(volume_scale) - 10.0
+	_distant_base_volume_db = linear_to_db(volume_scale) + DISTANT_VOLUME_DB
+	_distant_player.volume_db = _distant_base_volume_db + _get_master_volume_db()
 	_distant_player.play()
 
 
@@ -135,7 +163,8 @@ func _play_sfx(stream: AudioStreamWAV, volume_db: float) -> void:
 		return
 	_sfx_player.stop()
 	_sfx_player.stream = stream
-	_sfx_player.volume_db = volume_db
+	_sfx_base_volume_db = volume_db
+	_sfx_player.volume_db = volume_db + _get_master_volume_db()
 	_sfx_player.play()
 
 
@@ -199,7 +228,8 @@ func _build_distant_sound_wav(subtype: String, pan: float, step_count: int) -> A
 			var dry_tick: float = noise_raw * 0.16 * exp(-rustle_progress * 12.0)
 			sample = (lowpass * 0.62 + dry_tick) * envelope * 0.48
 
-		sample = clampf(sample, -1.0, 1.0)
+		sample *= 1.45
+		sample = clampf(sample, -0.9, 0.9)
 		var left_s16: int = clampi(int(round(sample * left_gain * 32767.0)), -32768, 32767)
 		var right_s16: int = clampi(int(round(sample * right_gain * 32767.0)), -32768, 32767)
 		pcm.encode_s16(idx * 4, left_s16)

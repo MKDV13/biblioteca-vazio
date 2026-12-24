@@ -125,6 +125,7 @@ var _hud: DeskHud = null
 var _preview_panel: BookPreviewPanel = null
 var _reader_panel: BookReaderPanel = null
 var _import_panel: ImportDialogPanel = null
+var _master_volume_slider: HSlider = null
 
 
 func _ready() -> void:
@@ -141,6 +142,7 @@ func _ready() -> void:
 	_build_audio()
 	_build_atmosphere_overlay()
 	_build_hud()
+	_build_master_volume_control()
 	_build_preview_overlay()
 	_build_reader_overlay()
 	_build_import_overlay()
@@ -930,6 +932,50 @@ func _build_audio() -> void:
 	add_child(_audio_player)
 
 
+func _build_master_volume_control() -> void:
+	if _hud == null:
+		push_error("Não foi possível criar o controle de volume: HUD indisponível.")
+		return
+	var audio_button: Button = _find_audio_toggle_button(_hud)
+	if audio_button == null or audio_button.get_parent() == null:
+		push_error("Não foi possível localizar o botão Som: ON/OFF para posicionar o volume.")
+		return
+
+	_master_volume_slider = HSlider.new()
+	_master_volume_slider.name = "MasterVolumeSlider"
+	_master_volume_slider.min_value = 0.0
+	_master_volume_slider.max_value = 100.0
+	_master_volume_slider.step = 1.0
+	_master_volume_slider.custom_minimum_size = Vector2(82.0, 20.0)
+	_master_volume_slider.focus_mode = Control.FOCUS_NONE
+	_master_volume_slider.value = _audio_player.get_master_volume() * 100.0
+	_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(_master_volume_slider.value)
+	var status_row: Node = audio_button.get_parent()
+	status_row.add_child(_master_volume_slider)
+	status_row.move_child(_master_volume_slider, audio_button.get_index() + 1)
+	_master_volume_slider.value_changed.connect(_on_master_volume_changed)
+
+
+func _find_audio_toggle_button(node: Node) -> Button:
+	if node is Button:
+		var button: Button = node as Button
+		if button.text.begins_with("Som:"):
+			return button
+	for child_index: int in range(node.get_child_count()):
+		var found: Button = _find_audio_toggle_button(node.get_child(child_index))
+		if found != null:
+			return found
+	return null
+
+
+func _on_master_volume_changed(value: float) -> void:
+	if _audio_player == null:
+		return
+	_audio_player.set_master_volume(value / 100.0)
+	if _master_volume_slider != null:
+		_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(round(value))
+
+
 func _build_atmosphere_overlay() -> void:
 	var atmo_layer: CanvasLayer = CanvasLayer.new()
 	atmo_layer.name = "AtmosphereLayer"
@@ -1380,11 +1426,15 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			"Livro aberto na mesa (%s) · clique na mesa ou em Leitor 2D para zoom" % pos_text
 		)
 
-	if not turning:
-		_refresh_desk_postits()
+	var page_postits: Array[Dictionary] = _refresh_desk_postits(not turning)
 
 	if _preview_panel != null and not _is_modal_open():
-		_preview_panel.show_preview(current_item, current_idx, _carried_projection.items.size())
+		_preview_panel.show_preview(
+			current_item,
+			current_idx,
+			_carried_projection.items.size(),
+			page_postits
+		)
 
 
 func _open_current_book_in_reader_2d() -> void:
@@ -1527,7 +1577,8 @@ func _on_reader_page_changed(item_index: int) -> void:
 		return
 	_book_anim_state.item_index = item_index
 	_carried_item = _carried_projection.items[item_index]
-	_refresh_desk_postits()
+	var page_postits: Array[Dictionary] = _refresh_desk_postits()
+	_show_desk_book_preview(page_postits)
 
 
 func _on_postit_create_requested(
@@ -1631,9 +1682,22 @@ func _apply_postit_mutation(
 	_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
-	_refresh_desk_postits()
+	var page_postits: Array[Dictionary] = _refresh_desk_postits()
 	_refresh_all_shelf_postit_tabs()
 	_reader_panel.refresh_postits(_snapshot, mutation.anchor_id, success_message, false, focus_note)
+	_show_desk_book_preview(page_postits)
+
+
+func _show_desk_book_preview(page_postits: Array[Dictionary]) -> void:
+	if _preview_panel == null or _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+	_preview_panel.show_preview(
+		_carried_projection.items[current_idx],
+		current_idx,
+		_carried_projection.items.size(),
+		page_postits
+	)
 
 
 func _rebuild_active_view_after_mutation() -> ShelfProjection:
@@ -1845,29 +1909,41 @@ func _refresh_all_shelf_postit_tabs() -> void:
 		_refresh_shelf_postit_tabs(shelf, context)
 
 
-func _refresh_desk_postits() -> void:
+func _refresh_desk_postits(update_nodes: bool = true) -> Array[Dictionary]:
 	if _desk_book_rig == null:
-		return
+		return []
 	var book_visible: bool = (
 		_book_anim_state.state == BookAnimationState.State.OPENING
 		or _book_anim_state.is_open_on_desk()
 		or _book_anim_state.state == BookAnimationState.State.READER_2D
 	)
 	if not book_visible or _snapshot == null or _carried_projection == null or _carried_projection.items.is_empty():
-		_desk_book_rig.clear_postits()
-		return
+		if update_nodes:
+			_desk_book_rig.clear_postits()
+		return []
 
 	var page_locators: Array[String] = []
 	for page_item: ShelfItem in _carried_projection.items:
 		page_locators.append(page_item.locator if page_item != null else "")
 	var page_index: int = clampi(_book_anim_state.item_index, 0, page_locators.size() - 1)
-	_desk_book_rig.set_desk_postits(PostitQuery.build_desk_projection(
+	var projection: Dictionary = PostitQuery.build_desk_projection(
 		_snapshot,
 		_book_anim_state.source_id,
 		page_index,
 		page_locators,
 		PostitQuery.DEFAULT_MAX_DESK_TABS_PER_SIDE
-	))
+	)
+	projection["current_page_index"] = page_index
+	projection["total_pages"] = page_locators.size()
+	var current_page_postits: Array[Dictionary] = []
+	var raw_postits: Variant = projection.get("current_page_postits", [])
+	if raw_postits is Array:
+		for raw_postit: Variant in (raw_postits as Array):
+			if raw_postit is Dictionary:
+				current_page_postits.append(raw_postit as Dictionary)
+	if update_nodes:
+		_desk_book_rig.set_desk_postits(projection)
+	return current_page_postits
 
 
 func _pick_book_at(screen_pos: Vector2) -> Dictionary:

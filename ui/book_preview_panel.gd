@@ -2,6 +2,8 @@ class_name BookPreviewPanel
 extends Control
 
 const EXCERPT_MAX_CHARS: int = 160
+const PAGE_POSTIT_SUMMARY_MAX_CHARS: int = 64
+const PAGE_POSTIT_PREVIEW_LIMIT: int = 3
 const EMPTY_NOTE_TEXT: String = "Sem nota cadastrada."
 const FADE_IN_DURATION_SEC: float = 0.12
 const FADE_OUT_DURATION_SEC: float = 0.10
@@ -29,6 +31,14 @@ const FORMAT_LABELS: Dictionary = {
 	"text_doc": "TEXTO",
 }
 
+const POSTIT_COLOR_LABELS: Dictionary = {
+	"yellow": "amarelo",
+	"pink": "rosa",
+	"blue": "azul",
+	"green": "verde",
+	"white": "branco",
+}
+
 var _panel: PanelContainer = null
 var _accent_bar: ColorRect = null
 var _format_label: Label = null
@@ -53,7 +63,8 @@ func _ready() -> void:
 static func build_preview_data(
 	item: ShelfItem,
 	item_index: int = 0,
-	total_items: int = 0
+	total_items: int = 0,
+	page_postits: Array[Dictionary] = []
 ) -> Dictionary:
 	var title: String = "Sem título"
 	var source_title: String = "Fonte desconhecida"
@@ -62,6 +73,7 @@ static func build_preview_data(
 	var shelf_row: String = ""
 	var tags_text: String = "Sem tags"
 	var excerpt: String = EMPTY_NOTE_TEXT
+	var page_postits_text: String = _format_page_postits(page_postits)
 	var item_position: String = ""
 	var accent_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
 
@@ -113,13 +125,16 @@ static func build_preview_data(
 			if not formatted_tags.is_empty():
 				tags_text = "  ".join(formatted_tags)
 
-		var clean_note: String = _collapse_whitespace(item.anchor.note)
-		if not clean_note.is_empty():
-			excerpt = _truncate_text(clean_note, EXCERPT_MAX_CHARS)
-		elif not item.anchor.meta.is_empty():
-			var meta_summary: String = _build_meta_summary(item.anchor.meta)
-			if not meta_summary.is_empty():
-				excerpt = _truncate_text(meta_summary, EXCERPT_MAX_CHARS)
+		if page_postits_text.is_empty():
+			var clean_note: String = _collapse_whitespace(item.anchor.note)
+			if not clean_note.is_empty():
+				excerpt = _truncate_text(clean_note, EXCERPT_MAX_CHARS)
+			elif not item.anchor.meta.is_empty():
+				var meta_summary: String = _build_meta_summary(item.anchor.meta)
+				if not meta_summary.is_empty():
+					excerpt = _truncate_text(meta_summary, EXCERPT_MAX_CHARS)
+	if not page_postits_text.is_empty():
+		excerpt = page_postits_text
 
 	return {
 		"title": title,
@@ -134,12 +149,17 @@ static func build_preview_data(
 	}
 
 
-func show_preview(item: ShelfItem, item_index: int = 0, total_items: int = 0) -> void:
+func show_preview(
+	item: ShelfItem,
+	item_index: int = 0,
+	total_items: int = 0,
+	page_postits: Array[Dictionary] = []
+) -> void:
 	if item == null:
 		hide_preview(false)
 		return
 
-	var data: Dictionary = build_preview_data(item, item_index, total_items)
+	var data: Dictionary = build_preview_data(item, item_index, total_items, page_postits)
 	var preview_key: String = "%s|%s|%s|%d|%d" % [
 		item.source_id,
 		item.locator,
@@ -147,6 +167,7 @@ func show_preview(item: ShelfItem, item_index: int = 0, total_items: int = 0) ->
 		item_index,
 		total_items,
 	]
+	preview_key += "|" + str(data.get("excerpt", ""))
 	if preview_key != _current_key or not visible:
 		_current_key = preview_key
 		_apply_preview_data(data)
@@ -336,6 +357,29 @@ static func _collapse_whitespace(raw_text: String) -> String:
 	var normalized: String = raw_text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
 	var parts: PackedStringArray = normalized.split(" ", false)
 	return " ".join(parts).strip_edges()
+
+
+static func _format_page_postits(page_postits: Array[Dictionary]) -> String:
+	if page_postits.is_empty():
+		return ""
+	var lines: PackedStringArray = PackedStringArray()
+	var visible_count: int = mini(page_postits.size(), PAGE_POSTIT_PREVIEW_LIMIT)
+	for idx: int in range(visible_count):
+		var postit: Dictionary = page_postits[idx]
+		var color_key: String = str(postit.get("color", "")).strip_edges().to_lower()
+		var color_label: String = str(POSTIT_COLOR_LABELS.get(color_key, color_key))
+		if color_label.is_empty():
+			color_label = "sem cor"
+		var summary: String = _collapse_whitespace(str(postit.get("note", "")))
+		if summary.is_empty():
+			summary = "Sem resumo"
+		lines.append("Post-it %s: %s" % [
+			color_label,
+			_truncate_text(summary, PAGE_POSTIT_SUMMARY_MAX_CHARS),
+		])
+	if page_postits.size() > visible_count:
+		lines.append("+ %d outros post-its" % (page_postits.size() - visible_count))
+	return "\n".join(lines)
 
 
 static func _truncate_text(text: String, max_chars: int) -> String:

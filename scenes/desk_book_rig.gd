@@ -127,11 +127,15 @@ func _rebuild_postit_nodes() -> void:
 
 	var left_tabs: Array = _projection_list("left_tabs")
 	for tab_idx: int in range(left_tabs.size()):
-		_add_side_tab(left_holder, left_tabs[tab_idx] as Dictionary, left_size, "left", tab_idx, false)
+		var left_tab: Dictionary = left_tabs[tab_idx] as Dictionary
+		left_tab["page_ratio"] = _get_side_tab_ratio(left_tab, left_tabs, "left")
+		_add_side_tab(left_holder, left_tab, left_size, "left", tab_idx, false)
 
 	var right_tabs: Array = _projection_list("right_tabs")
 	for tab_idx: int in range(right_tabs.size()):
-		_add_side_tab(_right_pages_mesh, right_tabs[tab_idx] as Dictionary, right_size, "right", tab_idx, true)
+		var right_tab: Dictionary = right_tabs[tab_idx] as Dictionary
+		right_tab["page_ratio"] = _get_side_tab_ratio(right_tab, right_tabs, "right")
+		_add_side_tab(_right_pages_mesh, right_tab, right_size, "right", tab_idx, true)
 
 	var page_size: Vector2 = Vector2(right_size.x, right_size.z)
 	var notes: Array = _projection_list("current_page_postits")
@@ -156,6 +160,30 @@ func _rebuild_postit_nodes() -> void:
 		)
 		_right_pages_mesh.add_child(note_node)
 		_postit_roots.append(note_node)
+
+
+func _get_side_tab_ratio(tab: Dictionary, side_tabs: Array, side: String) -> float:
+	var page_index: int = int(tab.get("page_index", -1))
+	var current_page_index: int = int(_postit_projection.get("current_page_index", -1))
+	var total_pages: int = int(_postit_projection.get("total_pages", 0))
+	if page_index >= 0 and current_page_index >= 0 and total_pages > 0:
+		var side_page_count: int = current_page_index if side == "left" else total_pages - current_page_index - 1
+		if side_page_count <= 1:
+			return 0.5
+		var offset: int = page_index if side == "left" else page_index - current_page_index - 1
+		return clampf(float(offset) / float(side_page_count - 1), 0.0, 1.0)
+
+	var min_ratio: float = 1.0
+	var max_ratio: float = 0.0
+	for raw_tab: Variant in side_tabs:
+		if not (raw_tab is Dictionary):
+			continue
+		var ratio: float = clampf(float((raw_tab as Dictionary).get("page_ratio", 0.5)), 0.0, 1.0)
+		min_ratio = minf(min_ratio, ratio)
+		max_ratio = maxf(max_ratio, ratio)
+	if is_equal_approx(min_ratio, max_ratio):
+		return 0.5
+	return clampf((float(tab.get("page_ratio", 0.5)) - min_ratio) / (max_ratio - min_ratio), 0.0, 1.0)
 
 
 func _add_side_tab(

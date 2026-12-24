@@ -24,8 +24,8 @@ const BOOK_HOVER_PULL_Z: float = 0.055
 const BOOK_HOVER_LIFT_Y: float = 0.032
 const BOOK_HOVER_TWEEN_SEC: float = 0.12
 
-const BOOK_NUDGE_MIN_METERS: float = 0.025
-const BOOK_NUDGE_MAX_METERS: float = 0.04
+const BOOK_NUDGE_MIN_METERS: float = 0.045
+const BOOK_NUDGE_MAX_METERS: float = 0.07
 const BOOK_NUDGE_TWEEN_SEC: float = 0.42
 
 const BOOK_FALL_TIP_SEC: float = 0.14
@@ -822,7 +822,7 @@ func _build_row_label(level: int, raw_row_name: String, row_idx: int) -> void:
 	row_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
 	row_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var lip_y: float = _get_level_surface_y(level) - FRAME_THICKNESS * 0.45
-	row_label.position = Vector3(0.0, lip_y, -SHELF_DEPTH * 0.5 - 0.008)
+	row_label.position = Vector3(0.0, lip_y, -SHELF_DEPTH * 0.5 - 0.035)
 	row_label.rotation = Vector3(0.0, PI, 0.0)
 	add_child(row_label)
 	_row_labels.append(row_label)
