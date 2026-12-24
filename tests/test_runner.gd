@@ -64,6 +64,9 @@ func _initialize() -> void:
 	var volume_suite: TestBookThicknessVolume = TestBookThicknessVolume.new()
 	_run_suite("TestBookThicknessVolume", volume_suite.get_tests())
 
+	var pbr_suite: TestProceduralMaterialFactory = TestProceduralMaterialFactory.new()
+	_run_suite("TestProceduralMaterialFactory", pbr_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)
