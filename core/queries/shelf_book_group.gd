@@ -25,6 +25,7 @@ var title: String = ""
 var spine_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
 var items: Array[ShelfItem] = []
 var page_count: int = 0
+var postit_count: int = 0
 var shelf_row: String = ""
 var shelf_row_index: int = -1
 
@@ -37,7 +38,8 @@ func _init(
 	p_spine_color: Color = SourceRecord.DEFAULT_SPINE_COLOR,
 	p_items: Array[ShelfItem] = [],
 	p_shelf_row: String = "",
-	p_shelf_row_index: int = -1
+	p_shelf_row_index: int = -1,
+	p_postit_count: int = 0
 ) -> void:
 	book_id = p_book_id
 	source_id = p_source_id
@@ -46,6 +48,7 @@ func _init(
 	spine_color = p_spine_color
 	items = p_items.duplicate()
 	page_count = items.size()
+	postit_count = maxi(p_postit_count, 0)
 	shelf_row = p_shelf_row.strip_edges()
 	shelf_row_index = p_shelf_row_index
 
@@ -76,14 +79,34 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 
 	for key: String in ordered_keys:
 		var raw_list: Array = grouped_items[key] as Array
-		var typed_items: Array[ShelfItem] = []
+		var normal_items: Array[ShelfItem] = []
+		var postit_items: Array[ShelfItem] = []
 		for entry: Variant in raw_list:
-			if entry is ShelfItem:
-				typed_items.append(entry as ShelfItem)
-		if typed_items.is_empty():
+			if not (entry is ShelfItem):
+				continue
+			var typed_item: ShelfItem = entry as ShelfItem
+			if PostitQuery.is_postit_item(typed_item):
+				postit_items.append(typed_item)
+			else:
+				normal_items.append(typed_item)
+
+		var effective_items: Array[ShelfItem] = []
+		if not normal_items.is_empty():
+			effective_items = normal_items
+		elif not postit_items.is_empty():
+			var seen_locators: Dictionary = {}
+			for postit_item: ShelfItem in postit_items:
+				var loc_key: String = postit_item.locator.strip_edges()
+				if not loc_key.is_empty() and seen_locators.has(loc_key):
+					continue
+				if not loc_key.is_empty():
+					seen_locators[loc_key] = true
+				effective_items.append(postit_item)
+
+		if effective_items.is_empty():
 			continue
 
-		var first: ShelfItem = typed_items[0]
+		var first: ShelfItem = effective_items[0]
 		var src: SourceRecord = first.source
 		var resolved_title: String = ""
 		if src != null and not src.title.strip_edges().is_empty():
@@ -93,7 +116,7 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 		else:
 			resolved_title = first.source_id
 
-		var row_info: Dictionary = _extract_shelf_row_info(typed_items)
+		var row_info: Dictionary = _extract_shelf_row_info(effective_items)
 		var color: Color = src.get_spine_color() if src != null else first.spine_color
 		var group: ShelfBookGroup = ShelfBookGroup.new(
 			"book:" + key,
@@ -101,9 +124,10 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 			src,
 			resolved_title,
 			color,
-			typed_items,
+			effective_items,
 			str(row_info.get("shelf_row", "")),
-			int(row_info.get("shelf_row_index", -1))
+			int(row_info.get("shelf_row_index", -1)),
+			postit_items.size()
 		)
 		groups.append(group)
 

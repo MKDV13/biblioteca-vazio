@@ -49,6 +49,9 @@ func _initialize() -> void:
 	var chapter_tree_suite: TestBookChapterTree = TestBookChapterTree.new()
 	_run_suite("TestBookChapterTree", chapter_tree_suite.get_tests())
 
+	var postit_suite: TestPostitQuery = TestPostitQuery.new()
+	_run_suite("TestPostitQuery", postit_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

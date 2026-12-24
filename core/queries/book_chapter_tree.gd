@@ -16,13 +16,19 @@ static func build(items: Array[ShelfItem]) -> Dictionary:
 			"has_groups": false,
 		}
 
+	var has_normal_items: bool = false
+	for item: ShelfItem in items:
+		if item != null and not PostitQuery.is_postit_item(item):
+			has_normal_items = true
+			break
+
 	var pdf_counts: Dictionary = {}
 	var distinct_sources: Dictionary = {}
 	var item_pdf_info: Array[Dictionary] = []
 
 	for idx: int in range(items.size()):
 		var item: ShelfItem = items[idx]
-		if item == null:
+		if item == null or (has_normal_items and PostitQuery.is_postit_item(item)):
 			item_pdf_info.append({"is_pdf": false})
 			continue
 
@@ -42,7 +48,7 @@ static func build(items: Array[ShelfItem]) -> Dictionary:
 
 	for idx: int in range(items.size()):
 		var item: ShelfItem = items[idx]
-		if item == null:
+		if item == null or (has_normal_items and PostitQuery.is_postit_item(item)):
 			continue
 
 		var chapter_segments: Array[Dictionary] = _extract_chapter_segments(item)
