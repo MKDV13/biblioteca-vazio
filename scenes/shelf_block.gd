@@ -20,6 +20,7 @@ const BOOK_MAX_WIDTH: float = 0.205
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
 const BOOK_GAP_X: float = 0.024
+const BOOK_TILT_CLEARANCE: float = 0.018
 const BOOK_HOVER_PULL_Z: float = 0.055
 const BOOK_HOVER_LIFT_Y: float = 0.032
 const BOOK_HOVER_TWEEN_SEC: float = 0.12
@@ -357,7 +358,7 @@ func restore_fallen_book(book_index: int) -> void:
 	if body_variant is StaticBody3D and is_instance_valid(body_variant):
 		var body: StaticBody3D = body_variant as StaticBody3D
 		body.position = entry.get("base_pos", Vector3.ZERO) as Vector3
-		body.rotation = Vector3.ZERO
+		body.rotation = entry.get("base_rotation", Vector3.ZERO) as Vector3
 
 
 func set_highlighted(enabled: bool) -> void:
@@ -419,7 +420,7 @@ func set_book_carried(book_index: int, carried: bool) -> void:
 		var body: StaticBody3D = body_variant as StaticBody3D
 		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
 		body.position = base_pos
-		body.rotation = Vector3.ZERO
+		body.rotation = entry.get("base_rotation", Vector3.ZERO) as Vector3
 		body.visible = not carried
 
 	_set_book_material_highlight(entry, false)
@@ -692,8 +693,25 @@ func _build_sequential_books(groups: Array[ShelfBookGroup]) -> void:
 			break
 
 		var pos_x: float = cursor_x - book_width * 0.5
+		var remaining_width: float = cursor_x - book_width - right_edge_x
+		var last_in_row: bool = idx == groups.size() - 1
+		if not last_in_row:
+			var next_group: ShelfBookGroup = groups[idx + 1]
+			var next_width: float = clampf(
+				BOOK_BASE_WIDTH * ShelfBookGroup.compute_thickness_factor(next_group.page_count),
+				BOOK_MIN_WIDTH,
+				BOOK_MAX_WIDTH
+			)
+			last_in_row = cursor_x - book_width - BOOK_GAP_X - next_width < right_edge_x
 		cursor_x -= book_width + BOOK_GAP_X
-		_spawn_book_node(group, level, pos_x, book_width, book_height)
+		_spawn_book_node(
+			group,
+			level,
+			pos_x,
+			book_width,
+			book_height,
+			last_in_row and remaining_width >= BOOK_TILT_CLEARANCE
+		)
 
 
 func _build_labeled_row_books(rows: Array) -> void:
@@ -754,7 +772,22 @@ func _build_labeled_row_books(rows: Array) -> void:
 			var book_idx_seed: int = _book_entries.size()
 			var height_factor: float = 0.90 + float((book_idx_seed * 7) % 5) * 0.05
 			var book_height: float = BOOK_BASE_HEIGHT * height_factor
-			_spawn_book_node(group, level, x_positions[local_idx], book_width, book_height)
+			var right_edge_x: float = -inner_width * 0.5
+			var remaining_width: float = (
+				x_positions[local_idx] - book_width * 0.5 - right_edge_x
+			)
+			var allow_tilt: bool = (
+				local_idx == x_positions.size() - 1
+				and remaining_width >= BOOK_TILT_CLEARANCE
+			)
+			_spawn_book_node(
+				group,
+				level,
+				x_positions[local_idx],
+				book_width,
+				book_height,
+				allow_tilt
+			)
 
 
 func _spawn_book_node(
@@ -762,20 +795,30 @@ func _spawn_book_node(
 	level: int,
 	pos_x: float,
 	book_width: float,
-	book_height: float
+	book_height: float,
+	allow_tilt: bool = false
 ) -> void:
 	var idx: int = _book_entries.size()
-	var book_size: Vector3 = Vector3(book_width, book_height, BOOK_BASE_DEPTH)
+	var jitter: Dictionary = ProceduralAtmosphereProfile.compute_shelf_book_jitter(
+		group.source_id,
+		allow_tilt
+	)
+	var height_scale: float = float(jitter.get("height_scale", 1.0))
+	var depth_offset: float = float(jitter.get("depth_offset", 0.0))
+	var tilt_rad: float = deg_to_rad(float(jitter.get("tilt_deg", 0.0)))
+	var book_size: Vector3 = Vector3(book_width, book_height * height_scale, BOOK_BASE_DEPTH)
 	var surface_y: float = _get_level_surface_y(level)
 	var base_pos: Vector3 = Vector3(
 		pos_x,
-		surface_y + book_size.y * 0.5,
-		-0.02
+		surface_y + book_size.y * 0.5 * cos(tilt_rad)
+			+ book_size.x * 0.5 * absf(sin(tilt_rad)),
+		-0.02 + depth_offset
 	)
 
 	var book_body: StaticBody3D = StaticBody3D.new()
 	book_body.name = "Book_%02d" % idx
 	book_body.position = base_pos
+	book_body.rotation.z = tilt_rad
 	book_body.collision_layer = COLLISION_LAYER_BOOK
 	book_body.collision_mask = 0
 
@@ -836,6 +879,7 @@ func _spawn_book_node(
 		"level": level,
 		"size": book_size,
 		"base_pos": base_pos,
+		"base_rotation": Vector3(0.0, 0.0, tilt_rad),
 		"fallen_pos": base_pos,
 		"fallen_rot": Vector3.ZERO,
 		"base_color": base_color,

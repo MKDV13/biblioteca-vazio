@@ -506,12 +506,19 @@ func _trigger_book_fall_event() -> void:
 	var chosen: Dictionary = pool[_event_rng.randi_range(0, pool.size() - 1)]
 	var target_shelf: ShelfBlock = chosen["shelf"] as ShelfBlock
 	var target_idx: int = int(chosen["index"])
-	target_shelf.drop_book(target_idx, Callable(self, "_on_book_fall_impact"))
+	var target_group: ShelfBookGroup = target_shelf.get_book_group(target_idx)
+	var thickness_factor: float = ShelfBookGroup.compute_thickness_factor(
+		target_group.page_count if target_group != null else 1
+	)
+	target_shelf.drop_book(
+		target_idx,
+		Callable(self, "_on_book_fall_impact").bind(thickness_factor)
+	)
 
 
-func _on_book_fall_impact() -> void:
+func _on_book_fall_impact(thickness_factor: float = 1.0) -> void:
 	if _audio_player != null:
-		_audio_player.play_book_thud()
+		_audio_player.play_book_thud(thickness_factor)
 
 
 func _trigger_shelf_watcher_event() -> void:
@@ -688,11 +695,10 @@ func _build_floor() -> void:
 	var plane: PlaneMesh = PlaneMesh.new()
 	plane.size = Vector2(140.0, 140.0)
 	floor_mesh_node.mesh = plane
-
-	var floor_mat: StandardMaterial3D = StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.032, 0.032, 0.036, 1.0)
-	floor_mat.roughness = 0.98
-	floor_mesh_node.material_override = floor_mat
+	floor_mesh_node.material_override = _material_factory.get_wood_material(
+		"floor_wood",
+		MATERIAL_TEX_SIZE
+	)
 	floor_body.add_child(floor_mesh_node)
 
 	var floor_shape_node: CollisionShape3D = CollisionShape3D.new()
@@ -787,6 +793,25 @@ func _build_desk_and_warm_light() -> void:
 	_desk_light.shadow_enabled = false
 	_lamp_base_energy = _desk_light.light_energy
 	desk_root.add_child(_desk_light)
+
+	var dust_particles: CPUParticles3D = CPUParticles3D.new()
+	dust_particles.name = "LampDustParticles"
+	dust_particles.amount = 24
+	dust_particles.lifetime = 4.0
+	dust_particles.preprocess = 4.0
+	dust_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	dust_particles.emission_box_extents = Vector3(0.16, 0.06, 0.14)
+	dust_particles.direction = Vector3(0.0, -1.0, 0.0)
+	dust_particles.spread = 48.0
+	dust_particles.gravity = Vector3(0.0, -0.003, 0.0)
+	dust_particles.initial_velocity_min = 0.002
+	dust_particles.initial_velocity_max = 0.012
+	dust_particles.mesh = QuadMesh.new()
+	(dust_particles.mesh as QuadMesh).size = Vector2(0.015, 0.015)
+	dust_particles.material_override = _material_factory.get_dust_particle_material()
+	dust_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust_particles.position = Vector3(lamp_x - 0.04, 1.22, lamp_z)
+	desk_root.add_child(dust_particles)
 
 	_build_postit_pads(desk_root)
 
@@ -1365,7 +1390,9 @@ func _on_deposit_arc_finished() -> void:
 	if not _book_anim_state.finish_deposit_and_open():
 		return
 	if _audio_player != null:
-		_audio_player.play_book_thud()
+		_audio_player.play_book_thud(
+			ShelfBookGroup.compute_thickness_factor(_get_carried_page_count())
+		)
 	if _desk_book_rig != null:
 		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
 	else:
@@ -1611,7 +1638,7 @@ func _on_postit_create_requested(
 		v,
 		edge
 	)
-	_apply_postit_mutation(mutation, "Post-it colado e salvo.", true)
+	_apply_postit_mutation(mutation, "Post-it colado e salvo.", true, "attach")
 
 
 func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: String) -> void:
@@ -1657,7 +1684,7 @@ func _on_postit_edit_requested(postit_id: String, note: String, raw_tags: Array,
 
 func _on_postit_delete_requested(postit_id: String) -> void:
 	var mutation: AnchorMutationResult = CatalogEditor.delete_postit(_snapshot, postit_id)
-	_apply_postit_mutation(mutation, "Post-it arrancado.", false)
+	_apply_postit_mutation(mutation, "Post-it arrancado.", false, "detach")
 
 
 func _find_snapshot_anchor(anchor_id: String) -> AnchorRecord:
@@ -1672,7 +1699,8 @@ func _find_snapshot_anchor(anchor_id: String) -> AnchorRecord:
 func _apply_postit_mutation(
 	mutation: AnchorMutationResult,
 	success_message: String,
-	focus_note: bool
+	focus_note: bool,
+	foley_action: String = ""
 ) -> void:
 	if mutation == null or not mutation.ok or mutation.snapshot == null:
 		var err_code: String = mutation.error_code if mutation != null else "UNKNOWN_ERROR"
@@ -1691,6 +1719,8 @@ func _apply_postit_mutation(
 
 	_snapshot = mutation.snapshot
 	_origin_label = CatalogRepository.USER_CATALOG_PATH
+	if not foley_action.is_empty() and _audio_player != null:
+		_audio_player.play_postit_foley(foley_action)
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	var page_postits: Array[Dictionary] = _refresh_desk_postits()

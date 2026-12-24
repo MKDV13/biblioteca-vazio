@@ -19,7 +19,8 @@ var _sfx_player: AudioStreamPlayer = null
 var _distant_player: AudioStreamPlayer = null
 
 var _ambient_stream: AudioStreamWAV = null
-var _thud_stream: AudioStreamWAV = null
+var _thud_streams: Dictionary = {}
+var _postit_foley_streams: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
@@ -31,7 +32,7 @@ func _ready() -> void:
 	_is_headless = DisplayServer.get_name() == "headless"
 
 	_ambient_stream = _build_ambient_drone_wav(2.0)
-	_thud_stream = _build_book_thud_wav(0.20)
+	_get_book_thud_stream(1.0)
 	_click_stream = _build_dry_click_wav(0.036)
 	_retreat_stream = _build_watcher_retreat_wav(0.24)
 	_lamp_crackle_stream = _build_lamp_crackle_wav(0.075)
@@ -67,7 +68,8 @@ func _exit_tree() -> void:
 		_distant_player.stop()
 		_distant_player.stream = null
 	_ambient_stream = null
-	_thud_stream = null
+	_thud_streams.clear()
+	_postit_foley_streams.clear()
 	_click_stream = null
 	_retreat_stream = null
 	_lamp_crackle_stream = null
@@ -114,8 +116,16 @@ func _get_master_volume_db() -> float:
 	return linear_to_db(_master_volume)
 
 
-func play_book_thud() -> void:
-	_play_sfx(_thud_stream, SFX_VOLUME_DB)
+func play_book_thud(thickness_factor: float = 1.0) -> void:
+	_play_sfx(_get_book_thud_stream(thickness_factor), SFX_VOLUME_DB)
+
+
+func play_postit_foley(action: String) -> void:
+	var clean_action: String = action.strip_edges().to_lower()
+	if not _postit_foley_streams.has(clean_action):
+		_postit_foley_streams[clean_action] = _build_postit_foley_wav(clean_action)
+	var stream: AudioStreamWAV = _postit_foley_streams[clean_action] as AudioStreamWAV
+	_play_sfx(stream, SFX_VOLUME_DB - 4.0)
 
 
 func play_ui_click() -> void:
@@ -270,28 +280,83 @@ func _build_ambient_drone_wav(duration_sec: float) -> AudioStreamWAV:
 	return wav
 
 
-func _build_book_thud_wav(duration_sec: float) -> AudioStreamWAV:
+func _get_book_thud_stream(thickness_factor: float) -> AudioStreamWAV:
+	var bucket: float = roundf(clampf(thickness_factor, 0.5, 3.0) * 10.0) / 10.0
+	if not _thud_streams.has(bucket):
+		_thud_streams[bucket] = _build_book_thud_wav(bucket)
+	return _thud_streams[bucket] as AudioStreamWAV
+
+
+func _build_book_thud_wav(thickness_factor: float) -> AudioStreamWAV:
+	var profile: Dictionary = ProceduralAtmosphereProfile.compute_book_thud_profile(
+		thickness_factor
+	)
+	var decay_sec: float = float(profile["decay_sec"])
+	var base_freq_hz: float = float(profile["base_freq_hz"])
+	var lowpass_hz: float = float(profile["lowpass_hz"])
+	var gain_scale: float = float(profile["gain_scale"])
+	var duration_sec: float = decay_sec * 3.2
 	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 4041
+	rng.seed = 4041 + int(round(thickness_factor * 100.0))
 	var phase: float = 0.0
 	var lowpass: float = 0.0
+	var lowpass_alpha: float = 1.0 - exp(-TAU * lowpass_hz / float(MIX_RATE))
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) / float(MIX_RATE)
+		var progress: float = t / maxf(decay_sec, 0.001)
+		var env: float = exp(-progress)
+		var freq: float = lerpf(
+			base_freq_hz,
+			base_freq_hz * 0.36,
+			clampf(progress * 0.72, 0.0, 1.0)
+		)
+		phase += TAU * freq / float(MIX_RATE)
+
+		var noise_raw: float = rng.randf_range(-1.0, 1.0)
+		lowpass = lerpf(lowpass, noise_raw, lowpass_alpha)
+		var burst_env: float = exp(-progress * 2.6)
+
+		var sample: float = clampf(
+			(sin(phase) * 0.68 * env + lowpass * 0.42 * burst_env) * gain_scale,
+			-0.9,
+			0.9
+		)
+		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
+		pcm.encode_s16(idx * 2, s16)
+
+	return _finalize_oneshot_wav(pcm)
+
+
+func _build_postit_foley_wav(action: String) -> AudioStreamWAV:
+	var profile: Dictionary = ProceduralAtmosphereProfile.compute_postit_foley_profile(action)
+	var duration_sec: float = float(profile["duration_sec"])
+	var band_center_hz: float = float(profile["band_center_hz"])
+	var gain_scale: float = float(profile["gain_scale"])
+	var pitch_sweep: float = float(profile["pitch_sweep"])
+	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7817 if action == "attach" else 9271
+	var lowpass: float = 0.0
+	var filter_alpha: float = 1.0 - exp(-TAU * band_center_hz / float(MIX_RATE))
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
 		var progress: float = t / maxf(duration_sec, 0.001)
-		var env: float = exp(-progress * 8.5)
-		var freq: float = lerpf(118.0, 42.0, clampf(progress * 2.2, 0.0, 1.0))
-		phase += TAU * freq / float(MIX_RATE)
-
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, 0.25)
-		var burst_env: float = exp(-progress * 22.0)
-
-		var sample: float = (sin(phase) * 0.68 * env) + (lowpass * 0.42 * burst_env)
+		lowpass = lerpf(lowpass, noise_raw, filter_alpha)
+		var band_noise: float = noise_raw - lowpass
+		var freq: float = band_center_hz * (1.0 + pitch_sweep * progress)
+		var envelope: float = pow(maxf(sin(PI * progress), 0.0), 0.7)
+		var paper_scrape: float = band_noise * 0.58 + sin(TAU * freq * t) * 0.18
+		var sample: float = clampf(paper_scrape * envelope * gain_scale, -0.9, 0.9)
 		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
 		pcm.encode_s16(idx * 2, s16)
 
