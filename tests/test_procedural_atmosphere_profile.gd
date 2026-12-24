@@ -7,6 +7,8 @@ const FAST_TEX_SIZE: int = 32
 func get_tests() -> Array[Dictionary]:
 	return [
 		{"name": "test_floor_wood_determinism_distinction_quality_and_cache", "callable": Callable(self, "test_floor_wood_determinism_distinction_quality_and_cache")},
+		{"name": "test_floor_wood_default_512_mipmaps_anisotropic_and_normal_scale", "callable": Callable(self, "test_floor_wood_default_512_mipmaps_anisotropic_and_normal_scale")},
+		{"name": "test_floor_wood_bevel_grooves_ao_and_normal_deviations", "callable": Callable(self, "test_floor_wood_bevel_grooves_ao_and_normal_deviations")},
 		{"name": "test_dust_particle_image_falloff_and_material_cache", "callable": Callable(self, "test_dust_particle_image_falloff_and_material_cache")},
 		{"name": "test_shelf_book_jitter_determinism_bounds_and_tilt_guard", "callable": Callable(self, "test_shelf_book_jitter_determinism_bounds_and_tilt_guard")},
 		{"name": "test_book_thud_profile_monotonicity_and_clamps", "callable": Callable(self, "test_book_thud_profile_monotonicity_and_clamps")},
@@ -40,12 +42,14 @@ func test_floor_wood_determinism_distinction_quality_and_cache() -> bool:
 		printerr("  floor_wood deveria gerar mapas distintos de desk_wood e shelf_wood.")
 		return false
 
-	# Verifica madeira escura, fosca (roughness alto) e normais válidas (Z > 0.5)
+	# Verifica madeira escura, contraste real de roughness e normais válidas (Z > 0.5)
 	var albedo: Image = floor_a["albedo"] as Image
 	var rough: Image = floor_a["roughness"] as Image
 	var normal_img: Image = floor_a["normal"] as Image
 	var min_lum: float = 1.0
 	var max_lum: float = 0.0
+	var min_rough: float = 1.0
+	var max_rough: float = 0.0
 	var rough_sum: float = 0.0
 
 	for y: int in range(FAST_TEX_SIZE):
@@ -54,17 +58,20 @@ func test_floor_wood_determinism_distinction_quality_and_cache() -> bool:
 			var lum: float = c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 			min_lum = minf(min_lum, lum)
 			max_lum = maxf(max_lum, lum)
-			rough_sum += rough.get_pixel(x, y).r
+			var r_val: float = rough.get_pixel(x, y).r
+			min_rough = minf(min_rough, r_val)
+			max_rough = maxf(max_rough, r_val)
+			rough_sum += r_val
 			if normal_img.get_pixel(x, y).b <= 0.5:
 				printerr("  Normal inválida em floor_wood (%d,%d)." % [x, y])
 				return false
 
 	var avg_rough: float = rough_sum / float(FAST_TEX_SIZE * FAST_TEX_SIZE)
-	if max_lum - min_lum < 0.02:
+	if max_lum - min_lum < 0.03:
 		printerr("  floor_wood com albedo chapado (delta=%.4f)." % [max_lum - min_lum])
 		return false
-	if avg_rough < 0.78:
-		printerr("  floor_wood deveria ser fosco (avg_rough=%.3f < 0.78)." % avg_rough)
+	if avg_rough < 0.50 or avg_rough > 0.92 or max_rough < 0.94 or min_rough > 0.74:
+		printerr("  Roughness de floor_wood fora da faixa acetinado/fresta (min=%.3f max=%.3f avg=%.3f)." % [min_rough, max_rough, avg_rough])
 		return false
 
 	# Cache, triplanar e clear_cache() na fábrica
@@ -87,6 +94,117 @@ func test_floor_wood_determinism_distinction_quality_and_cache() -> bool:
 	var mat_3: StandardMaterial3D = factory.get_wood_material("floor_wood", FAST_TEX_SIZE)
 	if mat_3 == null or mat_3 == mat_1:
 		printerr("  Após clear_cache(), floor_wood deveria recriar nova instância.")
+		return false
+
+	return true
+
+
+func test_floor_wood_default_512_mipmaps_anisotropic_and_normal_scale() -> bool:
+	var factory: ProceduralMaterialFactory = ProceduralMaterialFactory.new()
+	var floor_default: StandardMaterial3D = factory.get_wood_material("floor_wood")
+	var floor_64: StandardMaterial3D = factory.get_wood_material("floor_wood", 64)
+	var shelf_default: StandardMaterial3D = factory.get_wood_material("shelf_wood")
+
+	if floor_default == null or floor_64 == null or shelf_default == null:
+		printerr("  Fábrica retornou material nulo.")
+		return false
+
+	for tex: Texture2D in [floor_default.albedo_texture, floor_default.roughness_texture, floor_default.normal_texture]:
+		if tex == null:
+			printerr("  Textura PBR ausente no floor_wood padrão.")
+			return false
+		if tex.get_width() != 512 or tex.get_height() != 512:
+			printerr("  floor_wood sem tex_size explícito deveria assar em 512x512, obtido %dx%d." % [tex.get_width(), tex.get_height()])
+			return false
+		if not (tex.has_mipmaps() or (tex.get_image() != null and tex.get_image().has_mipmaps())):
+			printerr("  Textura de floor_wood deveria ter mipmaps ativos (has_mipmaps() == true).")
+			return false
+
+	if floor_default.texture_filter != BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC:
+		printerr("  floor_wood deveria usar TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC.")
+		return false
+
+	if floor_default.normal_scale < 0.85 or floor_default.normal_scale > 1.15:
+		printerr("  normal_scale de floor_wood fora de [0.85, 1.15]: %.3f." % floor_default.normal_scale)
+		return false
+	if floor_default.normal_scale <= shelf_default.normal_scale:
+		printerr("  normal_scale de floor_wood (%.3f) deveria ser maior que shelf_wood (%.3f)." % [floor_default.normal_scale, shelf_default.normal_scale])
+		return false
+	if floor_default.uv1_scale.x <= 0.50:
+		printerr("  uv1_scale de floor_wood deveria aumentar repetição para tábuas estreitas: %s." % str(floor_default.uv1_scale))
+		return false
+
+	if floor_64.albedo_texture.get_width() != 64 or floor_64.albedo_texture.get_height() != 64:
+		printerr("  get_wood_material('floor_wood', 64) deveria respeitar 64x64.")
+		return false
+	if not (floor_64.albedo_texture.has_mipmaps() or (floor_64.albedo_texture.get_image() != null and floor_64.albedo_texture.get_image().has_mipmaps())) or not (floor_64.normal_texture.has_mipmaps() or (floor_64.normal_texture.get_image() != null and floor_64.normal_texture.get_image().has_mipmaps())):
+		printerr("  floor_wood em 64x64 também deveria gerar mipmaps.")
+		return false
+
+	if shelf_default.albedo_texture.get_width() != 256 or shelf_default.albedo_texture.get_height() != 256:
+		printerr("  shelf_wood sem tex_size explícito deveria manter 256x256.")
+		return false
+
+	factory.clear_cache()
+	return true
+
+
+func test_floor_wood_bevel_grooves_ao_and_normal_deviations() -> bool:
+	var test_size: int = 64
+	var maps: Dictionary = ProceduralTextureBakery.bake_wood_maps("floor_wood", 163, test_size)
+	var albedo: Image = maps.get("albedo", null) as Image
+	var rough: Image = maps.get("roughness", null) as Image
+	var normal_img: Image = maps.get("normal", null) as Image
+	if albedo == null or rough == null or normal_img == null:
+		return false
+
+	var min_lum: float = 1.0
+	var max_lum: float = 0.0
+	var min_rough: float = 1.0
+	var max_rough: float = 0.0
+	var max_dev_x: float = 0.0
+	var max_dev_y: float = 0.0
+	var bevel_pixels: int = 0
+	var dark_groove_pixels: int = 0
+	var matte_groove_pixels: int = 0
+	var satin_body_pixels: int = 0
+
+	for y: int in range(test_size):
+		for x: int in range(test_size):
+			var c: Color = albedo.get_pixel(x, y)
+			var lum: float = c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+			min_lum = minf(min_lum, lum)
+			max_lum = maxf(max_lum, lum)
+			if lum < 0.02:
+				dark_groove_pixels += 1
+
+			var r_val: float = rough.get_pixel(x, y).r
+			min_rough = minf(min_rough, r_val)
+			max_rough = maxf(max_rough, r_val)
+			if r_val >= 0.94:
+				matte_groove_pixels += 1
+			elif r_val <= 0.72:
+				satin_body_pixels += 1
+
+			var n_col: Color = normal_img.get_pixel(x, y)
+			if n_col.b <= 0.5:
+				printerr("  Normal com canal Z/B <= 0.5 em (%d,%d): %.4f." % [x, y, n_col.b])
+				return false
+			var dev_x: float = absf(n_col.r - 0.5)
+			var dev_y: float = absf(n_col.g - 0.5)
+			max_dev_x = maxf(max_dev_x, dev_x)
+			max_dev_y = maxf(max_dev_y, dev_y)
+			if dev_x >= 0.12 or dev_y >= 0.12:
+				bevel_pixels += 1
+
+	if dark_groove_pixels == 0 or max_lum - min_lum < 0.04:
+		printerr("  Contraste de frestas escuras/AO insuficiente (dark_px=%d delta_lum=%.4f)." % [dark_groove_pixels, max_lum - min_lum])
+		return false
+	if matte_groove_pixels == 0 or satin_body_pixels == 0 or max_rough - min_rough < 0.25:
+		printerr("  Contraste de roughness entre frestas e tábuas insuficiente (min=%.3f max=%.3f matte=%d satin=%d)." % [min_rough, max_rough, matte_groove_pixels, satin_body_pixels])
+		return false
+	if max_dev_x < 0.15 or max_dev_y < 0.15 or bevel_pixels < 64:
+		printerr("  Chanfro no Normal Map muito fraco (dev_x=%.3f dev_y=%.3f bevel_px=%d)." % [max_dev_x, max_dev_y, bevel_pixels])
 		return false
 
 	return true

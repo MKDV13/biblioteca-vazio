@@ -2,6 +2,7 @@ class_name ProceduralTextureBakery
 extends RefCounted
 
 const DEFAULT_TEX_SIZE: int = 256
+const FLOOR_DEFAULT_TEX_SIZE: int = 512
 const DEFAULT_DUST_TEX_SIZE: int = 32
 const MIN_TEX_SIZE: int = 16
 const MAX_TEX_SIZE: int = 1024
@@ -16,6 +17,10 @@ const COVER_STYLE_MATTE_BOARD: String = "matte_board"
 
 const PAPER_KIND_OPEN_PAGE: String = "open_page"
 const PAPER_KIND_PAGE_EDGES: String = "page_edges"
+
+const FLOOR_PLANK_ROWS: int = 8
+const FLOOR_SEGMENTS_PER_ROW: int = 2
+const FLOOR_ROW_SHIFTS: Array[float] = [0.06, 0.31, 0.15, 0.40, 0.22, 0.47, 0.11, 0.35]
 
 
 static func clamp_tex_size(tex_size: int) -> int:
@@ -52,15 +57,15 @@ static func bake_wood_maps(
 ) -> Dictionary:
 	var safe_size: int = clamp_tex_size(tex_size)
 	var resolved_preset: String = normalize_wood_preset(preset)
-	var is_desk: bool = resolved_preset == WOOD_PRESET_DESK
-	var is_floor: bool = resolved_preset == WOOD_PRESET_FLOOR
+	if resolved_preset == WOOD_PRESET_FLOOR:
+		return _bake_floor_wood_maps(safe_size, seed_val)
 
-	var primary_freq: float = 0.018 if is_desk else (0.020 if is_floor else 0.024)
+	var is_desk: bool = resolved_preset == WOOD_PRESET_DESK
 	var primary_noise: PackedFloat32Array = _sample_seamless_noise(
 		safe_size,
 		seed_val,
 		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
-		primary_freq,
+		0.018 if is_desk else 0.024,
 		4
 	)
 	var fine_noise: PackedFloat32Array = _sample_seamless_noise(
@@ -79,30 +84,12 @@ static func bake_wood_maps(
 	rough_bytes.resize(total_pixels * 4)
 	heights.resize(total_pixels)
 
-	var col_light: Color = Color(0.135, 0.112, 0.095, 1.0)
-	var col_dark: Color = Color(0.068, 0.056, 0.048, 1.0)
-	var rough_polish: float = 0.72
-	var rough_pore: float = 0.94
-	var plank_count: float = 2.0
-	var ring_freq: float = 5.0
-	var seam_width: float = 0.028
-
-	if is_desk:
-		col_light = Color(0.27, 0.175, 0.112, 1.0)
-		col_dark = Color(0.145, 0.085, 0.052, 1.0)
-		rough_polish = 0.36
-		rough_pore = 0.74
-		plank_count = 3.0
-		ring_freq = 6.0
-	elif is_floor:
-		col_light = Color(0.095, 0.078, 0.062, 1.0)
-		col_dark = Color(0.042, 0.035, 0.029, 1.0)
-		rough_polish = 0.80
-		rough_pore = 0.97
-		plank_count = 4.0
-		ring_freq = 4.0
-		seam_width = 0.042
-
+	var col_light: Color = Color(0.27, 0.175, 0.112, 1.0) if is_desk else Color(0.135, 0.112, 0.095, 1.0)
+	var col_dark: Color = Color(0.145, 0.085, 0.052, 1.0) if is_desk else Color(0.068, 0.056, 0.048, 1.0)
+	var rough_polish: float = 0.36 if is_desk else 0.72
+	var rough_pore: float = 0.74 if is_desk else 0.94
+	var plank_count: float = 3.0 if is_desk else 2.0
+	var ring_freq: float = 6.0 if is_desk else 5.0
 	var inv_size: float = 1.0 / float(safe_size)
 
 	for y: int in range(safe_size):
@@ -111,9 +98,8 @@ static func bake_wood_maps(
 		var plank_idx: int = int(floor(plank_coord))
 		var plank_local: float = plank_coord - float(plank_idx)
 		var seam_dist: float = minf(plank_local, 1.0 - plank_local)
-		var seam_mask: float = 1.0 - smoothstep(0.0, seam_width, seam_dist)
+		var seam_mask: float = 1.0 - smoothstep(0.0, 0.028, seam_dist)
 		var plank_tint: float = 0.94 + float((plank_idx * 17 + seed_val) % 7) * 0.02
-		var cross_joint_u: float = fposmod(float(plank_idx) * 0.37 + float(seed_val % 11) * 0.07, 1.0)
 		var row_offset: int = y * safe_size
 
 		for x: int in range(safe_size):
@@ -122,27 +108,17 @@ static func bake_wood_maps(
 			var n_big: float = primary_noise[idx]
 			var n_fine: float = fine_noise[idx]
 
-			var combined_seam: float = seam_mask
-			if is_floor:
-				var du: float = absf(u - cross_joint_u)
-				du = minf(du, 1.0 - du)
-				var cross_mask: float = 1.0 - smoothstep(0.0, 0.018, du)
-				combined_seam = maxf(combined_seam, cross_mask * 0.85)
-
-			# Veios alongados na horizontal + anéis periódicos sem costura em Y
 			var streak_x: int = (x / 4 + plank_idx * 11) % safe_size
 			var streak_sample: float = fine_noise[row_offset + streak_x]
 			var ring_wave: float = sin((v * ring_freq + n_big * 1.45 + streak_sample * 0.22) * TAU) * 0.5 + 0.5
 			var fiber: float = sin((v * 24.0 + u * 2.0 + n_fine * 1.8) * TAU) * 0.5 + 0.5
 			var grain: float = clampf(ring_wave * 0.62 + streak_sample * 0.24 + fiber * 0.14, 0.0, 1.0)
 
-			var seam_depth: float = 0.72 if is_floor else 0.55
-			var height_val: float = clampf(grain * 0.78 + n_fine * 0.22 - combined_seam * seam_depth, 0.0, 1.0)
+			var height_val: float = clampf(grain * 0.78 + n_fine * 0.22 - seam_mask * 0.55, 0.0, 1.0)
 			heights[idx] = height_val
 
 			var base_col: Color = col_dark.lerp(col_light, grain)
-			var seam_darken: float = 0.58 if is_floor else 0.42
-			var shade: float = plank_tint * (1.0 - combined_seam * seam_darken)
+			var shade: float = plank_tint * (1.0 - seam_mask * 0.42)
 			var final_col: Color = Color(
 				clampf(base_col.r * shade, 0.0, 1.0),
 				clampf(base_col.g * shade, 0.0, 1.0),
@@ -151,11 +127,185 @@ static func bake_wood_maps(
 			)
 			_write_rgba8(albedo_bytes, idx, final_col)
 
-			var pore_factor: float = clampf((1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35 + combined_seam * 0.35, 0.0, 1.0)
+			var pore_factor: float = clampf((1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35 + seam_mask * 0.35, 0.0, 1.0)
 			var rough_val: float = clampf(lerpf(rough_polish, rough_pore, pore_factor), 0.15, 0.98)
 			_write_gray_rgba8(rough_bytes, idx, rough_val)
 
-	var normal_strength: float = 2.2 if is_desk else (2.8 if is_floor else 2.5)
+	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.2 if is_desk else 2.5, true)
+
+	return {
+		"albedo": albedo_img,
+		"roughness": rough_img,
+		"normal": normal_img,
+	}
+
+
+static func _bake_floor_wood_maps(safe_size: int, seed_val: int) -> Dictionary:
+	var primary_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		seed_val,
+		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
+		0.022,
+		4
+	)
+	var fine_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		seed_val + 41,
+		FastNoiseLite.TYPE_PERLIN,
+		0.095,
+		3
+	)
+
+	var total_planks: int = FLOOR_PLANK_ROWS * FLOOR_SEGMENTS_PER_ROW
+	var p_tone: PackedFloat32Array = PackedFloat32Array()
+	var p_warm: PackedFloat32Array = PackedFloat32Array()
+	var p_phase_x: PackedInt32Array = PackedInt32Array()
+	var p_phase_y: PackedInt32Array = PackedInt32Array()
+	var p_height_off: PackedFloat32Array = PackedFloat32Array()
+	var p_rough_off: PackedFloat32Array = PackedFloat32Array()
+	var p_ring_scale: PackedFloat32Array = PackedFloat32Array()
+
+	p_tone.resize(total_planks)
+	p_warm.resize(total_planks)
+	p_phase_x.resize(total_planks)
+	p_phase_y.resize(total_planks)
+	p_height_off.resize(total_planks)
+	p_rough_off.resize(total_planks)
+	p_ring_scale.resize(total_planks)
+
+	for pid: int in range(total_planks):
+		p_tone[pid] = lerpf(0.74, 1.26, _plank_hash_unit(pid, 1, seed_val))
+		p_warm[pid] = lerpf(-0.014, 0.014, _plank_hash_unit(pid, 2, seed_val))
+		p_phase_x[pid] = int(_plank_hash_unit(pid, 3, seed_val) * float(safe_size)) % safe_size
+		p_phase_y[pid] = int(_plank_hash_unit(pid, 4, seed_val) * float(safe_size)) % safe_size
+		p_height_off[pid] = lerpf(-0.045, 0.045, _plank_hash_unit(pid, 5, seed_val))
+		p_rough_off[pid] = lerpf(-0.065, 0.065, _plank_hash_unit(pid, 6, seed_val))
+		p_ring_scale[pid] = lerpf(0.85, 1.22, _plank_hash_unit(pid, 7, seed_val))
+
+	var total_pixels: int = safe_size * safe_size
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var rough_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels * 4)
+	heights.resize(total_pixels)
+
+	var plank_px_y: float = float(safe_size) / float(FLOOR_PLANK_ROWS)
+	var plank_px_x: float = float(safe_size) / float(FLOOR_SEGMENTS_PER_ROW)
+	var groove_y: float = minf(0.145, maxf(0.028, 0.55 / plank_px_y))
+	var bevel_y: float = minf(0.30, maxf(0.13, 1.15 / plank_px_y))
+	var ao_y: float = minf(0.36, maxf(0.22, 1.40 / plank_px_y))
+
+	var groove_x: float = minf(0.045, maxf(0.008, 0.55 / plank_px_x))
+	var bevel_x: float = minf(0.095, maxf(0.040, 1.15 / plank_px_x))
+	var ao_x: float = minf(0.125, maxf(0.070, 1.40 / plank_px_x))
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var size_f: float = float(safe_size)
+	var rows_f: float = float(FLOOR_PLANK_ROWS)
+	var segs_f: float = float(FLOOR_SEGMENTS_PER_ROW)
+
+	# Nogueira / carvalho envelhecido escuro (sem cores saturadas)
+	var dark_r: float = 0.040
+	var dark_g: float = 0.028
+	var dark_b: float = 0.020
+	var light_r: float = 0.118
+	var light_g: float = 0.084
+	var light_b: float = 0.056
+	var groove_r: float = 0.007
+	var groove_g: float = 0.005
+	var groove_b: float = 0.004
+
+	for y: int in range(safe_size):
+		var v: float = (float(y) + 0.5) * inv_size
+		var row_coord: float = v * rows_f
+		var row_floor: float = floor(row_coord)
+		var row_idx: int = int(row_floor) % FLOOR_PLANK_ROWS
+		var row_local: float = row_coord - row_floor
+		var dist_y: float = minf(row_local, 1.0 - row_local)
+		var row_shift: float = FLOOR_ROW_SHIFTS[row_idx]
+
+		var profile_y: float = smoothstep(groove_y, bevel_y, dist_y)
+		var groove_mask_y: float = 1.0 - smoothstep(groove_y * 0.70, groove_y * 1.35, dist_y)
+		var ao_mask_y: float = 1.0 - smoothstep(groove_y, ao_y, dist_y)
+
+		var row_y_px: int = int(row_local * size_f * 0.5)
+		var row_base_id: int = row_idx * FLOOR_SEGMENTS_PER_ROW
+		var row_offset: int = y * safe_size
+
+		for x: int in range(safe_size):
+			var idx: int = row_offset + x
+			var u: float = (float(x) + 0.5) * inv_size
+			var seg_coord: float = fposmod(u + row_shift, 1.0) * segs_f
+			var seg_floor: float = floor(seg_coord)
+			var seg_idx: int = int(seg_floor) % FLOOR_SEGMENTS_PER_ROW
+			var seg_local: float = seg_coord - seg_floor
+			var dist_x: float = minf(seg_local, 1.0 - seg_local)
+
+			var profile_x: float = smoothstep(groove_x, bevel_x, dist_x)
+			var groove_mask_x: float = 1.0 - smoothstep(groove_x * 0.70, groove_x * 1.35, dist_x)
+			var ao_mask_x: float = 1.0 - smoothstep(groove_x, ao_x, dist_x)
+
+			var pid: int = row_base_id + seg_idx
+
+			# Amostragem local por tábua: tileável em X/Y e interrompida nas emendas
+			var nx: int = (int(seg_local * size_f * 0.5) + p_phase_x[pid]) % safe_size
+			var ny: int = (row_y_px + p_phase_y[pid]) % safe_size
+			var ny_row: int = ny * safe_size
+			var n_big: float = primary_noise[ny_row + nx]
+			var n_fine: float = fine_noise[ny_row + nx]
+			var streak_x: int = (int(seg_local * size_f * 0.18) + p_phase_x[pid]) % safe_size
+			var streak_sample: float = fine_noise[ny_row + streak_x]
+
+			var ring_wave: float = sin((row_local * 2.4 * p_ring_scale[pid] + n_big * 1.65 + streak_sample * 0.28) * TAU) * 0.5 + 0.5
+			var fiber: float = sin((row_local * 11.0 + seg_local * 1.2 + n_fine * 2.0) * TAU) * 0.5 + 0.5
+			var grain: float = clampf(ring_wave * 0.58 + streak_sample * 0.26 + fiber * 0.16, 0.0, 1.0)
+
+			var bevel_profile: float = profile_y * profile_x
+			var groove_mask: float = maxf(groove_mask_y, groove_mask_x)
+			var ao_mask: float = maxf(ao_mask_y, ao_mask_x)
+
+			var plank_surface: float = clampf(
+				0.80 + p_height_off[pid] + (grain - 0.5) * 0.13 + (n_fine - 0.5) * 0.05,
+				0.55,
+				0.98
+			)
+			heights[idx] = clampf(lerpf(0.02, plank_surface, bevel_profile), 0.0, 1.0)
+
+			var tone: float = p_tone[pid]
+			var warm: float = p_warm[pid]
+			var r: float = clampf(lerpf(dark_r, light_r, grain) * tone + warm, 0.0, 1.0)
+			var g: float = clampf(lerpf(dark_g, light_g, grain) * tone + warm * 0.55, 0.0, 1.0)
+			var b: float = clampf(lerpf(dark_b, light_b, grain) * tone - warm * 0.25, 0.0, 1.0)
+
+			var ao_factor: float = 1.0 - ao_mask * 0.52
+			var g_mix: float = groove_mask * 0.92
+			r = lerpf(r * ao_factor, groove_r, g_mix)
+			g = lerpf(g * ao_factor, groove_g, g_mix)
+			b = lerpf(b * ao_factor, groove_b, g_mix)
+
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(round(r * 255.0)), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(round(g * 255.0)), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(round(b * 255.0)), 0, 255)
+			albedo_bytes[off + 3] = 255
+
+			var pore: float = (1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35
+			var body_rough: float = clampf(lerpf(0.50, 0.70, pore) + p_rough_off[pid], 0.48, 0.74)
+			var rough_val: float = clampf(
+				lerpf(body_rough, 0.98, clampf(ao_mask * 0.42 + groove_mask * 0.96, 0.0, 1.0)),
+				0.48,
+				0.99
+			)
+			var rough_byte: int = clampi(int(round(rough_val * 255.0)), 0, 255)
+			rough_bytes[off] = rough_byte
+			rough_bytes[off + 1] = rough_byte
+			rough_bytes[off + 2] = rough_byte
+			rough_bytes[off + 3] = 255
+
+	var normal_strength: float = 4.2 + (size_f / 256.0) * 1.8
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
@@ -165,6 +315,13 @@ static func bake_wood_maps(
 		"roughness": rough_img,
 		"normal": normal_img,
 	}
+
+
+static func _plank_hash_unit(plank_id: int, salt: int, seed_val: int) -> float:
+	var h: int = (2166136261 ^ (plank_id * 374761393) ^ (salt * 668265263) ^ (seed_val * 1274126177)) & 0x7FFFFFFF
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
+	h = (h ^ (h >> 16)) & 0x7FFFFFFF
+	return float(posmod(h, 100000)) / 99999.0
 
 
 static func bake_dust_particle_image(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> Image:
@@ -242,14 +399,12 @@ static func bake_book_cover_maps(
 			var rough_val: float = 0.85
 
 			if resolved_style == COVER_STYLE_LEATHER:
-				# Granulado celular de couro com leve polimento nos cumes e desgaste suave
 				var pebble: float = clampf(1.0 - n_det, 0.0, 1.0)
 				height_val = clampf(pebble * 0.72 + n_macro * 0.28, 0.0, 1.0)
 				var wear: float = smoothstep(0.60, 0.92, n_macro)
 				shade_mul = 0.80 + height_val * 0.30 + wear * 0.08
 				rough_val = clampf(lerpf(0.84, 0.46, pebble * 0.7 + wear * 0.3), 0.35, 0.94)
 			elif resolved_style == COVER_STYLE_LINEN:
-				# Trama cruzada fina de tecido encadernado
 				var warp: float = sin(u * thread_cycles * TAU) * 0.5 + 0.5
 				var weft: float = sin(v * thread_cycles * TAU) * 0.5 + 0.5
 				var checker: float = 1.0 if ((x / 2 + y / 2) % 2 == 0) else 0.0
@@ -258,7 +413,6 @@ static func bake_book_cover_maps(
 				shade_mul = 0.84 + height_val * 0.26
 				rough_val = clampf(lerpf(0.95, 0.74, height_val * 0.65 + n_macro * 0.35), 0.65, 0.98)
 			else:
-				# Papelão / cartonagem fosca com fibra leve
 				var fiber_streak: float = sin((u * 14.0 + v * 6.0 + n_det * 2.2) * TAU) * 0.5 + 0.5
 				height_val = clampf(n_det * 0.55 + n_macro * 0.30 + fiber_streak * 0.15, 0.0, 1.0)
 				shade_mul = 0.86 + height_val * 0.22
@@ -338,7 +492,6 @@ static func bake_paper_maps(
 			var n_grain: float = grain_noise[idx]
 
 			if is_edges:
-				# Micro-estrias horizontais simulando corte de folhas empilhadas
 				var stripe_primary: float = sin((v * leaf_stripes + row_leaf_jitter) * TAU) * 0.5 + 0.5
 				var stripe_secondary: float = sin((v * leaf_stripes * 2.0 + n_macro * 0.4) * TAU) * 0.5 + 0.5
 				var height_val: float = clampf(stripe_primary * 0.62 + stripe_secondary * 0.20 + n_grain * 0.18, 0.0, 1.0)
@@ -349,7 +502,6 @@ static func bake_paper_maps(
 				var rough_val: float = clampf(lerpf(0.96, 0.76, height_val), 0.70, 0.98)
 				_write_gray_rgba8(rough_bytes, idx, rough_val)
 			else:
-				# Papel quente com grão sutil e borda levemente envelhecida
 				var edge_dist: float = minf(minf(u, 1.0 - u), minf(v, 1.0 - v))
 				var border_age: float = 1.0 - smoothstep(0.0, 0.16, edge_dist)
 				var stain: float = clampf(border_age * 0.65 + (1.0 - n_macro) * 0.25 + (1.0 - n_grain) * 0.10, 0.0, 1.0)
@@ -412,7 +564,6 @@ static func bake_brushed_metal_maps(
 
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
-			# Amostragem comprimida em X produz riscos horizontais direcionais contínuos
 			var stretched_x: int = (x / 6) % safe_size
 			var streak: float = base_noise[row_offset + stretched_x]
 			var micro: float = fine_noise[idx]
