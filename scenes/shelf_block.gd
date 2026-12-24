@@ -24,6 +24,10 @@ const BOOK_HOVER_PULL_Z: float = 0.055
 const BOOK_HOVER_LIFT_Y: float = 0.032
 const BOOK_HOVER_TWEEN_SEC: float = 0.12
 
+const BOOK_NUDGE_MIN_METERS: float = 0.025
+const BOOK_NUDGE_MAX_METERS: float = 0.04
+const BOOK_NUDGE_TWEEN_SEC: float = 0.42
+
 const BOOK_FALL_TIP_SEC: float = 0.14
 const BOOK_FALL_DROP_SEC: float = 0.30
 
@@ -200,6 +204,69 @@ func get_fall_candidate_indices() -> Array[int]:
 	return candidates
 
 
+func get_nudge_candidates() -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for idx: int in range(_book_entries.size()):
+		var entry: Dictionary = _book_entries[idx]
+		if bool(entry.get("carried", false)) or bool(entry.get("fallen", false)):
+			continue
+		if bool(entry.get("nudged", false)) or idx == _hovered_book_index:
+			continue
+
+		var body_variant: Variant = entry.get("body", null)
+		if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
+			continue
+		var body: StaticBody3D = body_variant as StaticBody3D
+		if not body.visible or get_book_group(idx) == null or get_book_item(idx) == null:
+			continue
+		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+		if not is_equal_approx(body.position.z, base_pos.z):
+			continue
+
+		candidates.append({
+			"key": get_book_nudge_key(idx),
+			"world_pos": body.global_position,
+			"item_index": idx,
+			"level": int(entry.get("level", 0)),
+		})
+	return candidates
+
+
+func get_book_nudge_key(book_index: int) -> String:
+	if book_index < 0 or book_index >= _book_entries.size():
+		return ""
+	var shelf_id: String = projection.shelf_id if projection != null else name
+	return "%s:%d:%d" % [shelf_id, get_instance_id(), book_index]
+
+
+func nudge_book(book_index: int, distance: float) -> bool:
+	if book_index < 0 or book_index >= _book_entries.size():
+		return false
+	var entry: Dictionary = _book_entries[book_index]
+	if bool(entry.get("carried", false)) or bool(entry.get("fallen", false)):
+		return false
+	if bool(entry.get("nudged", false)):
+		return false
+
+	var body_variant: Variant = entry.get("body", null)
+	if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
+		return false
+
+	var body: StaticBody3D = body_variant as StaticBody3D
+	var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
+	var offset: float = clampf(distance, BOOK_NUDGE_MIN_METERS, BOOK_NUDGE_MAX_METERS)
+	_kill_book_tween(entry)
+	entry["nudged"] = true
+	entry["nudge_offset"] = offset
+
+	var tween: Tween = create_tween()
+	tween.set_trans(Tween.TRANS_SINE)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(body, "position:z", base_pos.z - offset, BOOK_NUDGE_TWEEN_SEC)
+	entry["tween"] = tween
+	return true
+
+
 func drop_book(book_index: int, on_impact: Callable = Callable()) -> bool:
 	if book_index < 0 or book_index >= _book_entries.size():
 		return false
@@ -217,6 +284,8 @@ func drop_book(book_index: int, on_impact: Callable = Callable()) -> bool:
 
 	_kill_book_tween(entry)
 	entry["fallen"] = true
+	entry["nudged"] = false
+	entry["nudge_offset"] = 0.0
 
 	var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
 	var book_size: Vector3 = entry.get("size", Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)) as Vector3
@@ -268,6 +337,8 @@ func restore_fallen_book(book_index: int) -> void:
 		return
 	var entry: Dictionary = _book_entries[book_index]
 	entry["fallen"] = false
+	entry["nudged"] = false
+	entry["nudge_offset"] = 0.0
 	_kill_book_tween(entry)
 	var body_variant: Variant = entry.get("body", null)
 	if body_variant is StaticBody3D and is_instance_valid(body_variant):
@@ -316,6 +387,8 @@ func set_book_carried(book_index: int, carried: bool) -> void:
 	var entry: Dictionary = _book_entries[book_index]
 	entry["carried"] = carried
 	entry["fallen"] = false
+	entry["nudged"] = false
+	entry["nudge_offset"] = 0.0
 
 	if carried and _hovered_book_index == book_index:
 		_hovered_book_index = -1
@@ -432,7 +505,10 @@ func _apply_book_hover_state(book_index: int, enabled: bool) -> void:
 		tween.tween_property(body, "position:y", target_y, BOOK_HOVER_TWEEN_SEC)
 	else:
 		var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
-		var target_z: float = base_pos.z - BOOK_HOVER_PULL_Z if enabled else base_pos.z
+		var nudge_offset: float = float(entry.get("nudge_offset", 0.0))
+		var target_z: float = base_pos.z - nudge_offset
+		if enabled:
+			target_z -= BOOK_HOVER_PULL_Z
 		tween.tween_property(body, "position:z", target_z, BOOK_HOVER_TWEEN_SEC)
 	entry["tween"] = tween
 
@@ -724,6 +800,8 @@ func _spawn_book_node(
 		"tween": null,
 		"carried": false,
 		"fallen": false,
+		"nudged": false,
+		"nudge_offset": 0.0,
 		"postit_nodes": [],
 	})
 

@@ -84,6 +84,15 @@ var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
+var _shade_material: StandardMaterial3D = null
+var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
+var _bulb_base_albedo: Color = BULB_BASE_COLOR
+var _bulb_base_emission_enabled: bool = false
+var _bulb_base_emission: Color = Color.BLACK
+var _bulb_base_emission_energy: float = 1.0
+var _shade_base_emission_enabled: bool = false
+var _shade_base_emission: Color = Color.BLACK
+var _shade_base_emission_energy: float = 1.0
 
 var _view_mode: String = "none"
 var _current_filter_tag: String = ""
@@ -102,9 +111,12 @@ var _target_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 
-var _elapsed_sec: float = 0.0
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _scheduler: AtmosphereScheduler = AtmosphereScheduler.new()
+var _lamp_flicker_active: bool = false
+var _lamp_flicker_elapsed: float = 0.0
+var _lamp_flicker_duration: float = 0.0
+var _lamp_flicker_seed: int = 0
 var _active_watcher: ShelfWatcher = null
 var _audio_player: VoidAudioPlayer = null
 var _atmosphere_overlay: AtmosphereOverlay = null
@@ -215,8 +227,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	_elapsed_sec += delta
-	_update_lamp_flicker()
+	_update_lamp_flicker(delta)
 
 	if _camera_pivot != null:
 		var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
@@ -277,23 +288,76 @@ func _physics_process(_delta: float) -> void:
 		_update_hover_at(_get_viewport_center())
 
 
-func _update_lamp_flicker() -> void:
+func _update_lamp_flicker(delta: float) -> void:
+	if not _lamp_flicker_active:
+		return
+	if not _scheduler.is_enabled() or _is_modal_open():
+		_restore_lamp_flicker()
+		return
+
+	_lamp_flicker_elapsed += delta
+	if _lamp_flicker_elapsed >= _lamp_flicker_duration:
+		_restore_lamp_flicker()
+		return
+
+	var factor: float = AtmosphereEventFx.sample_lamp_flicker(
+		_lamp_flicker_elapsed,
+		_lamp_flicker_duration,
+		_lamp_flicker_seed
+	)
+	_apply_lamp_flicker_factor(maxf(factor, AtmosphereEventFx.FLICKER_MIN_FACTOR))
+
+
+func _start_lamp_flicker(sound_enabled: bool) -> void:
 	if _desk_light == null:
 		return
-	var next_energy: float = AtmosphereScheduler.compute_lamp_flicker(_elapsed_sec, WARM_LAMP_BASE_ENERGY)
-	_desk_light.light_energy = next_energy
+	_restore_lamp_flicker()
+	_lamp_flicker_duration = AtmosphereEventFx.pick_lamp_flicker_duration(_scheduler.get_rng())
+	_lamp_flicker_seed = _scheduler.pick_next_seed()
+	_lamp_flicker_elapsed = 0.0
+	_lamp_flicker_active = true
+	if sound_enabled and _audio_player != null:
+		_audio_player.play_lamp_flicker()
+
+
+func _apply_lamp_flicker_factor(factor: float) -> void:
+	if _desk_light != null:
+		_desk_light.light_energy = _lamp_base_energy * factor
 	if _bulb_material != null:
-		var ratio: float = clampf(next_energy / maxf(WARM_LAMP_BASE_ENERGY, 0.01), 0.78, 1.08)
 		_bulb_material.albedo_color = Color(
-			clampf(BULB_BASE_COLOR.r * ratio, 0.0, 1.0),
-			clampf(BULB_BASE_COLOR.g * ratio, 0.0, 1.0),
-			clampf(BULB_BASE_COLOR.b * ratio, 0.0, 1.0),
-			1.0
+			_bulb_base_albedo.r * factor,
+			_bulb_base_albedo.g * factor,
+			_bulb_base_albedo.b * factor,
+			_bulb_base_albedo.a
 		)
+		if _bulb_base_emission_enabled:
+			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * factor
+	if _shade_material != null and _shade_base_emission_enabled:
+		_shade_material.emission_energy_multiplier = _shade_base_emission_energy * factor
+
+
+func _restore_lamp_flicker() -> void:
+	_lamp_flicker_active = false
+	_lamp_flicker_elapsed = 0.0
+	_lamp_flicker_duration = 0.0
+	_lamp_flicker_seed = 0
+	if _desk_light != null:
+		_desk_light.light_energy = _lamp_base_energy
+	if _bulb_material != null:
+		_bulb_material.albedo_color = _bulb_base_albedo
+		_bulb_material.emission_enabled = _bulb_base_emission_enabled
+		_bulb_material.emission = _bulb_base_emission
+		_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy
+	if _shade_material != null:
+		_shade_material.emission_enabled = _shade_base_emission_enabled
+		_shade_material.emission = _shade_base_emission
+		_shade_material.emission_energy_multiplier = _shade_base_emission_energy
 
 
 func _update_temporal_events(delta: float) -> void:
 	var modal_open: bool = _is_modal_open()
+	if modal_open or not _scheduler.is_enabled():
+		_restore_lamp_flicker()
 	if _atmosphere_overlay != null:
 		_atmosphere_overlay.set_intensity_scale(0.35 if modal_open else 1.0)
 
@@ -321,16 +385,102 @@ func _update_temporal_events(delta: float) -> void:
 		return
 
 	var has_fall_candidates: bool = _has_any_fall_candidate()
-	var event_kind: String = _scheduler.step(
-		delta,
-		_active_shelves.size(),
-		has_fall_candidates,
-		modal_open
-	)
+	var sound_enabled: bool = _audio_player != null and not _audio_player.is_muted()
+	var has_shelves: bool = _has_live_shelves()
+	var nudge_candidates: Array[Dictionary] = _collect_nudge_candidates()
+	var has_nudge_candidate: bool = _has_out_of_view_nudge_candidate(nudge_candidates)
+	var context: Dictionary = {
+		"events_enabled": _scheduler.is_enabled(),
+		"sound_enabled": sound_enabled,
+		"modal_open": modal_open,
+		"has_shelves": has_shelves,
+		"has_fall_candidates": has_fall_candidates,
+		"has_nudge_candidate": has_nudge_candidate,
+	}
+	var event_kind: String = _scheduler.step_contextual(delta, context)
 	if event_kind == AtmosphereScheduler.EVENT_BOOK_FALL:
 		_trigger_book_fall_event()
 	elif event_kind == AtmosphereScheduler.EVENT_SHELF_WATCHER:
 		_trigger_shelf_watcher_event()
+	elif event_kind == AtmosphereScheduler.EVENT_LAMP_FLICKER:
+		_start_lamp_flicker(sound_enabled)
+	elif event_kind == AtmosphereScheduler.EVENT_DISTANT_SOUND:
+		_trigger_distant_sound_event()
+	elif event_kind == AtmosphereScheduler.EVENT_BOOK_NUDGE:
+		_trigger_book_nudge_event()
+
+
+func _has_live_shelves() -> bool:
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf):
+			return true
+	return false
+
+
+func _collect_nudge_candidates() -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for shelf_index: int in range(_active_shelves.size()):
+		var shelf: ShelfBlock = _active_shelves[shelf_index]
+		if not is_instance_valid(shelf):
+			continue
+		for candidate: Dictionary in shelf.get_nudge_candidates():
+			candidate["shelf_index"] = shelf_index
+			candidates.append(candidate)
+	return candidates
+
+
+func _get_carried_nudge_key() -> String:
+	if not _book_anim_state.has_active_book() or _carried_shelf == null:
+		return ""
+	if not is_instance_valid(_carried_shelf) or _carried_slot_index < 0:
+		return ""
+	return _carried_shelf.get_book_nudge_key(_carried_slot_index)
+
+
+func _has_out_of_view_nudge_candidate(candidates: Array[Dictionary]) -> bool:
+	if _camera == null or candidates.is_empty():
+		return false
+	var picked: Dictionary = AtmosphereEventFx.pick_out_of_view_book(
+		candidates,
+		_camera.global_position,
+		-_camera.global_transform.basis.z,
+		_get_carried_nudge_key()
+	)
+	return not picked.is_empty()
+
+
+func _trigger_distant_sound_event() -> void:
+	if _audio_player == null or _audio_player.is_muted():
+		return
+	var cue: Dictionary = AtmosphereEventFx.pick_distant_sound_cue(_scheduler.get_rng())
+	_audio_player.play_distant_sound_cue(cue)
+
+
+func _trigger_book_nudge_event() -> void:
+	if _camera == null:
+		return
+	var candidates: Array[Dictionary] = _collect_nudge_candidates()
+	var chosen: Dictionary = AtmosphereEventFx.pick_out_of_view_book(
+		candidates,
+		_camera.global_position,
+		-_camera.global_transform.basis.z,
+		_get_carried_nudge_key(),
+		AtmosphereEventFx.DEFAULT_NUDGE_MAX_DOT,
+		_scheduler.get_rng()
+	)
+	if chosen.is_empty():
+		return
+
+	var shelf_index: int = int(chosen.get("shelf_index", -1))
+	var book_index: int = int(chosen.get("item_index", -1))
+	if shelf_index < 0 or shelf_index >= _active_shelves.size():
+		return
+	var shelf: ShelfBlock = _active_shelves[shelf_index]
+	if is_instance_valid(shelf):
+		shelf.nudge_book(book_index, _event_rng.randf_range(
+			ShelfBlock.BOOK_NUDGE_MIN_METERS,
+			ShelfBlock.BOOK_NUDGE_MAX_METERS
+		))
 
 
 func _has_any_fall_candidate() -> bool:
@@ -575,6 +725,10 @@ func _build_desk_and_warm_light() -> void:
 	var shade_mat: StandardMaterial3D = StandardMaterial3D.new()
 	shade_mat.albedo_color = Color(0.15, 0.19, 0.14, 1.0)
 	shade_mat.roughness = 0.74
+	_shade_material = shade_mat
+	_shade_base_emission_enabled = shade_mat.emission_enabled
+	_shade_base_emission = shade_mat.emission
+	_shade_base_emission_energy = shade_mat.emission_energy_multiplier
 
 	_add_box_primitive(desk_root, "DeskTop", Vector3(2.2, 0.08, 1.05), Vector3(0.0, 0.78, 0.0), _desk_top_material)
 
@@ -618,6 +772,10 @@ func _build_desk_and_warm_light() -> void:
 	_bulb_material = StandardMaterial3D.new()
 	_bulb_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_bulb_material.albedo_color = BULB_BASE_COLOR
+	_bulb_base_albedo = _bulb_material.albedo_color
+	_bulb_base_emission_enabled = _bulb_material.emission_enabled
+	_bulb_base_emission = _bulb_material.emission
+	_bulb_base_emission_energy = _bulb_material.emission_energy_multiplier
 	bulb_node.material_override = _bulb_material
 	bulb_node.position = Vector3(lamp_x - 0.04, 1.245, lamp_z)
 	desk_root.add_child(bulb_node)
@@ -631,6 +789,7 @@ func _build_desk_and_warm_light() -> void:
 	_desk_light.omni_range = 10.6
 	_desk_light.omni_attenuation = 1.60
 	_desk_light.shadow_enabled = false
+	_lamp_base_energy = _desk_light.light_energy
 	desk_root.add_child(_desk_light)
 
 	_build_postit_pads(desk_root)
@@ -876,6 +1035,7 @@ func _on_events_toggle_requested() -> void:
 	_scheduler.set_enabled(next_state)
 	if not next_state:
 		_clear_active_watcher()
+		_restore_lamp_flicker()
 	if _hud != null:
 		_hud.set_events_enabled(next_state)
 	if _audio_player != null:
@@ -963,6 +1123,7 @@ func _on_open_import_requested() -> void:
 	_left_pressing = false
 	_clear_hover_highlight(true)
 	_reset_walk_state()
+	_restore_lamp_flicker()
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_import_panel.open_dialog()
@@ -1263,6 +1424,7 @@ func _open_current_book_in_reader_2d() -> void:
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_open_shelf_id = _carried_projection.shelf_id
+	_restore_lamp_flicker()
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
 
 
@@ -1343,10 +1505,12 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_open_shelf_id = projection.shelf_id
+	_restore_lamp_flicker()
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
 
 
 func _on_reader_closed() -> void:
+	_restore_lamp_flicker()
 	_open_shelf_id = ""
 	_is_looking = false
 	_left_pressing = false
