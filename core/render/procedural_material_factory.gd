@@ -101,6 +101,9 @@ func get_wood_material(
 		mat.uv1_world_triplanar = true
 		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	else:
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = false
 
 	_material_cache[cache_key] = mat
 	return mat
@@ -141,6 +144,8 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 		safe_size
 	)
 	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.32, 0.78, false)
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
 	_material_cache[cache_key] = mat
 	return mat
 

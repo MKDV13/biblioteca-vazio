@@ -70,6 +70,9 @@ func _initialize() -> void:
 	var atmo_prof_suite: TestProceduralAtmosphereProfile = TestProceduralAtmosphereProfile.new()
 	_run_suite("TestProceduralAtmosphereProfile", atmo_prof_suite.get_tests())
 
+	var mesh_bakery_suite: TestProceduralMeshBakery = TestProceduralMeshBakery.new()
+	_run_suite("TestProceduralMeshBakery", mesh_bakery_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

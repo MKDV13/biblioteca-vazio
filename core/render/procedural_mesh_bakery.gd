@@ -1,0 +1,749 @@
+class_name ProceduralMeshBakery
+extends RefCounted
+
+const UV_WORLD_SCALE: float = 1.15
+const DESK_PLANK_GAP: float = 0.003
+const DESK_MIN_PLANKS: int = 4
+const DESK_MAX_PLANKS: int = 8
+const SHELF_MAX_BOARDS: int = 8
+const LAMP_MIN_SEGMENTS: int = 10
+const LAMP_MAX_SEGMENTS: int = 20
+
+
+static func get_triangle_count(mesh: ArrayMesh) -> int:
+	if mesh == null or mesh.get_surface_count() <= 0:
+		return 0
+	var total: int = 0
+	for surf_idx: int in range(mesh.get_surface_count()):
+		var arrays: Array = mesh.surface_get_arrays(surf_idx)
+		if arrays.size() <= Mesh.ARRAY_INDEX:
+			continue
+		var indices_var: Variant = arrays[Mesh.ARRAY_INDEX]
+		if indices_var is PackedInt32Array and not (indices_var as PackedInt32Array).is_empty():
+			total += (indices_var as PackedInt32Array).size() / 3
+		else:
+			var verts_var: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if verts_var is PackedVector3Array:
+				total += (verts_var as PackedVector3Array).size() / 3
+	return total
+
+
+static func build_desk_wood_mesh(
+	top_size: Vector3,
+	leg_height: float,
+	leg_thickness: float = 0.075,
+	apron_height: float = 0.085,
+	plank_count: int = 6,
+	seed_val: int = 501
+) -> ArrayMesh:
+	var safe_top_w: float = maxf(top_size.x, 0.30)
+	var safe_top_h: float = maxf(top_size.y, 0.020)
+	var safe_top_d: float = maxf(top_size.z, 0.25)
+	var safe_leg_h: float = maxf(leg_height, 0.15)
+	var safe_leg_t: float = clampf(leg_thickness, 0.025, minf(safe_top_w, safe_top_d) * 0.22)
+	var safe_apron_h: float = clampf(apron_height, 0.020, safe_leg_h * 0.55)
+	var safe_planks: int = clampi(plank_count, DESK_MIN_PLANKS, DESK_MAX_PLANKS)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var top_y_max: float = safe_leg_h + safe_top_h
+	var plank_gap: float = minf(DESK_PLANK_GAP, safe_top_d * 0.02)
+	var total_gaps: float = plank_gap * float(safe_planks - 1)
+	var plank_depth: float = (safe_top_d - total_gaps) / float(safe_planks)
+	var plank_bevel: float = minf(0.0045, minf(safe_top_h * 0.22, plank_depth * 0.18))
+
+	# 1. Tábuas longitudinais do tampo (face superior exatamente em y = leg_height + top_size.y)
+	var z_cursor: float = -safe_top_d * 0.5
+	for p_idx: int in range(safe_planks):
+		var z_center: float = z_cursor + plank_depth * 0.5
+		z_cursor += plank_depth + plank_gap
+
+		var plank_shade: float = lerpf(0.94, 1.0, _hash_unit(p_idx, 1, seed_val))
+		var top_ao: float = plank_shade
+		var bottom_ao: float = 0.56 * plank_shade
+		var seam_ao: float = 0.50 * plank_shade
+		var is_outer_neg_z: bool = (p_idx == 0)
+		var is_outer_pos_z: bool = (p_idx == safe_planks - 1)
+
+		var ao_cfg: Dictionary = {
+			"top": top_ao,
+			"bottom": bottom_ao,
+			"left": 0.90 * plank_shade,
+			"right": 0.90 * plank_shade,
+			"front": (0.92 * plank_shade) if is_outer_neg_z else seam_ao,
+			"back": (0.92 * plank_shade) if is_outer_pos_z else seam_ao,
+			"bevel_top": 0.88 * plank_shade,
+			"bevel_bottom": 0.48 * plank_shade,
+		}
+		_add_beveled_box(
+			st,
+			Vector3(0.0, safe_leg_h + safe_top_h * 0.5, z_center),
+			Vector3(safe_top_w, safe_top_h, plank_depth),
+			plank_bevel,
+			0,
+			ao_cfg
+		)
+
+	# 2. Sub-placa escura rebaixada fechando o fundo das frestas (evita vazamento de luz)
+	var sub_h: float = minf(safe_top_h * 0.42, 0.014)
+	var sub_y_center: float = safe_leg_h + sub_h * 0.5 + 0.001
+	_add_simple_box(
+		st,
+		Vector3(0.0, sub_y_center, 0.0),
+		Vector3(safe_top_w - plank_bevel * 2.5, sub_h, safe_top_d - plank_bevel * 2.5),
+		0,
+		0.36,
+		0.38
+	)
+
+	# 3. Quatro pés chanfrados (base em y = 0.0, topo em y = safe_leg_h)
+	var inset_x: float = minf(0.075, safe_top_w * 0.12)
+	var inset_z: float = minf(0.065, safe_top_d * 0.14)
+	var leg_x: float = maxf(safe_top_w * 0.5 - inset_x - safe_leg_t * 0.5, safe_leg_t * 0.6)
+	var leg_z: float = maxf(safe_top_d * 0.5 - inset_z - safe_leg_t * 0.5, safe_leg_t * 0.6)
+	var leg_bevel: float = minf(0.005, safe_leg_t * 0.16)
+	var leg_ao: Dictionary = {
+		"top": 0.44,
+		"bottom": 0.46,
+		"left": 0.82,
+		"right": 0.82,
+		"front": 0.84,
+		"back": 0.80,
+		"bevel_top": 0.48,
+		"bevel_bottom": 0.48,
+		"grad_bottom": 0.50,
+		"grad_top": 0.52,
+		"grad_mid": 0.90,
+	}
+	var leg_positions: Array[Vector3] = [
+		Vector3(-leg_x, safe_leg_h * 0.5, -leg_z),
+		Vector3(leg_x, safe_leg_h * 0.5, -leg_z),
+		Vector3(-leg_x, safe_leg_h * 0.5, leg_z),
+		Vector3(leg_x, safe_leg_h * 0.5, leg_z),
+	]
+	for leg_pos: Vector3 in leg_positions:
+		_add_beveled_box(
+			st,
+			leg_pos,
+			Vector3(safe_leg_t, safe_leg_h, safe_leg_t),
+			leg_bevel,
+			1,
+			leg_ao
+		)
+
+	# 4. Saia / travessas (apron) sob o tampo ligando os 4 pés
+	var apron_thick: float = clampf(safe_leg_t * 0.38, 0.016, 0.032)
+	var apron_y: float = safe_leg_h - safe_apron_h * 0.5
+	var apron_bevel: float = minf(0.0035, apron_thick * 0.22)
+	var apron_span_x: float = maxf(leg_x * 2.0 - safe_leg_t * 0.85, 0.05)
+	var apron_span_z: float = maxf(leg_z * 2.0 - safe_leg_t * 0.85, 0.05)
+
+	var apron_ao: Dictionary = {
+		"top": 0.40,
+		"bottom": 0.62,
+		"left": 0.50,
+		"right": 0.50,
+		"front": 0.72,
+		"back": 0.64,
+		"bevel_top": 0.44,
+		"bevel_bottom": 0.68,
+	}
+	_add_beveled_box(st, Vector3(0.0, apron_y, -leg_z), Vector3(apron_span_x, safe_apron_h, apron_thick), apron_bevel, 0, apron_ao)
+	_add_beveled_box(st, Vector3(0.0, apron_y, leg_z), Vector3(apron_span_x, safe_apron_h, apron_thick), apron_bevel, 0, apron_ao)
+	_add_beveled_box(st, Vector3(-leg_x, apron_y, 0.0), Vector3(apron_thick, safe_apron_h, apron_span_z), apron_bevel, 2, apron_ao)
+	_add_beveled_box(st, Vector3(leg_x, apron_y, 0.0), Vector3(apron_thick, safe_apron_h, apron_span_z), apron_bevel, 2, apron_ao)
+
+	# Garantia de AABB exata no topo (top_y_max já coincide com a face superior das tábuas)
+	var _unused_top_check: float = top_y_max
+	return _finalize_surface(st)
+
+
+static func build_shelf_wood_mesh(
+	width: float,
+	height: float,
+	depth: float,
+	shelf_y_positions: PackedFloat32Array,
+	board_thickness: float = 0.032,
+	side_thickness: float = 0.036,
+	back_thickness: float = 0.016,
+	bevel: float = 0.004
+) -> ArrayMesh:
+	var safe_w: float = maxf(width, 0.35)
+	var safe_h: float = maxf(height, 0.45)
+	var safe_d: float = maxf(depth, 0.16)
+	var safe_board_t: float = clampf(board_thickness, 0.012, safe_h * 0.12)
+	var safe_side_t: float = clampf(side_thickness, 0.014, safe_w * 0.15)
+	var safe_back_t: float = clampf(back_thickness, 0.008, safe_d * 0.20)
+	var safe_bevel: float = clampf(bevel, 0.001, minf(safe_board_t, safe_side_t) * 0.25)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var inner_w: float = maxf(safe_w - safe_side_t * 2.0, 0.08)
+	var inner_d: float = maxf(safe_d - safe_back_t, 0.08)
+	var base_h: float = maxf(safe_board_t * 1.45, 0.044)
+	var top_h: float = maxf(safe_board_t * 1.25, 0.038)
+	var side_h: float = maxf(safe_h - base_h - top_h, 0.08)
+	var side_center_y: float = base_h + side_h * 0.5
+	var side_x: float = safe_w * 0.5 - safe_side_t * 0.5
+
+	# 1. Base / rodapé (y = 0.0 .. base_h)
+	var base_ao: Dictionary = {
+		"top": 0.78,
+		"bottom": 0.40,
+		"left": 0.72,
+		"right": 0.72,
+		"front": 0.92,
+		"back": 0.48,
+		"bevel_top": 0.86,
+		"bevel_bottom": 0.44,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(0.0, base_h * 0.5, 0.0),
+		Vector3(safe_w, base_h, safe_d),
+		safe_bevel,
+		0,
+		base_ao
+	)
+
+	# 2. Tampo superior / cornija discreta (y = safe_h - top_h .. safe_h)
+	var top_ao: Dictionary = {
+		"top": 0.94,
+		"bottom": 0.46,
+		"left": 0.84,
+		"right": 0.84,
+		"front": 0.98,
+		"back": 0.50,
+		"bevel_top": 0.98,
+		"bevel_bottom": 0.52,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(0.0, safe_h - top_h * 0.5, 0.0),
+		Vector3(safe_w, top_h, safe_d),
+		safe_bevel,
+		0,
+		top_ao
+	)
+
+	# 3. Laterais esquerda e direita chanfradas
+	var left_side_ao: Dictionary = {
+		"top": 0.48,
+		"bottom": 0.44,
+		"left": 0.86,
+		"right": 0.56,
+		"front": 0.96,
+		"back": 0.46,
+		"bevel_top": 0.54,
+		"bevel_bottom": 0.50,
+	}
+	var right_side_ao: Dictionary = {
+		"top": 0.48,
+		"bottom": 0.44,
+		"left": 0.56,
+		"right": 0.86,
+		"front": 0.96,
+		"back": 0.46,
+		"bevel_top": 0.54,
+		"bevel_bottom": 0.50,
+	}
+	_add_beveled_box(st, Vector3(-side_x, side_center_y, 0.0), Vector3(safe_side_t, side_h, safe_d), safe_bevel, 1, left_side_ao)
+	_add_beveled_box(st, Vector3(side_x, side_center_y, 0.0), Vector3(safe_side_t, side_h, safe_d), safe_bevel, 1, right_side_ao)
+
+	# 4. Fundo fechado + 2 ripas verticais sutis na face traseira interna (AO nos cantos)
+	var back_z: float = safe_d * 0.5 - safe_back_t * 0.5
+	_add_simple_box(
+		st,
+		Vector3(0.0, side_center_y, back_z),
+		Vector3(inner_w, side_h, safe_back_t),
+		1,
+		0.42,
+		0.56
+	)
+
+	var batten_w: float = minf(0.038, inner_w * 0.08)
+	var batten_d: float = minf(0.008, inner_d * 0.05)
+	var batten_z: float = safe_d * 0.5 - safe_back_t - batten_d * 0.5
+	for b_idx: int in [-1, 1]:
+		var bx: float = float(b_idx) * inner_w * 0.28
+		_add_simple_box(
+			st,
+			Vector3(bx, side_center_y, batten_z),
+			Vector3(batten_w, side_h - 0.01, batten_d),
+			1,
+			0.44,
+			0.62
+		)
+
+	# 5. Prateleiras horizontais chanfradas exatamente nas alturas pedidas
+	var board_count: int = mini(shelf_y_positions.size(), SHELF_MAX_BOARDS)
+	var min_board_y: float = base_h + safe_board_t * 0.5 + 0.005
+	var max_board_y: float = safe_h - top_h - safe_board_t * 0.5 - 0.005
+	var board_z_center: float = -safe_back_t * 0.5
+	var board_depth: float = maxf(inner_d - 0.006, 0.06)
+
+	var shelf_ao: Dictionary = {
+		"top": 0.78,
+		"bottom": 0.44,
+		"left": 0.42,
+		"right": 0.42,
+		"front": 0.96,
+		"back": 0.40,
+		"bevel_top": 0.94,
+		"bevel_bottom": 0.54,
+	}
+
+	for idx: int in range(board_count):
+		var raw_y: float = shelf_y_positions[idx]
+		if is_nan(raw_y) or is_inf(raw_y):
+			continue
+		if raw_y < min_board_y or raw_y > max_board_y:
+			continue
+		_add_beveled_box(
+			st,
+			Vector3(0.0, raw_y, board_z_center),
+			Vector3(inner_w, safe_board_t, board_depth),
+			safe_bevel,
+			0,
+			shelf_ao
+		)
+
+	return _finalize_surface(st)
+
+
+static func build_lamp_metal_mesh(
+	base_radius: float = 0.115,
+	base_height: float = 0.036,
+	stem_height: float = 0.34,
+	shade_height: float = 0.145,
+	shade_bottom_radius: float = 0.145,
+	shade_top_radius: float = 0.065,
+	radial_segments: int = 16
+) -> ArrayMesh:
+	var safe_base_r: float = maxf(base_radius, 0.04)
+	var safe_base_h: float = maxf(base_height, 0.012)
+	var safe_stem_h: float = maxf(stem_height, 0.08)
+	var safe_shade_h: float = maxf(shade_height, 0.05)
+	var safe_shade_bot_r: float = maxf(shade_bottom_radius, 0.05)
+	var safe_shade_top_r: float = clampf(shade_top_radius, 0.025, safe_shade_bot_r * 0.92)
+	var segs: int = clampi(radial_segments, LAMP_MIN_SEGMENTS, LAMP_MAX_SEGMENTS)
+
+	var stem_r: float = clampf(safe_base_r * 0.14, 0.010, 0.024)
+	var collar_r: float = stem_r * 1.55
+	var rim_thick: float = clampf(safe_shade_bot_r * 0.045, 0.004, 0.010)
+
+	var y0: float = 0.0
+	var y_base_bevel: float = safe_base_h * 0.62
+	var y_base_top: float = safe_base_h
+	var y_collar_top: float = safe_base_h + minf(0.022, safe_stem_h * 0.14)
+	var y_stem_top: float = safe_base_h + safe_stem_h
+	var y_shade_bot: float = y_stem_top - safe_shade_h * 0.18
+	var y_shade_top: float = y_shade_bot + safe_shade_h
+	var y_inner_top: float = y_shade_top - maxf(rim_thick * 1.4, 0.008)
+
+	# Perfil de revolução: [radius, y, ao_gray, uv_v]
+	var profile: Array[Array] = [
+		[safe_base_r, y0, 0.56, 0.00],
+		[safe_base_r, y_base_bevel, 0.88, 0.06],
+		[safe_base_r * 0.84, y_base_top, 0.94, 0.12],
+		[collar_r, y_base_top + 0.002, 0.52, 0.18],
+		[collar_r * 0.86, y_collar_top, 0.80, 0.24],
+		[stem_r, y_collar_top + 0.004, 0.72, 0.28],
+		[stem_r, y_stem_top - 0.018, 0.90, 0.52],
+		[collar_r, y_stem_top, 0.64, 0.58],
+		[safe_shade_top_r, y_shade_top, 0.92, 0.66],
+		[safe_shade_bot_r, y_shade_bot, 0.98, 0.80],
+		[safe_shade_bot_r - rim_thick, y_shade_bot, 0.74, 0.84],
+		[maxf(safe_shade_top_r - rim_thick, 0.018), y_inner_top, 0.42, 0.96],
+	]
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+
+	# 1. Tampa inferior da base (y = 0.0, normal -Y)
+	_add_lathe_cap(st, safe_base_r, y0, segs, false, 0.48, 0.0)
+
+	# 2. Faixas de revolução do perfil contínuo (base -> haste -> cúpula externa -> aro -> cúpula interna)
+	for r_idx: int in range(profile.size() - 1):
+		var r0: float = float(profile[r_idx][0])
+		var py0: float = float(profile[r_idx][1])
+		var ao0: float = float(profile[r_idx][2])
+		var v0: float = float(profile[r_idx][3])
+
+		var r1: float = float(profile[r_idx + 1][0])
+		var py1: float = float(profile[r_idx + 1][1])
+		var ao1: float = float(profile[r_idx + 1][2])
+		var v1: float = float(profile[r_idx + 1][3])
+
+		# Cúpula interna (último segmento): normal aponta para dentro/baixo
+		var is_inner_wall: bool = (r_idx == profile.size() - 2)
+		_add_lathe_strip(st, r0, py0, ao0, v0, r1, py1, ao1, v1, segs, is_inner_wall)
+
+	# 3. Tampa interna superior da cúpula (normal -Y, interior livre para o nó emissivo da lâmpada)
+	var inner_top_r: float = maxf(safe_shade_top_r - rim_thick, 0.018)
+	_add_lathe_cap(st, inner_top_r, y_inner_top, segs, false, 0.40, 1.0)
+
+	return _finalize_surface(st)
+
+
+static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
+	st.generate_normals()
+	st.generate_tangents()
+	st.index()
+	return st.commit()
+
+
+static func _add_lathe_strip(
+	st: SurfaceTool,
+	r0: float,
+	y0: float,
+	ao0: float,
+	v0: float,
+	r1: float,
+	y1: float,
+	ao1: float,
+	v1: float,
+	segs: int,
+	inward: bool
+) -> void:
+	var c0: Color = Color(ao0, ao0, ao0, 1.0)
+	var c1: Color = Color(ao1, ao1, ao1, 1.0)
+	var dy: float = y1 - y0
+	var dr: float = r1 - r0
+	var inv_segs: float = 1.0 / float(segs)
+
+	for s: int in range(segs):
+		var a0: float = float(s) * TAU * inv_segs
+		var a1: float = float(s + 1) * TAU * inv_segs
+		var am: float = (a0 + a1) * 0.5
+		var u0: float = float(s) * inv_segs
+		var u1: float = float(s + 1) * inv_segs
+
+		var p00: Vector3 = Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+		var p10: Vector3 = Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+		var p11: Vector3 = Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+		var p01: Vector3 = Vector3(cos(a0) * r1, y1, sin(a0) * r1)
+
+		var radial: Vector3 = Vector3(cos(am), 0.0, sin(am))
+		var expected_n: Vector3 = (radial * dy - Vector3.UP * dr)
+		if inward:
+			expected_n = -expected_n
+		if expected_n.is_zero_approx():
+			expected_n = -radial if inward else radial
+		expected_n = expected_n.normalized()
+
+		_emit_quad(
+			st,
+			p00, p10, p11, p01,
+			Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1),
+			c0, c0, c1, c1,
+			expected_n
+		)
+
+
+static func _add_lathe_cap(
+	st: SurfaceTool,
+	radius: float,
+	y_pos: float,
+	segs: int,
+	face_up: bool,
+	ao_val: float,
+	uv_v: float
+) -> void:
+	var center: Vector3 = Vector3(0.0, y_pos, 0.0)
+	var col: Color = Color(ao_val, ao_val, ao_val, 1.0)
+	var expected_n: Vector3 = Vector3.UP if face_up else Vector3.DOWN
+	var inv_segs: float = 1.0 / float(segs)
+
+	for s: int in range(segs):
+		var a0: float = float(s) * TAU * inv_segs
+		var a1: float = float(s + 1) * TAU * inv_segs
+		var p0: Vector3 = Vector3(cos(a0) * radius, y_pos, sin(a0) * radius)
+		var p1: Vector3 = Vector3(cos(a1) * radius, y_pos, sin(a1) * radius)
+		var uv_c: Vector2 = Vector2(0.5, uv_v)
+		var uv_0: Vector2 = Vector2(0.5 + cos(a0) * 0.45, uv_v + sin(a0) * 0.45)
+		var uv_1: Vector2 = Vector2(0.5 + cos(a1) * 0.45, uv_v + sin(a1) * 0.45)
+		_emit_tri(st, center, p0, p1, uv_c, uv_0, uv_1, col, col, col, expected_n)
+
+
+static func _add_simple_box(
+	st: SurfaceTool,
+	center: Vector3,
+	size: Vector3,
+	grain_axis: int,
+	ao_dark: float,
+	ao_light: float
+) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var x0: float = center.x - hx
+	var x1: float = center.x + hx
+	var y0: float = center.y - hy
+	var y1: float = center.y + hy
+	var z0: float = center.z - hz
+	var z1: float = center.z + hz
+
+	var cd: Color = Color(ao_dark, ao_dark, ao_dark, 1.0)
+	var cl: Color = Color(ao_light, ao_light, ao_light, 1.0)
+
+	# 6 faces planas com winding validado
+	_emit_projected_quad(st, Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x0, y1, z1), Vector3.UP, grain_axis, cl, cl, cl, cl)
+	_emit_projected_quad(st, Vector3(x0, y0, z1), Vector3(x1, y0, z1), Vector3(x1, y0, z0), Vector3(x0, y0, z0), Vector3.DOWN, grain_axis, cd, cd, cd, cd)
+	_emit_projected_quad(st, Vector3(x0, y0, z0), Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y0, z0), Vector3(0.0, 0.0, -1.0), grain_axis, cd, cl, cl, cd)
+	_emit_projected_quad(st, Vector3(x1, y0, z1), Vector3(x1, y1, z1), Vector3(x0, y1, z1), Vector3(x0, y0, z1), Vector3(0.0, 0.0, 1.0), grain_axis, cd, cd, cd, cd)
+	_emit_projected_quad(st, Vector3(x0, y0, z1), Vector3(x0, y1, z1), Vector3(x0, y1, z0), Vector3(x0, y0, z0), Vector3.LEFT, grain_axis, cd, cl, cl, cd)
+	_emit_projected_quad(st, Vector3(x1, y0, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x1, y0, z1), Vector3.RIGHT, grain_axis, cd, cl, cl, cd)
+
+
+static func _add_beveled_box(
+	st: SurfaceTool,
+	center: Vector3,
+	size: Vector3,
+	bevel: float,
+	grain_axis: int,
+	ao: Dictionary
+) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var b: float = clampf(bevel, 0.0005, minf(minf(hx, hy), hz) * 0.45)
+
+	var ox0: float = center.x - hx
+	var ox1: float = center.x + hx
+	var oy0: float = center.y - hy
+	var oy1: float = center.y + hy
+	var oz0: float = center.z - hz
+	var oz1: float = center.z + hz
+
+	var ix0: float = ox0 + b
+	var ix1: float = ox1 - b
+	var iy0: float = oy0 + b
+	var iy1: float = oy1 - b
+	var iz0: float = oz0 + b
+	var iz1: float = oz1 - b
+
+	var c_top: Color = _gray(float(ao.get("top", 0.95)))
+	var c_bot: Color = _gray(float(ao.get("bottom", 0.55)))
+	var c_left: Color = _gray(float(ao.get("left", 0.85)))
+	var c_right: Color = _gray(float(ao.get("right", 0.85)))
+	var c_front: Color = _gray(float(ao.get("front", 0.92)))
+	var c_back: Color = _gray(float(ao.get("back", 0.60)))
+	var c_bt: Color = _gray(float(ao.get("bevel_top", 0.88)))
+	var c_bb: Color = _gray(float(ao.get("bevel_bottom", 0.50)))
+
+	# 24 vértices das 6 faces centrais recuadas pelo chanfro
+	# +Y (top)
+	var t00: Vector3 = Vector3(ix0, oy1, iz0)
+	var t10: Vector3 = Vector3(ix1, oy1, iz0)
+	var t11: Vector3 = Vector3(ix1, oy1, iz1)
+	var t01: Vector3 = Vector3(ix0, oy1, iz1)
+	# -Y (bottom)
+	var b00: Vector3 = Vector3(ix0, oy0, iz0)
+	var b10: Vector3 = Vector3(ix1, oy0, iz0)
+	var b11: Vector3 = Vector3(ix1, oy0, iz1)
+	var b01: Vector3 = Vector3(ix0, oy0, iz1)
+	# -Z (front)
+	var f00: Vector3 = Vector3(ix0, iy0, oz0)
+	var f10: Vector3 = Vector3(ix1, iy0, oz0)
+	var f11: Vector3 = Vector3(ix1, iy1, oz0)
+	var f01: Vector3 = Vector3(ix0, iy1, oz0)
+	# +Z (back)
+	var k00: Vector3 = Vector3(ix0, iy0, oz1)
+	var k10: Vector3 = Vector3(ix1, iy0, oz1)
+	var k11: Vector3 = Vector3(ix1, iy1, oz1)
+	var k01: Vector3 = Vector3(ix0, iy1, oz1)
+	# -X (left)
+	var l00: Vector3 = Vector3(ox0, iy0, iz0)
+	var l01: Vector3 = Vector3(ox0, iy0, iz1)
+	var l11: Vector3 = Vector3(ox0, iy1, iz1)
+	var l10: Vector3 = Vector3(ox0, iy1, iz0)
+	# +X (right)
+	var r00: Vector3 = Vector3(ox1, iy0, iz0)
+	var r01: Vector3 = Vector3(ox1, iy0, iz1)
+	var r11: Vector3 = Vector3(ox1, iy1, iz1)
+	var r10: Vector3 = Vector3(ox1, iy1, iz0)
+
+	# 1. As 6 faces planas principais (12 triângulos)
+	_emit_projected_quad(st, t00, t10, t11, t01, Vector3.UP, grain_axis, c_top, c_top, c_top, c_top)
+	_emit_projected_quad(st, b01, b11, b10, b00, Vector3.DOWN, grain_axis, c_bot, c_bot, c_bot, c_bot)
+	_emit_projected_quad(st, f00, f01, f11, f10, Vector3(0.0, 0.0, -1.0), grain_axis, c_front, c_front, c_front, c_front)
+	_emit_projected_quad(st, k10, k11, k01, k00, Vector3(0.0, 0.0, 1.0), grain_axis, c_back, c_back, c_back, c_back)
+	_emit_projected_quad(st, l01, l11, l10, l00, Vector3.LEFT, grain_axis, c_left, c_left, c_left, c_left)
+	_emit_projected_quad(st, r00, r10, r11, r01, Vector3.RIGHT, grain_axis, c_right, c_right, c_right, c_right)
+
+	# 2. As 12 arestas chanfradas (24 triângulos)
+	# 4 arestas superiores
+	_emit_projected_quad(st, t00, t10, f11, f01, Vector3(0.0, 1.0, -1.0).normalized(), grain_axis, c_bt, c_bt, c_front, c_front)
+	_emit_projected_quad(st, t11, t01, k01, k11, Vector3(0.0, 1.0, 1.0).normalized(), grain_axis, c_bt, c_bt, c_back, c_back)
+	_emit_projected_quad(st, t01, t00, l10, l11, Vector3(-1.0, 1.0, 0.0).normalized(), grain_axis, c_bt, c_bt, c_left, c_left)
+	_emit_projected_quad(st, t10, t11, r11, r10, Vector3(1.0, 1.0, 0.0).normalized(), grain_axis, c_bt, c_bt, c_right, c_right)
+
+	# 4 arestas inferiores
+	_emit_projected_quad(st, b10, b00, f00, f10, Vector3(0.0, -1.0, -1.0).normalized(), grain_axis, c_bb, c_bb, c_front, c_front)
+	_emit_projected_quad(st, b01, b11, k10, k00, Vector3(0.0, -1.0, 1.0).normalized(), grain_axis, c_bb, c_bb, c_back, c_back)
+	_emit_projected_quad(st, b00, b01, l01, l00, Vector3(-1.0, -1.0, 0.0).normalized(), grain_axis, c_bb, c_bb, c_left, c_left)
+	_emit_projected_quad(st, b11, b10, r00, r01, Vector3(1.0, -1.0, 0.0).normalized(), grain_axis, c_bb, c_bb, c_right, c_right)
+
+	# 4 arestas verticais
+	_emit_projected_quad(st, f00, f01, l10, l00, Vector3(-1.0, 0.0, -1.0).normalized(), grain_axis, c_front, c_front, c_left, c_left)
+	_emit_projected_quad(st, f10, f11, r10, r00, Vector3(1.0, 0.0, -1.0).normalized(), grain_axis, c_front, c_front, c_right, c_right)
+	_emit_projected_quad(st, k00, k01, l11, l01, Vector3(-1.0, 0.0, 1.0).normalized(), grain_axis, c_back, c_back, c_left, c_left)
+	_emit_projected_quad(st, k10, k11, r11, r01, Vector3(1.0, 0.0, 1.0).normalized(), grain_axis, c_back, c_back, c_right, c_right)
+
+	# 3. Os 8 cantos chanfrados (8 triângulos)
+	_emit_projected_tri(st, t00, f01, l10, Vector3(-1.0, 1.0, -1.0).normalized(), grain_axis, c_bt, c_front, c_left)
+	_emit_projected_tri(st, t10, r10, f11, Vector3(1.0, 1.0, -1.0).normalized(), grain_axis, c_bt, c_right, c_front)
+	_emit_projected_tri(st, t11, k11, r11, Vector3(1.0, 1.0, 1.0).normalized(), grain_axis, c_bt, c_back, c_right)
+	_emit_projected_tri(st, t01, l11, k01, Vector3(-1.0, 1.0, 1.0).normalized(), grain_axis, c_bt, c_left, c_back)
+
+	_emit_projected_tri(st, b00, l00, f00, Vector3(-1.0, -1.0, -1.0).normalized(), grain_axis, c_bb, c_left, c_front)
+	_emit_projected_tri(st, b10, f10, r00, Vector3(1.0, -1.0, -1.0).normalized(), grain_axis, c_bb, c_front, c_right)
+	_emit_projected_tri(st, b11, r01, k10, Vector3(1.0, -1.0, 1.0).normalized(), grain_axis, c_bb, c_right, c_back)
+	_emit_projected_tri(st, b01, k00, l01, Vector3(-1.0, -1.0, 1.0).normalized(), grain_axis, c_bb, c_back, c_left)
+
+
+static func _project_uv(pos: Vector3, normal: Vector3, grain_axis: int) -> Vector2:
+	var ax: float = absf(normal.x)
+	var ay: float = absf(normal.y)
+	var az: float = absf(normal.z)
+	var uv: Vector2 = Vector2.ZERO
+
+	if ay >= ax and ay >= az:
+		uv = Vector2(pos.z, pos.x) if grain_axis == 2 else Vector2(pos.x, pos.z)
+	elif az >= ax and az >= ay:
+		uv = Vector2(pos.y, pos.x) if grain_axis == 1 else Vector2(pos.x, pos.y)
+	else:
+		uv = Vector2(pos.y, pos.z) if grain_axis == 1 else Vector2(pos.z, pos.y)
+
+	return uv * UV_WORLD_SCALE
+
+
+static func _emit_projected_quad(
+	st: SurfaceTool,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	v3: Vector3,
+	expected_normal: Vector3,
+	grain_axis: int,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color
+) -> void:
+	_emit_quad(
+		st,
+		v0, v1, v2, v3,
+		_project_uv(v0, expected_normal, grain_axis),
+		_project_uv(v1, expected_normal, grain_axis),
+		_project_uv(v2, expected_normal, grain_axis),
+		_project_uv(v3, expected_normal, grain_axis),
+		c0, c1, c2, c3,
+		expected_normal
+	)
+
+
+static func _emit_projected_tri(
+	st: SurfaceTool,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	expected_normal: Vector3,
+	grain_axis: int,
+	c0: Color,
+	c1: Color,
+	c2: Color
+) -> void:
+	_emit_tri(
+		st,
+		v0, v1, v2,
+		_project_uv(v0, expected_normal, grain_axis),
+		_project_uv(v1, expected_normal, grain_axis),
+		_project_uv(v2, expected_normal, grain_axis),
+		c0, c1, c2,
+		expected_normal
+	)
+
+
+static func _emit_quad(
+	st: SurfaceTool,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	v3: Vector3,
+	uv0: Vector2,
+	uv1: Vector2,
+	uv2: Vector2,
+	uv3: Vector2,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color,
+	expected_normal: Vector3
+) -> void:
+	# Godot 4 usa winding horário (CW) para front-face: normal = (v2 - v0).cross(v1 - v0)
+	var tri_n: Vector3 = (v2 - v0).cross(v1 - v0)
+	if tri_n.dot(expected_normal) >= 0.0:
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v1, uv1, c1)
+		_push_vert(st, v2, uv2, c2)
+
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v2, uv2, c2)
+		_push_vert(st, v3, uv3, c3)
+	else:
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v3, uv3, c3)
+		_push_vert(st, v2, uv2, c2)
+
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v2, uv2, c2)
+		_push_vert(st, v1, uv1, c1)
+
+
+static func _emit_tri(
+	st: SurfaceTool,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	uv0: Vector2,
+	uv1: Vector2,
+	uv2: Vector2,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	expected_normal: Vector3
+) -> void:
+	var tri_n: Vector3 = (v2 - v0).cross(v1 - v0)
+	if tri_n.dot(expected_normal) >= 0.0:
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v1, uv1, c1)
+		_push_vert(st, v2, uv2, c2)
+	else:
+		_push_vert(st, v0, uv0, c0)
+		_push_vert(st, v2, uv2, c2)
+		_push_vert(st, v1, uv1, c1)
+
+
+static func _push_vert(st: SurfaceTool, pos: Vector3, uv: Vector2, col: Color) -> void:
+	st.set_color(col)
+	st.set_uv(uv)
+	st.add_vertex(pos)
+
+
+static func _gray(v: float) -> Color:
+	var g: float = clampf(v, 0.0, 1.0)
+	return Color(g, g, g, 1.0)
+
+
+static func _hash_unit(index: int, salt: int, seed_val: int) -> float:
+	var h: int = (2166136261 ^ (index * 374761393) ^ (salt * 668265263) ^ (seed_val * 1274126177)) & 0x7FFFFFFF
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
+	h = (h ^ (h >> 16)) & 0x7FFFFFFF
+	return float(posmod(h, 100000)) / 99999.0
