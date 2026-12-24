@@ -107,6 +107,10 @@ static func import_text_file(
 			if raw_meta is Dictionary:
 				meta = (raw_meta as Dictionary).duplicate(true)
 
+		var text_chars: int = AdapterUtils.strip_bom(raw_text).length()
+		meta["text_chars"] = text_chars
+		meta["estimated_pages"] = ShelfBookGroup.estimate_pages_from_text_chars(text_chars)
+
 		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
 		anchor_ids[new_anchor_id] = true
 		next_snapshot.anchors.append(AnchorRecord.new(

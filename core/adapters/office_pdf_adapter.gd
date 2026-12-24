@@ -133,6 +133,10 @@ static func import_document(
 		var meta_variant: Variant = item_dict.get("meta", {})
 		if meta_variant is Dictionary:
 			item_meta = (meta_variant as Dictionary).duplicate(true)
+		if fmt == "docx":
+			var docx_chars: int = AdapterUtils.resolve_docx_section_text_chars(item_meta, normalized_path, raw_items.size())
+			item_meta["text_chars"] = docx_chars
+			item_meta["estimated_pages"] = ShelfBookGroup.estimate_pages_from_text_chars(docx_chars)
 
 		var preview_text: String = str(item_dict.get("preview", "")).strip_edges()
 		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")

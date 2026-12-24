@@ -2,6 +2,8 @@ class_name AdapterUtils
 extends RefCounted
 
 const UTF8_BOM: String = "\uFEFF"
+const MAX_TEXT_VOLUME_READ_BYTES: int = 4 * 1024 * 1024
+const DOCX_FALLBACK_BYTES_PER_CHAR: int = 6
 
 const TITLE_HEADERS: Array[String] = ["title", "titulo", "nome", "name"]
 const DATE_HEADERS: Array[String] = ["date", "data", "created", "criado"]
@@ -50,6 +52,89 @@ static func strip_bom(raw_text: String) -> String:
 	if raw_text.begins_with(UTF8_BOM):
 		return raw_text.substr(1)
 	return raw_text
+
+
+static func measure_text_file_chars(path: String) -> int:
+	var fs_path: String = to_filesystem_path(normalize_slashes(path))
+	if fs_path.is_empty() or not FileAccess.file_exists(fs_path):
+		return 0
+
+	var file: FileAccess = FileAccess.open(fs_path, FileAccess.READ)
+	if file == null:
+		return 0
+
+	var byte_len: int = file.get_length()
+	if byte_len <= 0:
+		file.close()
+		return 0
+	if byte_len > MAX_TEXT_VOLUME_READ_BYTES:
+		file.close()
+		return byte_len
+
+	var content: String = strip_bom(file.get_as_text())
+	file.close()
+	return content.length()
+
+
+static func resolve_docx_section_text_chars(
+	item_meta: Dictionary,
+	doc_path: String,
+	section_count: int = 1
+) -> int:
+	if item_meta.has("text_chars"):
+		var raw_tc: Variant = item_meta["text_chars"]
+		if (raw_tc is int or raw_tc is float) and int(raw_tc) > 0:
+			return int(raw_tc)
+
+	if item_meta.has("char_count"):
+		var raw_cc: Variant = item_meta["char_count"]
+		if (raw_cc is int or raw_cc is float) and int(raw_cc) > 0:
+			return int(raw_cc)
+
+	return estimate_docx_fallback_chars(doc_path, section_count)
+
+
+static func estimate_docx_fallback_chars(path: String, section_count: int = 1) -> int:
+	var fs_path: String = to_filesystem_path(normalize_slashes(path))
+	if fs_path.is_empty() or not FileAccess.file_exists(fs_path):
+		return 0
+
+	var safe_sections: int = maxi(section_count, 1)
+	var zip: ZIPReader = ZIPReader.new()
+	if zip.open(fs_path) == OK:
+		if zip.file_exists("word/document.xml"):
+			var xml_bytes: PackedByteArray = zip.read_file("word/document.xml")
+			zip.close()
+			if not xml_bytes.is_empty():
+				var total_xml_chars: int = 0
+				if xml_bytes.size() > MAX_TEXT_VOLUME_READ_BYTES:
+					total_xml_chars = maxi(1, xml_bytes.size() / 4)
+				else:
+					total_xml_chars = _count_xml_text_chars(xml_bytes.get_string_from_utf8())
+				if total_xml_chars > 0:
+					return maxi(1, int(ceil(float(total_xml_chars) / float(safe_sections))))
+		else:
+			zip.close()
+
+	var file: FileAccess = FileAccess.open(fs_path, FileAccess.READ)
+	if file == null:
+		return 0
+	var byte_len: int = file.get_length()
+	file.close()
+	if byte_len <= 0:
+		return 0
+
+	var approx_total: int = maxi(1, byte_len / DOCX_FALLBACK_BYTES_PER_CHAR)
+	return maxi(1, int(ceil(float(approx_total) / float(safe_sections))))
+
+
+static func _count_xml_text_chars(xml_text: String) -> int:
+	var total: int = 0
+	for chunk: String in xml_text.split("<"):
+		var gt_idx: int = chunk.find(">")
+		if gt_idx != -1 and gt_idx + 1 < chunk.length():
+			total += chunk.substr(gt_idx + 1).strip_edges().length()
+	return total
 
 
 static func sanitize_hex_color(raw_color: String) -> String:

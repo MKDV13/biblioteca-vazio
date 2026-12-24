@@ -5,6 +5,14 @@ const BOOK_SHELF_ID_SEPARATOR: String = "::"
 const MIN_THICKNESS_FACTOR: float = 0.62
 const MAX_THICKNESS_FACTOR: float = 1.85
 
+const CHARS_PER_EQUIVALENT_PAGE: int = 2000
+const MAX_ESTIMATED_PAGES_PER_ITEM: int = 120
+
+const TEXT_VOLUME_EXTENSIONS: Array[String] = ["txt", "md", "docx"]
+const TEXT_VOLUME_SOURCE_TYPES: Array[String] = ["text_doc", "docx_doc"]
+const EXCLUDED_VOLUME_EXTENSIONS: Array[String] = ["pdf", "png", "jpg", "jpeg", "webp"]
+const EXCLUDED_VOLUME_SOURCE_TYPES: Array[String] = ["pdf_doc", "image_file", "notebook_scan"]
+
 const MIN_SHELF_ROWS: int = 3
 const MAX_SHELF_ROWS: int = 6
 const DEFAULT_SHELF_HEIGHT: float = 2.4
@@ -24,7 +32,10 @@ var source: SourceRecord = null
 var title: String = ""
 var spine_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
 var items: Array[ShelfItem] = []
+var item_count: int = 0
+var effective_page_count: int = 0
 var page_count: int = 0
+var thickness_factor: float = MIN_THICKNESS_FACTOR
 var postit_count: int = 0
 var shelf_row: String = ""
 var shelf_row_index: int = -1
@@ -47,7 +58,10 @@ func _init(
 	title = p_title
 	spine_color = p_spine_color
 	items = p_items.duplicate()
-	page_count = items.size()
+	item_count = items.size()
+	effective_page_count = compute_effective_page_count(items)
+	page_count = effective_page_count
+	thickness_factor = compute_thickness_factor(effective_page_count)
 	postit_count = maxi(p_postit_count, 0)
 	shelf_row = p_shelf_row.strip_edges()
 	shelf_row_index = p_shelf_row_index
@@ -55,6 +69,74 @@ func _init(
 
 func has_shelf_row() -> bool:
 	return not shelf_row.is_empty()
+
+
+func get_thickness_factor() -> float:
+	return thickness_factor
+
+
+static func estimate_pages_from_text_chars(char_count: int) -> int:
+	if char_count <= 0:
+		return 1
+	var raw_pages: int = int(ceil(float(char_count) / float(CHARS_PER_EQUIVALENT_PAGE)))
+	return clampi(raw_pages, 1, MAX_ESTIMATED_PAGES_PER_ITEM)
+
+
+static func compute_item_equivalent_pages(item: ShelfItem) -> int:
+	if item == null:
+		return 0
+	if not _is_text_volume_eligible(item):
+		return 1
+	if item.anchor == null:
+		return 1
+
+	var meta: Dictionary = item.anchor.meta
+	if not meta.is_empty():
+		if meta.has("text_chars"):
+			var raw_tc: Variant = meta["text_chars"]
+			if raw_tc is int or raw_tc is float:
+				return estimate_pages_from_text_chars(int(raw_tc))
+		if meta.has("char_count"):
+			var raw_cc: Variant = meta["char_count"]
+			if raw_cc is int or raw_cc is float:
+				return estimate_pages_from_text_chars(int(raw_cc))
+		if meta.has("estimated_pages"):
+			var raw_est: Variant = meta["estimated_pages"]
+			if raw_est is int or raw_est is float:
+				return clampi(int(raw_est), 1, MAX_ESTIMATED_PAGES_PER_ITEM)
+
+	# Fallback retrocompatível para catálogos antigos sem text_chars
+	var stored_text_len: int = item.anchor.note.strip_edges().length()
+	if stored_text_len > 0:
+		return estimate_pages_from_text_chars(stored_text_len)
+	return 1
+
+
+static func compute_effective_page_count(p_items: Array[ShelfItem]) -> int:
+	if p_items.is_empty():
+		return 0
+
+	var total_normal: int = 0
+	var has_normal: bool = false
+	var postit_locators: Dictionary = {}
+	var postit_unique_count: int = 0
+
+	for item: ShelfItem in p_items:
+		if item == null:
+			continue
+		if PostitQuery.is_postit_item(item):
+			var loc_key: String = item.locator.strip_edges()
+			if loc_key.is_empty() or not postit_locators.has(loc_key):
+				if not loc_key.is_empty():
+					postit_locators[loc_key] = true
+				postit_unique_count += 1
+			continue
+		has_normal = true
+		total_normal += compute_item_equivalent_pages(item)
+
+	if has_normal:
+		return maxi(total_normal, 1)
+	return postit_unique_count
 
 
 static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBookGroup]:
@@ -367,6 +449,8 @@ func build_cover_preview_item() -> ShelfItem:
 
 	first_meta.erase("shelf_collection")
 	first_meta.erase("shelf_collection_title")
+	first_meta.erase("text_chars")
+	first_meta.erase("estimated_pages")
 
 	if not shelf_row.is_empty():
 		first_meta["shelf_row"] = shelf_row
@@ -395,21 +479,58 @@ func build_cover_preview_item() -> ShelfItem:
 
 
 func _build_count_locator_label() -> String:
-	if page_count <= 1:
+	if item_count <= 1:
 		if not items.is_empty() and items[0] != null:
 			return items[0].locator
 		return ""
 
 	var kind: String = source.locator_kind.strip_edges().to_lower() if source != null else ""
 	if kind == "page":
-		return "%d páginas" % page_count
+		return "%d páginas" % item_count
 	if kind == "slide":
-		return "%d slides" % page_count
+		return "%d slides" % item_count
 	if kind == "sheet":
-		return "%d abas" % page_count
+		return "%d abas" % item_count
 	if kind == "section":
-		return "%d seções" % page_count
-	return "%d itens" % page_count
+		return "%d seções" % item_count
+	return "%d itens" % item_count
+
+
+static func _is_text_volume_eligible(item: ShelfItem) -> bool:
+	if item == null or PostitQuery.is_postit_item(item):
+		return false
+
+	var ext: String = _extract_item_extension(item)
+	if EXCLUDED_VOLUME_EXTENSIONS.has(ext):
+		return false
+	if TEXT_VOLUME_EXTENSIONS.has(ext):
+		return true
+
+	if item.source != null:
+		var src_type: String = item.source.type.strip_edges().to_lower()
+		if EXCLUDED_VOLUME_SOURCE_TYPES.has(src_type):
+			return false
+		if TEXT_VOLUME_SOURCE_TYPES.has(src_type):
+			return true
+
+	return false
+
+
+static func _extract_item_extension(item: ShelfItem) -> String:
+	if item == null:
+		return ""
+	var clean_loc: String = item.locator.strip_edges()
+	if clean_loc.begins_with("file:"):
+		var rel_part: String = clean_loc.substr(5).strip_edges()
+		var hash_idx: int = rel_part.rfind("#")
+		if hash_idx != -1:
+			rel_part = rel_part.substr(0, hash_idx).strip_edges()
+		var loc_ext: String = rel_part.get_extension().to_lower()
+		if not loc_ext.is_empty():
+			return loc_ext
+	if item.source != null:
+		return item.source.path.strip_edges().get_extension().to_lower()
+	return ""
 
 
 static func _truncate_label_utf8(raw_text: String, max_chars: int) -> String:

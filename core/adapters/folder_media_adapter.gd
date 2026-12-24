@@ -5,6 +5,7 @@ const MAX_FILES: int = 500
 const GENERAL_SHELF_ROW_NAME: String = "Geral"
 
 const SUPPORTED_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "txt", "md"]
+const TEXT_VOLUME_EXTENSIONS: Array[String] = ["txt", "md"]
 const OFFICE_PDF_EXTENSIONS: Array[String] = ["pdf", "docx", "xlsx", "xlsm", "pptx"]
 const LEGACY_OFFICE_EXTENSIONS: Array[String] = ["doc", "xls", "ppt"]
 
@@ -164,6 +165,11 @@ static func _import_flat_folder(
 		if item_title.is_empty():
 			item_title = file_name
 
+		var item_meta: Dictionary = {}
+		var ext: String = file_name.get_extension().to_lower()
+		if TEXT_VOLUME_EXTENSIONS.has(ext):
+			_attach_text_volume_meta(item_meta, AdapterUtils.measure_text_file_chars(normalized_folder.path_join(rel_path)))
+
 		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
 		anchor_ids[new_anchor_id] = true
 		next_snapshot.anchors.append(AnchorRecord.new(
@@ -174,7 +180,7 @@ static func _import_flat_folder(
 			"",
 			"",
 			base_tags,
-			{}
+			item_meta
 		))
 		added_anchors += 1
 
@@ -424,6 +430,13 @@ static func _import_hierarchical_folder(
 					item_meta["shelf_row"] = row_name
 					item_meta["shelf_row_index"] = row_index
 					item_meta["chapter_path"] = []
+					if ext == "docx":
+						var docx_chars: int = AdapterUtils.resolve_docx_section_text_chars(
+							item_meta,
+							source_path,
+							raw_items.size()
+						)
+						_attach_text_volume_meta(item_meta, docx_chars)
 					planned_anchors.append({
 						"locator": item_loc,
 						"title": item_title,
@@ -438,18 +451,21 @@ static func _import_hierarchical_folder(
 			for fname_var: Variant in files_list:
 				var fname: String = str(fname_var)
 				var ext: String = fname.get_extension().to_lower()
+				var loose_meta: Dictionary = {
+					"shelf_collection": collection_key,
+					"shelf_collection_title": collection_title,
+					"shelf_row": row_name,
+					"shelf_row_index": row_index,
+					"chapter_path": [],
+				}
+				if TEXT_VOLUME_EXTENSIONS.has(ext):
+					_attach_text_volume_meta(loose_meta, AdapterUtils.measure_text_file_chars(source_path.path_join(fname)))
 				planned_anchors.append({
 					"locator": "file:" + fname,
 					"title": _clean_file_title(fname, ext),
 					"tags": _combine_tags([shelf_tag, row_tag]),
 					"note": "",
-					"meta": {
-						"shelf_collection": collection_key,
-						"shelf_collection_title": collection_title,
-						"shelf_row": row_name,
-						"shelf_row_index": row_index,
-						"chapter_path": [],
-					},
+					"meta": loose_meta,
 				})
 
 		elif kind == "album_dir":
@@ -466,18 +482,21 @@ static func _import_hierarchical_folder(
 				var ext: String = str(entry["ext"])
 
 				if entry_kind == "direct_media":
+					var direct_meta: Dictionary = {
+						"shelf_collection": collection_key,
+						"shelf_collection_title": collection_title,
+						"shelf_row": row_name,
+						"shelf_row_index": row_index,
+						"chapter_path": chapter_path,
+					}
+					if TEXT_VOLUME_EXTENSIONS.has(ext):
+						_attach_text_volume_meta(direct_meta, AdapterUtils.measure_text_file_chars(source_path.path_join(rel_path)))
 					planned_anchors.append({
 						"locator": "file:" + rel_path,
 						"title": _clean_file_title(fname, ext),
 						"tags": _combine_tags([shelf_tag, row_tag, book_tag]),
 						"note": "",
-						"meta": {
-							"shelf_collection": collection_key,
-							"shelf_collection_title": collection_title,
-							"shelf_row": row_name,
-							"shelf_row_index": row_index,
-							"chapter_path": chapter_path,
-						},
+						"meta": direct_meta,
 					})
 				elif entry_kind == "embedded_doc":
 					var full_doc_path: String = str(entry["full_norm_path"])
@@ -515,7 +534,8 @@ static func _import_hierarchical_folder(
 					else:
 						var raw_items_var: Variant = doc_res.get("items", [])
 						if raw_items_var is Array:
-							for item_var: Variant in (raw_items_var as Array):
+							var raw_items_arr: Array = raw_items_var as Array
+							for item_var: Variant in raw_items_arr:
 								if not (item_var is Dictionary):
 									continue
 								var item_dict: Dictionary = item_var as Dictionary
@@ -533,6 +553,13 @@ static func _import_hierarchical_folder(
 								item_meta["shelf_row"] = row_name
 								item_meta["shelf_row_index"] = row_index
 								item_meta["chapter_path"] = chapter_path.duplicate()
+								if ext == "docx":
+									var emb_chars: int = AdapterUtils.resolve_docx_section_text_chars(
+										item_meta,
+										full_doc_path,
+										raw_items_arr.size()
+									)
+									_attach_text_volume_meta(item_meta, emb_chars)
 								planned_anchors.append({
 									"locator": composite_loc,
 									"title": "%s — %s" % [doc_title, sub_title],
@@ -623,6 +650,12 @@ static func _import_hierarchical_folder(
 		skipped_items,
 		warnings
 	)
+
+
+static func _attach_text_volume_meta(meta: Dictionary, char_count: int) -> void:
+	var safe_chars: int = maxi(char_count, 0)
+	meta["text_chars"] = safe_chars
+	meta["estimated_pages"] = ShelfBookGroup.estimate_pages_from_text_chars(safe_chars)
 
 
 static func _scan_flat_directory(
