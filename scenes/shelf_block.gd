@@ -34,6 +34,11 @@ const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.88, 0.62, 1.0)
 const ROW_LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.69, 0.96)
 const ROW_LABEL_COLOR_HIGHLIGHT: Color = Color(0.98, 0.89, 0.70, 1.0)
 
+const MAX_BOOK_POSTIT_TABS: int = PostitQuery.DEFAULT_MAX_SHELF_TABS
+
+static var _postit_tab_mesh: BoxMesh = null
+static var _postit_materials: Dictionary = {}
+
 var projection: ShelfProjection = null
 var _active_tween: Tween = null
 var _frame_material: StandardMaterial3D = null
@@ -75,6 +80,76 @@ func get_watcher_peek_y() -> float:
 
 func get_book_count() -> int:
 	return _book_entries.size()
+
+
+static func get_postit_material(color: String) -> StandardMaterial3D:
+	var key: String = PostitQuery.normalize_color(color)
+	if _postit_materials.has(key):
+		return _postit_materials[key] as StandardMaterial3D
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Postit3DLayout.get_color_albedo(key)
+	mat.roughness = Postit3DLayout.ROUGHNESS
+	mat.emission_enabled = true
+	mat.emission = Postit3DLayout.get_color_emission(key)
+	mat.emission_energy_multiplier = Postit3DLayout.EMISSION_ENERGY
+	_postit_materials[key] = mat
+	return mat
+
+
+static func get_postit_tab_mesh() -> BoxMesh:
+	if _postit_tab_mesh == null:
+		_postit_tab_mesh = BoxMesh.new()
+		_postit_tab_mesh.size = Postit3DLayout.TAB_SIZE
+	return _postit_tab_mesh
+
+
+func refresh_book_postit_tabs(book_index: int, tabs: Array[Dictionary]) -> void:
+	if book_index < 0 or book_index >= _book_entries.size():
+		return
+	var entry: Dictionary = _book_entries[book_index]
+	_clear_book_postit_nodes(entry)
+	if tabs.is_empty():
+		return
+
+	var body_variant: Variant = entry.get("body", null)
+	if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
+		return
+	var body: StaticBody3D = body_variant as StaticBody3D
+	var book_size: Vector3 = entry.get("size", Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)) as Vector3
+
+	var nodes: Array = []
+	var limit: int = mini(tabs.size(), MAX_BOOK_POSTIT_TABS)
+	for tab_idx: int in range(limit):
+		var tab: Dictionary = tabs[tab_idx]
+		var edge: String = str(tab.get("edge", "none"))
+		var tab_node: MeshInstance3D = MeshInstance3D.new()
+		tab_node.name = "PostitTab_%02d" % tab_idx
+		tab_node.mesh = get_postit_tab_mesh()
+		tab_node.material_override = get_postit_material(str(tab.get("color", PostitQuery.DEFAULT_COLOR)))
+		tab_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tab_node.position = Postit3DLayout.compute_shelf_tab_local_pos(
+			book_size,
+			float(tab.get("page_ratio", 0.5)),
+			edge,
+			tab_idx
+		)
+		tab_node.rotation = Postit3DLayout.compute_shelf_tab_local_rotation(edge)
+		body.add_child(tab_node)
+		nodes.append(tab_node)
+	entry["postit_nodes"] = nodes
+
+
+func _clear_book_postit_nodes(entry: Dictionary) -> void:
+	var nodes_variant: Variant = entry.get("postit_nodes", [])
+	if nodes_variant is Array:
+		for node_variant: Variant in (nodes_variant as Array):
+			if node_variant is Node and is_instance_valid(node_variant):
+				var tab_node: Node = node_variant as Node
+				var tab_parent: Node = tab_node.get_parent()
+				if tab_parent != null:
+					tab_parent.remove_child(tab_node)
+				tab_node.queue_free()
+	entry["postit_nodes"] = []
 
 
 func get_book_group(book_index: int) -> ShelfBookGroup:
@@ -649,6 +724,7 @@ func _spawn_book_node(
 		"tween": null,
 		"carried": false,
 		"fallen": false,
+		"postit_nodes": [],
 	})
 
 

@@ -38,6 +38,22 @@ const HAND_BOOK_BASE_WIDTH: float = 0.082
 const HAND_BOOK_MIN_WIDTH: float = 0.052
 const HAND_BOOK_MAX_WIDTH: float = 0.145
 
+const COLLISION_LAYER_POSTIT_PAD: int = 16
+const DESK_SURFACE_Y: float = 0.82
+const POSTIT_PAD_SIZE: Vector3 = Vector3(0.062, 0.016, 0.062)
+const POSTIT_PAD_HOVER_LIFT_Y: float = 0.004
+const POSTIT_PAD_ORIGIN_XZ: Vector2 = Vector2(0.52, 0.14)
+const POSTIT_PAD_STEP_XZ: Vector2 = Vector2(0.075, -0.04)
+const POSTIT_PAD_YAWS_DEG: Array[float] = [-8.0, 5.0, -3.0, 9.0, -6.0]
+const POSTIT_COLOR_NAMES: Dictionary = {
+	"yellow": "amarelo",
+	"pink": "rosa",
+	"blue": "azul",
+	"green": "verde",
+	"white": "branco",
+}
+const DEFAULT_IDLE_STATUS: String = "WASD anda · Tab alterna mira · clique em um livro para pegar"
+
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
 var _origin_label: String = "indisponível"
@@ -49,6 +65,11 @@ var _hovered_shelf: ShelfBlock = null
 var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
 var _hovered_desk: bool = false
+var _hovered_postit_color: String = ""
+var _postit_pads: Dictionary = {}
+
+# Cor escolhida no bloquinho da mesa; consumida pelo Lote 11C (arrasta-e-solta no leitor).
+var pending_postit_color: String = ""
 
 var _book_anim_state: BookAnimationState = BookAnimationState.new()
 var _carried_shelf: ShelfBlock = null
@@ -612,6 +633,47 @@ func _build_desk_and_warm_light() -> void:
 	_desk_light.shadow_enabled = false
 	desk_root.add_child(_desk_light)
 
+	_build_postit_pads(desk_root)
+
+
+func _build_postit_pads(desk_root: StaticBody3D) -> void:
+	var pad_mesh: BoxMesh = BoxMesh.new()
+	pad_mesh.size = POSTIT_PAD_SIZE
+	var pad_shape: BoxShape3D = BoxShape3D.new()
+	pad_shape.size = Vector3(POSTIT_PAD_SIZE.x + 0.014, 0.04, POSTIT_PAD_SIZE.z + 0.014)
+
+	for idx: int in range(PostitQuery.VALID_COLORS.size()):
+		var color_key: String = PostitQuery.VALID_COLORS[idx]
+		var base_y: float = DESK_SURFACE_Y + POSTIT_PAD_SIZE.y * 0.5
+
+		var pad_body: StaticBody3D = StaticBody3D.new()
+		pad_body.name = "PostitPad_%s" % color_key
+		pad_body.collision_layer = COLLISION_LAYER_POSTIT_PAD
+		pad_body.collision_mask = 0
+		pad_body.position = Vector3(
+			POSTIT_PAD_ORIGIN_XZ.x + float(idx) * POSTIT_PAD_STEP_XZ.x,
+			base_y,
+			POSTIT_PAD_ORIGIN_XZ.y + float(idx) * POSTIT_PAD_STEP_XZ.y
+		)
+		pad_body.rotation = Vector3(0.0, deg_to_rad(POSTIT_PAD_YAWS_DEG[idx % POSTIT_PAD_YAWS_DEG.size()]), 0.0)
+		pad_body.set_meta("postit_color", color_key)
+		pad_body.set_meta("base_y", base_y)
+
+		var pad_visual: MeshInstance3D = MeshInstance3D.new()
+		pad_visual.name = "PadMesh"
+		pad_visual.mesh = pad_mesh
+		pad_visual.material_override = ShelfBlock.get_postit_material(color_key)
+		pad_visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pad_body.add_child(pad_visual)
+
+		var pad_collider: CollisionShape3D = CollisionShape3D.new()
+		pad_collider.name = "PadCollider"
+		pad_collider.shape = pad_shape
+		pad_body.add_child(pad_collider)
+
+		desk_root.add_child(pad_body)
+		_postit_pads[color_key] = pad_body
+
 
 func _add_box_primitive(
 	parent: Node3D,
@@ -944,6 +1006,12 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 	if _book_anim_state.is_animating():
 		return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING:
+		var pad_color: String = _pick_postit_pad_at(screen_pos)
+		if not pad_color.is_empty():
+			_activate_postit_pad(pad_color)
+			return
+
 	if _pick_desk_at(screen_pos):
 		if _book_anim_state.state == BookAnimationState.State.CARRYING:
 			_begin_deposit_carried_book()
@@ -1148,6 +1216,9 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			"Livro aberto na mesa (%s) · clique na mesa ou em Leitor 2D para zoom" % pos_text
 		)
 
+	if not turning:
+		_refresh_desk_postits()
+
 	if _preview_panel != null and not _is_modal_open():
 		_preview_panel.show_preview(current_item, current_idx, _carried_projection.items.size())
 
@@ -1172,6 +1243,7 @@ func _open_current_book_in_reader_2d() -> void:
 		_hand_book_pivot.visible = false
 	if _desk_book_rig != null:
 		_desk_book_rig.set_open_static(cover_color, _get_carried_page_count())
+		_refresh_desk_postits()
 	if _hud != null:
 		_hud.set_carried_book("")
 		_hud.set_desk_book_mode(false)
@@ -1211,6 +1283,7 @@ func _on_desk_cover_closed() -> void:
 	if not _book_anim_state.finish_closing():
 		return
 	_restore_and_clear_carried_refs(true)
+	_refresh_all_shelf_postit_tabs()
 	if _hud != null:
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Livro devolvido à estante")
 
@@ -1232,6 +1305,9 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	_carried_book_group = null
 	_carried_item = null
 	_carried_projection = null
+	pending_postit_color = ""
+	if _desk_book_rig != null:
+		_desk_book_rig.clear_postits()
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _hud != null:
@@ -1270,6 +1346,8 @@ func _on_reader_closed() -> void:
 	_left_pressing = false
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
 		_close_desk_book_animated()
+	else:
+		_refresh_all_shelf_postit_tabs()
 
 
 func _on_save_anchor_requested(
@@ -1323,6 +1401,7 @@ func _apply_catalog_mutation(mutation: AnchorMutationResult, success_message: St
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 
 	var updated_open_projection: ShelfProjection = _rebuild_active_view_after_mutation()
+	_refresh_desk_postits()
 	if _reader_panel != null and _reader_panel.visible:
 		_reader_panel.refresh_after_mutation(
 			updated_open_projection,
@@ -1397,6 +1476,174 @@ func _pick_desk_at(screen_pos: Vector2) -> bool:
 
 	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
 	return not hit.is_empty()
+
+
+func _pick_postit_pad_at(screen_pos: Vector2) -> String:
+	if _camera == null or _postit_pads.is_empty():
+		return ""
+	var world_3d: World3D = get_world_3d()
+	if world_3d == null:
+		return ""
+
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	query.collision_mask = COLLISION_LAYER_POSTIT_PAD
+
+	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return ""
+	var collider_variant: Variant = hit.get("collider", null)
+	if collider_variant is StaticBody3D and (collider_variant as StaticBody3D).has_meta("postit_color"):
+		return str((collider_variant as StaticBody3D).get_meta("postit_color"))
+	return ""
+
+
+func _update_postit_pad_hover(screen_pos: Vector2) -> bool:
+	var color: String = ""
+	if _book_anim_state.state != BookAnimationState.State.CARRYING:
+		color = _pick_postit_pad_at(screen_pos)
+	if color == _hovered_postit_color:
+		return not color.is_empty()
+
+	_clear_hover_highlight(false)
+	if color.is_empty():
+		return false
+
+	_hovered_postit_color = color
+	_set_postit_pad_lifted(color, true)
+	if _hud != null:
+		var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
+		var detail: String = "Post-it %s — clique com um livro na mesa para anotar" % color_name
+		if _book_anim_state.is_open_on_desk():
+			detail = "Post-it %s — clique para anotar na página atual" % color_name
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
+	return true
+
+
+func _set_postit_pad_lifted(color: String, lifted: bool) -> void:
+	var pad_variant: Variant = _postit_pads.get(color, null)
+	if not (pad_variant is StaticBody3D) or not is_instance_valid(pad_variant):
+		return
+	var pad: StaticBody3D = pad_variant as StaticBody3D
+	var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+	pad.position.y = base_y + (POSTIT_PAD_HOVER_LIFT_Y if lifted else 0.0)
+
+
+func _activate_postit_pad(color: String) -> void:
+	var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
+	if _book_anim_state.state != BookAnimationState.State.OPEN_ON_DESK:
+		if _hud != null:
+			_hud.set_status(
+				_origin_label,
+				_active_shelves.size(),
+				_count_active_items(),
+				"Post-it %s — abra um livro na mesa para anotar" % color_name
+			)
+		return
+
+	pending_postit_color = PostitQuery.normalize_color(color)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_open_current_book_in_reader_2d()
+
+
+func _restore_idle_status() -> void:
+	if _hud == null:
+		return
+	var detail: String = DEFAULT_IDLE_STATUS
+	if _book_anim_state.is_open_on_desk():
+		detail = "Livro aberto na mesa (%d / %d) · clique na mesa ou em Leitor 2D para zoom" % [
+			_book_anim_state.item_index + 1,
+			_book_anim_state.item_count,
+		]
+	elif _book_anim_state.state == BookAnimationState.State.CARRYING and _carried_book_group != null:
+		detail = "Carregando: %s" % _carried_book_group.title
+	_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
+
+
+func _build_postit_context() -> Dictionary:
+	var postit_sources: Dictionary = {}
+	var page_locators: Dictionary = {}
+	var seen_pages: Dictionary = {}
+	if _snapshot != null:
+		for anchor: AnchorRecord in _snapshot.anchors:
+			if anchor == null:
+				continue
+			var src_id: String = anchor.source_id.strip_edges()
+			if src_id.is_empty():
+				continue
+			if PostitQuery.is_postit(anchor):
+				postit_sources[src_id] = true
+				continue
+			var loc: String = anchor.locator.strip_edges()
+			var page_key: String = "%s\n%s" % [src_id, loc]
+			if loc.is_empty() or seen_pages.has(page_key):
+				continue
+			seen_pages[page_key] = true
+			if not page_locators.has(src_id):
+				var fresh_list: Array[String] = []
+				page_locators[src_id] = fresh_list
+			(page_locators[src_id] as Array[String]).append(loc)
+	return {
+		"postit_sources": postit_sources,
+		"page_locators": page_locators,
+	}
+
+
+func _refresh_shelf_postit_tabs(shelf: ShelfBlock, context: Dictionary) -> void:
+	if shelf == null or not is_instance_valid(shelf):
+		return
+	var postit_sources: Dictionary = context.get("postit_sources", {}) as Dictionary
+	var page_locators: Dictionary = context.get("page_locators", {}) as Dictionary
+	for book_idx: int in range(shelf.get_book_count()):
+		var tabs: Array[Dictionary] = []
+		var group: ShelfBookGroup = shelf.get_book_group(book_idx)
+		if group != null:
+			var source_key: String = group.source_id.strip_edges()
+			if postit_sources.has(source_key) and page_locators.has(source_key):
+				tabs = PostitQuery.build_shelf_tabs(
+					_snapshot,
+					source_key,
+					page_locators[source_key] as Array[String],
+					ShelfBlock.MAX_BOOK_POSTIT_TABS
+				)
+		shelf.refresh_book_postit_tabs(book_idx, tabs)
+
+
+func _refresh_all_shelf_postit_tabs() -> void:
+	if _active_shelves.is_empty():
+		return
+	var context: Dictionary = _build_postit_context()
+	for shelf: ShelfBlock in _active_shelves:
+		_refresh_shelf_postit_tabs(shelf, context)
+
+
+func _refresh_desk_postits() -> void:
+	if _desk_book_rig == null:
+		return
+	var book_visible: bool = (
+		_book_anim_state.state == BookAnimationState.State.OPENING
+		or _book_anim_state.is_open_on_desk()
+		or _book_anim_state.state == BookAnimationState.State.READER_2D
+	)
+	if not book_visible or _snapshot == null or _carried_projection == null or _carried_projection.items.is_empty():
+		_desk_book_rig.clear_postits()
+		return
+
+	var page_locators: Array[String] = []
+	for page_item: ShelfItem in _carried_projection.items:
+		page_locators.append(page_item.locator if page_item != null else "")
+	var page_index: int = clampi(_book_anim_state.item_index, 0, page_locators.size() - 1)
+	_desk_book_rig.set_desk_postits(PostitQuery.build_desk_projection(
+		_snapshot,
+		_book_anim_state.source_id,
+		page_index,
+		page_locators,
+		PostitQuery.DEFAULT_MAX_DESK_TABS_PER_SIDE
+	))
 
 
 func _pick_book_at(screen_pos: Vector2) -> Dictionary:
@@ -1478,6 +1725,9 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if _book_anim_state.is_animating():
 		return
 
+	if _update_postit_pad_hover(screen_pos):
+		return
+
 	var desk_interactive: bool = (
 		_book_anim_state.state == BookAnimationState.State.CARRYING
 		or _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
@@ -1539,6 +1789,11 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 		if _desk_top_material != null:
 			_desk_top_material.albedo_color = DESK_WOOD_NORMAL
 
+	if not _hovered_postit_color.is_empty():
+		_set_postit_pad_lifted(_hovered_postit_color, false)
+		_hovered_postit_color = ""
+		_restore_idle_status()
+
 	if _preview_panel != null and (force_hide_preview or not _book_anim_state.is_open_on_desk()):
 		_preview_panel.hide_preview(false)
 
@@ -1552,6 +1807,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 		DESK_CLEARANCE_RADIUS
 	)
 
+	var postit_context: Dictionary = _build_postit_context()
 	var total_items: int = 0
 	for idx: int in range(projections.size()):
 		var projection: ShelfProjection = projections[idx]
@@ -1565,6 +1821,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 		_shelves_root.add_child(shelf)
 		shelf.rise_to(0.0, float(idx) * STAGGER_DELAY_SEC)
 		_active_shelves.append(shelf)
+		_refresh_shelf_postit_tabs(shelf, postit_context)
 
 	_hud.set_status(_origin_label, _active_shelves.size(), total_items, detail)
 

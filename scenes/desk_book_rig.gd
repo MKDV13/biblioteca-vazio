@@ -52,6 +52,11 @@ var _cover_tween: Tween = null
 var _settle_tween: Tween = null
 var _page_tween: Tween = null
 
+static var _postit_note_mesh: BoxMesh = null
+
+var _postit_projection: Dictionary = {}
+var _postit_roots: Array[Node3D] = []
+
 
 func _ready() -> void:
 	_build_rig()
@@ -77,8 +82,119 @@ func set_book_visible(is_visible: bool) -> void:
 		_book_root.visible = is_visible
 	if _contact_shadow != null:
 		_contact_shadow.visible = is_visible
-	if not is_visible and _page_flip_pivot != null:
-		_page_flip_pivot.visible = false
+	if not is_visible:
+		clear_postits()
+		if _page_flip_pivot != null:
+			_page_flip_pivot.visible = false
+
+
+func set_desk_postits(projection: Dictionary) -> void:
+	_postit_projection = projection.duplicate(true)
+	_rebuild_postit_nodes()
+
+
+func clear_postits() -> void:
+	_postit_projection = {}
+	_free_postit_nodes()
+
+
+func _free_postit_nodes() -> void:
+	for root: Node3D in _postit_roots:
+		if is_instance_valid(root):
+			var root_parent: Node = root.get_parent()
+			if root_parent != null:
+				root_parent.remove_child(root)
+			root.queue_free()
+	_postit_roots.clear()
+
+
+func _rebuild_postit_nodes() -> void:
+	_free_postit_nodes()
+	if _postit_projection.is_empty() or _right_pages_mesh == null or _left_pages_mesh == null:
+		return
+	if not (_right_pages_mesh.mesh is BoxMesh) or not (_left_pages_mesh.mesh is BoxMesh):
+		return
+
+	var right_size: Vector3 = (_right_pages_mesh.mesh as BoxMesh).size
+	var left_size: Vector3 = (_left_pages_mesh.mesh as BoxMesh).size
+
+	# O bloco esquerdo vive no pivô da capa (rotacionado): o suporte girado em PI espelha X/Y locais.
+	var left_holder: Node3D = Node3D.new()
+	left_holder.name = "LeftPostitTabs"
+	left_holder.rotation = Vector3(0.0, 0.0, PI)
+	_left_pages_mesh.add_child(left_holder)
+	_postit_roots.append(left_holder)
+
+	var left_tabs: Array = _projection_list("left_tabs")
+	for tab_idx: int in range(left_tabs.size()):
+		_add_side_tab(left_holder, left_tabs[tab_idx] as Dictionary, left_size, "left", tab_idx, false)
+
+	var right_tabs: Array = _projection_list("right_tabs")
+	for tab_idx: int in range(right_tabs.size()):
+		_add_side_tab(_right_pages_mesh, right_tabs[tab_idx] as Dictionary, right_size, "right", tab_idx, true)
+
+	var page_size: Vector2 = Vector2(right_size.x, right_size.z)
+	var notes: Array = _projection_list("current_page_postits")
+	for note_idx: int in range(notes.size()):
+		var note: Dictionary = notes[note_idx] as Dictionary
+		var edge: String = str(note.get("edge", "none"))
+		var note_node: MeshInstance3D = MeshInstance3D.new()
+		note_node.name = "PostitNote_%02d" % note_idx
+		note_node.mesh = _get_postit_note_mesh()
+		note_node.material_override = ShelfBlock.get_postit_material(str(note.get("color", PostitQuery.DEFAULT_COLOR)))
+		note_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var surface_pos: Vector3 = Postit3DLayout.compute_desk_page_local_pos(
+			page_size,
+			float(note.get("u", PostitQuery.DEFAULT_POS_U)),
+			float(note.get("v", PostitQuery.DEFAULT_POS_V)),
+			note_idx
+		)
+		note_node.position = (
+			surface_pos
+			+ Vector3(0.0, right_size.y * 0.5, 0.0)
+			+ Postit3DLayout.compute_desk_note_edge_offset(edge)
+		)
+		_right_pages_mesh.add_child(note_node)
+		_postit_roots.append(note_node)
+
+
+func _add_side_tab(
+	parent: Node3D,
+	tab: Dictionary,
+	block_size: Vector3,
+	side: String,
+	tab_idx: int,
+	track_as_root: bool
+) -> void:
+	var tab_node: MeshInstance3D = MeshInstance3D.new()
+	tab_node.name = "PostitTab_%s_%02d" % [side, tab_idx]
+	tab_node.mesh = ShelfBlock.get_postit_tab_mesh()
+	tab_node.material_override = ShelfBlock.get_postit_material(str(tab.get("color", PostitQuery.DEFAULT_COLOR)))
+	tab_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tab_node.position = Postit3DLayout.compute_desk_side_tab_local_pos(
+		block_size,
+		float(tab.get("page_ratio", 0.5)),
+		side,
+		tab_idx
+	)
+	tab_node.rotation = Postit3DLayout.DESK_TAB_ROTATION
+	parent.add_child(tab_node)
+	if track_as_root:
+		_postit_roots.append(tab_node)
+
+
+func _projection_list(key: String) -> Array:
+	var raw: Variant = _postit_projection.get(key, [])
+	if raw is Array:
+		return raw as Array
+	return []
+
+
+static func _get_postit_note_mesh() -> BoxMesh:
+	if _postit_note_mesh == null:
+		_postit_note_mesh = BoxMesh.new()
+		_postit_note_mesh.size = Postit3DLayout.NOTE_SIZE
+	return _postit_note_mesh
 
 
 func get_desk_closed_global_transform() -> Transform3D:
@@ -203,6 +319,7 @@ func play_page_turn(direction: int, on_finished: Callable = Callable()) -> void:
 
 
 func play_close_cover(on_finished: Callable = Callable()) -> void:
+	clear_postits()
 	cancel_cover_tween()
 	cancel_settle_tween()
 	cancel_page_tween()
@@ -402,6 +519,9 @@ func _apply_thickness(pages_h: float) -> void:
 	if _transit_mesh != null and _transit_mesh.mesh is BoxMesh:
 		var transit_box: BoxMesh = _transit_mesh.mesh as BoxMesh
 		transit_box.size = Vector3(BOOK_WIDTH, total_closed_h, BOOK_LENGTH)
+
+	if not _postit_projection.is_empty():
+		_rebuild_postit_nodes()
 
 
 func _build_rig() -> void:
