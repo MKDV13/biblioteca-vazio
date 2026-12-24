@@ -27,11 +27,11 @@ const BOOK_HOVER_TWEEN_SEC: float = 0.12
 const BOOK_NUDGE_MIN_METERS: float = 0.045
 const BOOK_NUDGE_MAX_METERS: float = 0.07
 const BOOK_NUDGE_TWEEN_SEC: float = 0.42
+const MATERIAL_TEX_SIZE: int = 256
 
 const BOOK_FALL_TIP_SEC: float = 0.14
 const BOOK_FALL_DROP_SEC: float = 0.30
 
-const FRAME_COLOR_NORMAL: Color = Color(0.082, 0.078, 0.074, 1.0)
 const FRAME_COLOR_HIGHLIGHT: Color = Color(0.18, 0.16, 0.13, 1.0)
 const LABEL_COLOR_NORMAL: Color = Color(0.84, 0.79, 0.70, 1.0)
 const LABEL_COLOR_HIGHLIGHT: Color = Color(1.0, 0.88, 0.62, 1.0)
@@ -42,10 +42,14 @@ const MAX_BOOK_POSTIT_TABS: int = PostitQuery.DEFAULT_MAX_SHELF_TABS
 
 static var _postit_tab_mesh: BoxMesh = null
 static var _postit_materials: Dictionary = {}
+static var _fallback_material_factory: ProceduralMaterialFactory = null
 
 var projection: ShelfProjection = null
+var _material_factory: ProceduralMaterialFactory = null
 var _active_tween: Tween = null
 var _frame_material: StandardMaterial3D = null
+var _frame_highlight_material: StandardMaterial3D = null
+var _frame_meshes: Array[MeshInstance3D] = []
 var _trim_material: StandardMaterial3D = null
 var _header_label: Label3D = null
 var _row_labels: Array[Label3D] = []
@@ -59,11 +63,24 @@ var _shelf_height: float = SHELF_HEIGHT
 var _labeled_row_count: int = 0
 
 
-func configure(p_projection: ShelfProjection) -> void:
+func configure(
+	p_projection: ShelfProjection,
+	p_material_factory: ProceduralMaterialFactory = null
+) -> void:
 	projection = p_projection
+	if p_material_factory != null:
+		_material_factory = p_material_factory
+	elif _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
 	if projection != null:
 		name = "Shelf_%s" % projection.shelf_id.replace(":", "_")
 	_build_visuals()
+
+
+static func _get_fallback_material_factory() -> ProceduralMaterialFactory:
+	if _fallback_material_factory == null:
+		_fallback_material_factory = ProceduralMaterialFactory.new()
+	return _fallback_material_factory
 
 
 func get_projection() -> ShelfProjection:
@@ -305,11 +322,7 @@ func drop_book(book_index: int, on_impact: Callable = Callable()) -> bool:
 	entry["fallen_pos"] = floor_pos
 	entry["fallen_rot"] = floor_rot
 
-	var mat_variant: Variant = entry.get("material", null)
-	if mat_variant is StandardMaterial3D:
-		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
-		mat.albedo_color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
-		mat.emission_enabled = false
+	_set_book_material_highlight(entry, false)
 
 	var tween: Tween = create_tween()
 	tween.set_parallel(true)
@@ -351,8 +364,14 @@ func set_highlighted(enabled: bool) -> void:
 	if _is_highlighted == enabled:
 		return
 	_is_highlighted = enabled
-	if _frame_material != null:
-		_frame_material.albedo_color = FRAME_COLOR_HIGHLIGHT if enabled else FRAME_COLOR_NORMAL
+	if enabled and _frame_material != null and _frame_highlight_material == null:
+		_frame_highlight_material = _frame_material.duplicate() as StandardMaterial3D
+		_frame_highlight_material.albedo_color = FRAME_COLOR_HIGHLIGHT
+	for frame_mesh: MeshInstance3D in _frame_meshes:
+		if is_instance_valid(frame_mesh):
+			frame_mesh.material_override = (
+				_frame_highlight_material if enabled else _frame_material
+			)
 	if _header_label != null:
 		_header_label.modulate = LABEL_COLOR_HIGHLIGHT if enabled else LABEL_COLOR_NORMAL
 	for row_lbl: Label3D in _row_labels:
@@ -403,12 +422,7 @@ func set_book_carried(book_index: int, carried: bool) -> void:
 		body.rotation = Vector3.ZERO
 		body.visible = not carried
 
-	var mat_variant: Variant = entry.get("material", null)
-	if mat_variant is StandardMaterial3D:
-		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
-		var base_color: Color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
-		mat.albedo_color = base_color
-		mat.emission_enabled = false
+	_set_book_material_highlight(entry, false)
 
 	var shape_variant: Variant = entry.get("shape", null)
 	if shape_variant is CollisionShape3D and is_instance_valid(shape_variant):
@@ -488,7 +502,6 @@ func _apply_book_hover_state(book_index: int, enabled: bool) -> void:
 		return
 	var entry: Dictionary = _book_entries[book_index]
 	var body_variant: Variant = entry.get("body", null)
-	var mat_variant: Variant = entry.get("material", null)
 	if not (body_variant is StaticBody3D) or not is_instance_valid(body_variant):
 		return
 
@@ -512,15 +525,39 @@ func _apply_book_hover_state(book_index: int, enabled: bool) -> void:
 		tween.tween_property(body, "position:z", target_z, BOOK_HOVER_TWEEN_SEC)
 	entry["tween"] = tween
 
-	if mat_variant is StandardMaterial3D:
-		var mat: StandardMaterial3D = mat_variant as StandardMaterial3D
-		var base_color: Color = entry.get("base_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
-		var hover_color: Color = entry.get("hover_color", base_color) as Color
-		mat.albedo_color = hover_color if enabled else base_color
-		mat.emission_enabled = enabled
-		if enabled:
-			mat.emission = hover_color
-			mat.emission_energy_multiplier = 0.22
+	_set_book_material_highlight(entry, enabled)
+
+
+func _set_book_material_highlight(entry: Dictionary, enabled: bool) -> void:
+	var mesh_variant: Variant = entry.get("mesh", null)
+	var material_variant: Variant = entry.get("material", null)
+	if not (mesh_variant is MeshInstance3D) or not (material_variant is StandardMaterial3D):
+		return
+	var mesh_node: MeshInstance3D = mesh_variant as MeshInstance3D
+	var shared_material: StandardMaterial3D = material_variant as StandardMaterial3D
+	if not is_instance_valid(mesh_node):
+		return
+
+	if enabled:
+		var hover_variant: Variant = entry.get("hover_material", null)
+		var hover_material: StandardMaterial3D = null
+		if hover_variant is StandardMaterial3D:
+			hover_material = hover_variant as StandardMaterial3D
+		else:
+			hover_material = shared_material.duplicate() as StandardMaterial3D
+			var base_color: Color = entry.get(
+				"base_color",
+				SourceRecord.DEFAULT_SPINE_COLOR
+			) as Color
+			hover_material.albedo_color = entry.get("hover_color", base_color) as Color
+			hover_material.emission_enabled = true
+			hover_material.emission = entry.get("hover_color", base_color) as Color
+			hover_material.emission_energy_multiplier = 0.22
+			entry["hover_material"] = hover_material
+		mesh_node.material_override = hover_material
+	else:
+		mesh_node.material_override = shared_material
+		entry["hover_material"] = null
 
 
 func _build_visuals() -> void:
@@ -528,6 +565,8 @@ func _build_visuals() -> void:
 	_book_entries.clear()
 	_row_labels.clear()
 	_hovered_book_index = -1
+	_frame_meshes.clear()
+	_frame_highlight_material = null
 	for child: Node in get_children():
 		child.queue_free()
 	_is_highlighted = false
@@ -545,9 +584,9 @@ func _build_visuals() -> void:
 	var rows: Array = row_layout.get("rows", []) as Array
 	_labeled_row_count = rows.size() if has_labeled_rows else 0
 
-	_frame_material = StandardMaterial3D.new()
-	_frame_material.albedo_color = FRAME_COLOR_NORMAL
-	_frame_material.roughness = 0.95
+	if _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
+	_frame_material = _material_factory.get_wood_material("shelf_wood", MATERIAL_TEX_SIZE)
 
 	_trim_material = StandardMaterial3D.new()
 	_trim_material.albedo_color = Color(0.56, 0.45, 0.27, 1.0)
@@ -624,6 +663,7 @@ func _add_frame_box(parent: Node3D, box_name: String, size: Vector3, pos: Vector
 	mesh_instance.material_override = _frame_material
 	mesh_instance.position = pos
 	parent.add_child(mesh_instance)
+	_frame_meshes.append(mesh_instance)
 
 
 func _build_sequential_books(groups: Array[ShelfBookGroup]) -> void:
@@ -746,16 +786,18 @@ func _spawn_book_node(
 	book_body.set_meta("shelf_block", self)
 	book_body.set_meta("item_index", idx)
 	book_body.set_meta("source_id", group.source_id)
+	book_body.set_meta("book_key", group.source_id)
 	book_body.set_meta("anchor_id", first_anchor_id)
 	book_body.set_meta("page_count", group.page_count)
 	book_body.set_meta("shelf_row", group.shelf_row)
 
 	var base_color: Color = _mood_darken_spine_color(group.spine_color)
 	var hover_color: Color = base_color.lightened(0.24)
-
-	var book_mat: StandardMaterial3D = StandardMaterial3D.new()
-	book_mat.albedo_color = base_color
-	book_mat.roughness = 0.88
+	var book_key: String = group.source_id
+	var book_mat: StandardMaterial3D = _material_factory.get_book_cover_material(
+		book_key,
+		MATERIAL_TEX_SIZE
+	)
 
 	var mesh_node: MeshInstance3D = MeshInstance3D.new()
 	mesh_node.name = "SpineMesh"
@@ -786,6 +828,7 @@ func _spawn_book_node(
 		"body": book_body,
 		"mesh": mesh_node,
 		"material": book_mat,
+		"hover_material": null,
 		"shape": shape_node,
 		"group": group,
 		"preview_item": group.build_cover_preview_item(),
@@ -797,6 +840,7 @@ func _spawn_book_node(
 		"fallen_rot": Vector3.ZERO,
 		"base_color": base_color,
 		"hover_color": hover_color,
+		"book_key": book_key,
 		"tween": null,
 		"carried": false,
 		"fallen": false,

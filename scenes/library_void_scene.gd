@@ -8,8 +8,8 @@ const VOID_BG_COLOR: Color = Color(0.018, 0.019, 0.024, 1.0)
 const WARM_LAMP_COLOR: Color = Color(1.0, 0.72, 0.41, 1.0)
 const WARM_LAMP_BASE_ENERGY: float = 2.75
 const BULB_BASE_COLOR: Color = Color(1.0, 0.87, 0.60, 1.0)
-const DESK_WOOD_NORMAL: Color = Color(0.14, 0.095, 0.068, 1.0)
 const DESK_WOOD_HIGHLIGHT: Color = Color(0.24, 0.17, 0.11, 1.0)
+const MATERIAL_TEX_SIZE: int = 256
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
 const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
@@ -80,19 +80,18 @@ var _carried_projection: ShelfProjection = null
 var _hand_book_pivot: Node3D = null
 var _hand_book_mesh_node: MeshInstance3D = null
 var _hand_book_material: StandardMaterial3D = null
+var _material_factory: ProceduralMaterialFactory = null
 var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
+var _desk_top_hover_material: StandardMaterial3D = null
+var _desk_top_mesh_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
-var _shade_material: StandardMaterial3D = null
 var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
 var _bulb_base_albedo: Color = BULB_BASE_COLOR
 var _bulb_base_emission_enabled: bool = false
 var _bulb_base_emission: Color = Color.BLACK
 var _bulb_base_emission_energy: float = 1.0
-var _shade_base_emission_enabled: bool = false
-var _shade_base_emission: Color = Color.BLACK
-var _shade_base_emission_energy: float = 1.0
 
 var _view_mode: String = "none"
 var _current_filter_tag: String = ""
@@ -130,6 +129,7 @@ var _master_volume_slider: HSlider = null
 
 func _ready() -> void:
 	_event_rng.randomize()
+	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
 	_build_floor()
 	_build_desk_and_warm_light()
@@ -148,6 +148,11 @@ func _ready() -> void:
 	_build_import_overlay()
 	_load_initial_catalog()
 	print("[BOOT_OK]")
+
+
+func _exit_tree() -> void:
+	if _material_factory != null:
+		_material_factory.clear_cache()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -334,8 +339,6 @@ func _apply_lamp_flicker_factor(factor: float) -> void:
 		)
 		if _bulb_base_emission_enabled:
 			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * factor
-	if _shade_material != null and _shade_base_emission_enabled:
-		_shade_material.emission_energy_multiplier = _shade_base_emission_energy * factor
 
 
 func _restore_lamp_flicker() -> void:
@@ -350,10 +353,6 @@ func _restore_lamp_flicker() -> void:
 		_bulb_material.emission_enabled = _bulb_base_emission_enabled
 		_bulb_material.emission = _bulb_base_emission
 		_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy
-	if _shade_material != null:
-		_shade_material.emission_enabled = _shade_base_emission_enabled
-		_shade_material.emission = _shade_base_emission
-		_shade_material.emission_energy_multiplier = _shade_base_emission_energy
 
 
 func _update_temporal_events(delta: float) -> void:
@@ -712,27 +711,14 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.collision_mask = 0
 	add_child(desk_root)
 
-	_desk_top_material = StandardMaterial3D.new()
-	_desk_top_material.albedo_color = DESK_WOOD_NORMAL
-	_desk_top_material.roughness = 0.90
-
-	var wood_mat: StandardMaterial3D = StandardMaterial3D.new()
-	wood_mat.albedo_color = DESK_WOOD_NORMAL
-	wood_mat.roughness = 0.92
-
-	var metal_mat: StandardMaterial3D = StandardMaterial3D.new()
-	metal_mat.albedo_color = Color(0.10, 0.10, 0.11, 1.0)
-	metal_mat.roughness = 0.68
-
-	var shade_mat: StandardMaterial3D = StandardMaterial3D.new()
-	shade_mat.albedo_color = Color(0.15, 0.19, 0.14, 1.0)
-	shade_mat.roughness = 0.74
-	_shade_material = shade_mat
-	_shade_base_emission_enabled = shade_mat.emission_enabled
-	_shade_base_emission = shade_mat.emission
-	_shade_base_emission_energy = shade_mat.emission_energy_multiplier
-
-	_add_box_primitive(desk_root, "DeskTop", Vector3(2.2, 0.08, 1.05), Vector3(0.0, 0.78, 0.0), _desk_top_material)
+	_desk_top_material = _material_factory.get_wood_material("desk_wood", MATERIAL_TEX_SIZE)
+	_desk_top_mesh_node = _add_box_primitive(
+		desk_root,
+		"DeskTop",
+		Vector3(2.2, 0.08, 1.05),
+		Vector3(0.0, 0.78, 0.0),
+		_desk_top_material
+	)
 
 	var desk_collider: CollisionShape3D = CollisionShape3D.new()
 	desk_collider.name = "DeskCollider"
@@ -749,19 +735,27 @@ func _build_desk_and_warm_light() -> void:
 		Vector3(0.98, 0.37, 0.42),
 	]
 	for idx: int in range(leg_offsets.size()):
-		_add_box_primitive(desk_root, "DeskLeg_%d" % idx, Vector3(0.08, 0.74, 0.08), leg_offsets[idx], wood_mat)
+		_add_box_primitive(
+			desk_root,
+			"DeskLeg_%d" % idx,
+			Vector3(0.08, 0.74, 0.08),
+			leg_offsets[idx],
+			_desk_top_material
+		)
 
 	_desk_book_rig = DeskBookRig.new()
 	_desk_book_rig.name = "DeskBookRig"
+	_desk_book_rig.set_material_factory(_material_factory)
 	_desk_book_rig.position = Vector3(0.04, 0.82, 0.05)
 	_desk_book_rig.rotation = Vector3(0.0, deg_to_rad(-5.0), 0.0)
 	desk_root.add_child(_desk_book_rig)
 
 	var lamp_x: float = 0.88
 	var lamp_z: float = -0.30
-	_add_cylinder_primitive(desk_root, "LampBase", 0.12, 0.14, 0.04, Vector3(lamp_x, 0.84, lamp_z), metal_mat)
-	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.48, Vector3(lamp_x, 1.10, lamp_z), metal_mat)
-	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.15, Vector3(lamp_x - 0.04, 1.35, lamp_z), shade_mat)
+	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
+	_add_cylinder_primitive(desk_root, "LampBase", 0.12, 0.14, 0.04, Vector3(lamp_x, 0.84, lamp_z), lamp_metal_mat)
+	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.48, Vector3(lamp_x, 1.10, lamp_z), lamp_metal_mat)
+	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.15, Vector3(lamp_x - 0.04, 1.35, lamp_z), lamp_metal_mat)
 
 	var bulb_node: MeshInstance3D = MeshInstance3D.new()
 	bulb_node.name = "LampBulbVisual"
@@ -842,7 +836,7 @@ func _add_box_primitive(
 	size: Vector3,
 	pos: Vector3,
 	material: Material
-) -> void:
+) -> MeshInstance3D:
 	var instance: MeshInstance3D = MeshInstance3D.new()
 	instance.name = node_name
 	var mesh: BoxMesh = BoxMesh.new()
@@ -851,6 +845,19 @@ func _add_box_primitive(
 	instance.material_override = material
 	instance.position = pos
 	parent.add_child(instance)
+	return instance
+
+
+func _set_desk_top_highlight(enabled: bool) -> void:
+	if _desk_top_mesh_node == null or _desk_top_material == null:
+		return
+	if enabled:
+		if _desk_top_hover_material == null:
+			_desk_top_hover_material = _desk_top_material.duplicate() as StandardMaterial3D
+			_desk_top_hover_material.albedo_color = DESK_WOOD_HIGHLIGHT
+		_desk_top_mesh_node.material_override = _desk_top_hover_material
+	else:
+		_desk_top_mesh_node.material_override = _desk_top_material
 
 
 func _add_cylinder_primitive(
@@ -1272,6 +1279,8 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	_carried_book_group = group
 	_carried_projection = book_projection
 	_carried_item = book_projection.items[0]
+	if _desk_book_rig != null:
+		_desk_book_rig.set_book_key(group.source_id)
 
 	shelf.set_book_carried(book_index, true)
 	_clear_hover_highlight(true)
@@ -1459,6 +1468,8 @@ func _open_current_book_in_reader_2d() -> void:
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _desk_book_rig != null:
+		if _carried_book_group != null:
+			_desk_book_rig.set_book_key(_carried_book_group.source_id)
 		_desk_book_rig.set_open_static(cover_color, _get_carried_page_count())
 		_refresh_desk_postits()
 	if _hud != null:
@@ -2036,15 +2047,13 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if not _hovered_desk:
 			_clear_hover_highlight(false)
 			_hovered_desk = true
-			if _desk_top_material != null:
-				_desk_top_material.albedo_color = DESK_WOOD_HIGHLIGHT
+			_set_desk_top_highlight(true)
 		return
 
 	if _book_anim_state.is_open_on_desk():
 		if _hovered_desk:
 			_hovered_desk = false
-			if _desk_top_material != null:
-				_desk_top_material.albedo_color = DESK_WOOD_NORMAL
+			_set_desk_top_highlight(false)
 		return
 
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
@@ -2086,8 +2095,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 
 	if _hovered_desk:
 		_hovered_desk = false
-		if _desk_top_material != null:
-			_desk_top_material.albedo_color = DESK_WOOD_NORMAL
+		_set_desk_top_highlight(false)
 
 	if not _hovered_postit_color.is_empty():
 		_set_postit_pad_lifted(_hovered_postit_color, false)
@@ -2115,7 +2123,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 		total_items += projection.items.size()
 
 		var shelf: ShelfBlock = ShelfBlock.new()
-		shelf.configure(projection)
+		shelf.configure(projection, _material_factory)
 		var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
 		shelf.transform = Transform3D(slot.basis, hidden_origin)
 		_shelves_root.add_child(shelf)

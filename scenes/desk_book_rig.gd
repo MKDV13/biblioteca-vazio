@@ -15,6 +15,7 @@ const SETTLE_DURATION_SEC: float = 0.08
 const OPEN_COVER_DURATION_SEC: float = 0.26
 const CLOSE_COVER_DURATION_SEC: float = 0.18
 const PAGE_TURN_DURATION_SEC: float = 0.18
+const MATERIAL_TEX_SIZE: int = 256
 
 const COVER_CLOSED_RAD: float = 0.0
 const COVER_OPEN_RAD: float = deg_to_rad(158.0)
@@ -29,12 +30,20 @@ var _spine_band_top: MeshInstance3D = null
 var _spine_band_bottom: MeshInstance3D = null
 var _left_pages_mesh: MeshInstance3D = null
 var _right_pages_mesh: MeshInstance3D = null
+var _left_open_page_mesh: MeshInstance3D = null
+var _right_open_page_mesh: MeshInstance3D = null
 var _bookmark_ribbon: MeshInstance3D = null
 var _contact_shadow: MeshInstance3D = null
 
+static var _fallback_material_factory: ProceduralMaterialFactory = null
+
+var _material_factory: ProceduralMaterialFactory = null
+var _book_key: String = "default"
+var _cover_meshes: Array[MeshInstance3D] = []
 var _cover_material: StandardMaterial3D = null
 var _trim_material: StandardMaterial3D = null
-var _pages_material: StandardMaterial3D = null
+var _open_page_material: StandardMaterial3D = null
+var _page_edges_material: StandardMaterial3D = null
 var _ribbon_material: StandardMaterial3D = null
 var _shadow_material: StandardMaterial3D = null
 
@@ -59,14 +68,43 @@ var _postit_roots: Array[Node3D] = []
 
 
 func _ready() -> void:
+	if _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
 	_build_rig()
 	set_page_count(3)
 	set_book_visible(false)
 
 
+static func _get_fallback_material_factory() -> ProceduralMaterialFactory:
+	if _fallback_material_factory == null:
+		_fallback_material_factory = ProceduralMaterialFactory.new()
+	return _fallback_material_factory
+
+
+func set_material_factory(factory: ProceduralMaterialFactory = null) -> void:
+	_material_factory = factory if factory != null else _get_fallback_material_factory()
+	if _book_root != null:
+		_refresh_cover_material()
+
+
+func set_book_key(book_key: String) -> void:
+	if _book_key == book_key:
+		return
+	_book_key = book_key
+	if _book_root != null:
+		_refresh_cover_material()
+
+
+func _refresh_cover_material() -> void:
+	if _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
+	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
+	for cover_mesh: MeshInstance3D in _cover_meshes:
+		if is_instance_valid(cover_mesh):
+			cover_mesh.material_override = _cover_material
+
+
 func set_cover_color(color: Color) -> void:
-	if _cover_material != null:
-		_cover_material.albedo_color = color
 	if _transit_material != null:
 		_transit_material.albedo_color = color
 
@@ -528,6 +566,10 @@ func _apply_thickness(pages_h: float) -> void:
 		var right_box: BoxMesh = _right_pages_mesh.mesh as BoxMesh
 		right_box.size = Vector3(BOOK_WIDTH - 0.024, pages_h, BOOK_LENGTH - 0.024)
 		_right_pages_mesh.position = Vector3(0.004, COVER_THICKNESS + pages_h * 0.5, 0.0)
+		if _right_open_page_mesh != null and _right_open_page_mesh.mesh is BoxMesh:
+			var right_page_box: BoxMesh = _right_open_page_mesh.mesh as BoxMesh
+			right_page_box.size = Vector3(right_box.size.x - 0.008, 0.001, right_box.size.z - 0.008)
+			_right_open_page_mesh.position = Vector3(0.0, pages_h * 0.5 + 0.001, 0.0)
 
 	if _front_cover_pivot != null:
 		_front_cover_pivot.position = Vector3(-BOOK_WIDTH * 0.5, COVER_THICKNESS + pages_h, 0.0)
@@ -537,6 +579,10 @@ func _apply_thickness(pages_h: float) -> void:
 		var left_h: float = maxf(pages_h * 0.44, 0.008)
 		left_box.size = Vector3(BOOK_WIDTH - 0.028, left_h, BOOK_LENGTH - 0.028)
 		_left_pages_mesh.position = Vector3(BOOK_WIDTH * 0.5, -left_h * 0.52, 0.0)
+		if _left_open_page_mesh != null and _left_open_page_mesh.mesh is BoxMesh:
+			var left_page_box: BoxMesh = _left_open_page_mesh.mesh as BoxMesh
+			left_page_box.size = Vector3(left_box.size.x - 0.008, 0.001, left_box.size.z - 0.008)
+			_left_open_page_mesh.position = Vector3(0.0, left_h * 0.5 + 0.001, 0.0)
 
 	if _page_flip_pivot != null:
 		_page_flip_pivot.position = Vector3(-BOOK_WIDTH * 0.5, COVER_THICKNESS + pages_h + 0.004, 0.0)
@@ -553,9 +599,10 @@ func _apply_thickness(pages_h: float) -> void:
 
 
 func _build_rig() -> void:
-	_cover_material = StandardMaterial3D.new()
-	_cover_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
-	_cover_material.roughness = 0.84
+	if _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
+	_cover_meshes.clear()
+	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
 
 	# Detalhes metálicos foscos na lombada e capa (reagem à luz quente única sem adicionar luzes)
 	_trim_material = StandardMaterial3D.new()
@@ -563,9 +610,8 @@ func _build_rig() -> void:
 	_trim_material.metallic = 0.35
 	_trim_material.roughness = 0.52
 
-	_pages_material = StandardMaterial3D.new()
-	_pages_material.albedo_color = Color(0.77, 0.72, 0.60, 1.0)
-	_pages_material.roughness = 0.94
+	_open_page_material = _material_factory.get_paper_material("open_page", MATERIAL_TEX_SIZE)
+	_page_edges_material = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
 
 	_ribbon_material = StandardMaterial3D.new()
 	_ribbon_material.albedo_color = Color(0.42, 0.14, 0.12, 1.0)
@@ -603,6 +649,7 @@ func _build_rig() -> void:
 	back_cover.material_override = _cover_material
 	back_cover.position = Vector3(0.0, COVER_THICKNESS * 0.5, 0.0)
 	_book_root.add_child(back_cover)
+	_cover_meshes.append(back_cover)
 
 	# Lombada + 2 frisos dourados foscos
 	var total_closed_height: float = COVER_THICKNESS * 2.0 + _current_pages_thickness
@@ -613,6 +660,7 @@ func _build_rig() -> void:
 	_spine_mesh_node.mesh = spine_mesh
 	_spine_mesh_node.material_override = _cover_material
 	_book_root.add_child(_spine_mesh_node)
+	_cover_meshes.append(_spine_mesh_node)
 
 	_spine_band_top = MeshInstance3D.new()
 	_spine_band_top.name = "SpineBandTop"
@@ -638,8 +686,17 @@ func _build_rig() -> void:
 	var right_pages_box: BoxMesh = BoxMesh.new()
 	right_pages_box.size = Vector3(BOOK_WIDTH - 0.024, _current_pages_thickness, BOOK_LENGTH - 0.024)
 	_right_pages_mesh.mesh = right_pages_box
-	_right_pages_mesh.material_override = _pages_material
+	_right_pages_mesh.material_override = _page_edges_material
 	_book_root.add_child(_right_pages_mesh)
+
+	_right_open_page_mesh = MeshInstance3D.new()
+	_right_open_page_mesh.name = "RightOpenPage"
+	var right_open_page_box: BoxMesh = BoxMesh.new()
+	right_open_page_box.size = Vector3(BOOK_WIDTH - 0.032, 0.001, BOOK_LENGTH - 0.032)
+	_right_open_page_mesh.mesh = right_open_page_box
+	_right_open_page_mesh.material_override = _open_page_material
+	_right_open_page_mesh.position = Vector3(0.0, _current_pages_thickness * 0.5 + 0.001, 0.0)
+	_right_pages_mesh.add_child(_right_open_page_mesh)
 
 	# Fita marcadora discreta na borda inferior
 	_bookmark_ribbon = MeshInstance3D.new()
@@ -664,6 +721,7 @@ func _build_rig() -> void:
 	front_cover.material_override = _cover_material
 	front_cover.position = Vector3(BOOK_WIDTH * 0.5, COVER_THICKNESS * 0.5, 0.0)
 	_front_cover_pivot.add_child(front_cover)
+	_cover_meshes.append(front_cover)
 
 	# Placa/friso discreto na capa frontal
 	var cover_inlay: MeshInstance3D = MeshInstance3D.new()
@@ -681,9 +739,22 @@ func _build_rig() -> void:
 	var left_pages_box: BoxMesh = BoxMesh.new()
 	left_pages_box.size = Vector3(BOOK_WIDTH - 0.028, _current_pages_thickness * 0.44, BOOK_LENGTH - 0.028)
 	_left_pages_mesh.mesh = left_pages_box
-	_left_pages_mesh.material_override = _pages_material
+	_left_pages_mesh.material_override = _page_edges_material
 	_left_pages_mesh.visible = false
 	_front_cover_pivot.add_child(_left_pages_mesh)
+
+	_left_open_page_mesh = MeshInstance3D.new()
+	_left_open_page_mesh.name = "LeftOpenPage"
+	var left_open_page_box: BoxMesh = BoxMesh.new()
+	left_open_page_box.size = Vector3(BOOK_WIDTH - 0.036, 0.001, BOOK_LENGTH - 0.036)
+	_left_open_page_mesh.mesh = left_open_page_box
+	_left_open_page_mesh.material_override = _open_page_material
+	_left_open_page_mesh.position = Vector3(
+		0.0,
+		_current_pages_thickness * 0.22 + 0.001,
+		0.0
+	)
+	_left_pages_mesh.add_child(_left_open_page_mesh)
 
 	# Pivô de folha fina para animação curta de folhear
 	_page_flip_pivot = Node3D.new()
@@ -696,7 +767,7 @@ func _build_rig() -> void:
 	var leaf_box: BoxMesh = BoxMesh.new()
 	leaf_box.size = Vector3(BOOK_WIDTH - 0.026, 0.004, BOOK_LENGTH - 0.026)
 	leaf_mesh_node.mesh = leaf_box
-	leaf_mesh_node.material_override = _pages_material
+	leaf_mesh_node.material_override = _open_page_material
 	leaf_mesh_node.position = Vector3((BOOK_WIDTH - 0.026) * 0.5, 0.0, 0.0)
 	_page_flip_pivot.add_child(leaf_mesh_node)
 
