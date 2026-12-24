@@ -58,6 +58,9 @@ func _initialize() -> void:
 	var postit_canvas_suite: TestPostitCanvasMath = TestPostitCanvasMath.new()
 	_run_suite("TestPostitCanvasMath", postit_canvas_suite.get_tests())
 
+	var atmo_fx_suite: TestAtmosphereEventFx = TestAtmosphereEventFx.new()
+	_run_suite("TestAtmosphereEventFx", atmo_fx_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

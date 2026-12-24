@@ -4,11 +4,38 @@ extends RefCounted
 const EVENT_NONE: String = ""
 const EVENT_BOOK_FALL: String = "book_fall"
 const EVENT_SHELF_WATCHER: String = "shelf_watcher"
+const EVENT_LAMP_FLICKER: String = "lamp_flicker"
+const EVENT_DISTANT_SOUND: String = "distant_sound"
+const EVENT_BOOK_NUDGE: String = "book_nudge"
+
+const ALL_EVENT_TYPES: Array[String] = [
+	EVENT_BOOK_FALL,
+	EVENT_SHELF_WATCHER,
+	EVENT_LAMP_FLICKER,
+	EVENT_DISTANT_SOUND,
+	EVENT_BOOK_NUDGE,
+]
 
 const DEFAULT_SEED: int = 1337
 const DEFAULT_MIN_INTERVAL_SEC: float = 18.0
 const DEFAULT_MAX_INTERVAL_SEC: float = 34.0
 const BOOK_FALL_WEIGHT: float = 0.55
+
+const DEFAULT_TYPE_COOLDOWNS: Dictionary = {
+	EVENT_BOOK_FALL: 65.0,
+	EVENT_SHELF_WATCHER: 75.0,
+	EVENT_LAMP_FLICKER: 35.0,
+	EVENT_DISTANT_SOUND: 30.0,
+	EVENT_BOOK_NUDGE: 45.0,
+}
+
+const DEFAULT_EVENT_WEIGHTS: Dictionary = {
+	EVENT_BOOK_FALL: 0.20,
+	EVENT_SHELF_WATCHER: 0.15,
+	EVENT_LAMP_FLICKER: 0.25,
+	EVENT_DISTANT_SOUND: 0.22,
+	EVENT_BOOK_NUDGE: 0.18,
+}
 
 const FLICKER_MAX_DROP: float = 0.32
 const FLICKER_MAX_BOOST: float = 0.14
@@ -19,16 +46,30 @@ var _enabled: bool = true
 var _min_interval_sec: float = DEFAULT_MIN_INTERVAL_SEC
 var _max_interval_sec: float = DEFAULT_MAX_INTERVAL_SEC
 var _cooldown_remaining: float = DEFAULT_MIN_INTERVAL_SEC
+var _last_event_type: String = EVENT_NONE
+var _type_cooldowns: Dictionary = {}
+var _type_cooldown_remaining: Dictionary = {}
+var _event_weights: Dictionary = {}
 
 
 func _init(
 	p_seed: int = DEFAULT_SEED,
 	p_min_interval_sec: float = DEFAULT_MIN_INTERVAL_SEC,
-	p_max_interval_sec: float = DEFAULT_MAX_INTERVAL_SEC
+	p_max_interval_sec: float = DEFAULT_MAX_INTERVAL_SEC,
+	p_type_cooldowns: Dictionary = {}
 ) -> void:
 	_rng.seed = p_seed
 	_min_interval_sec = maxf(p_min_interval_sec, 0.1)
 	_max_interval_sec = maxf(p_max_interval_sec, _min_interval_sec)
+
+	_type_cooldowns = DEFAULT_TYPE_COOLDOWNS.duplicate(true)
+	for raw_key: Variant in p_type_cooldowns.keys():
+		var ev_type: String = str(raw_key).strip_edges()
+		if ALL_EVENT_TYPES.has(ev_type):
+			_type_cooldowns[ev_type] = maxf(float(p_type_cooldowns[raw_key]), 0.0)
+
+	_event_weights = DEFAULT_EVENT_WEIGHTS.duplicate(true)
+	reset_pacing_state()
 	reset_timer()
 
 
@@ -44,6 +85,36 @@ func is_enabled() -> bool:
 
 func get_time_until_next() -> float:
 	return _cooldown_remaining
+
+
+func get_last_event_type() -> String:
+	return _last_event_type
+
+
+func get_rng() -> RandomNumberGenerator:
+	return _rng
+
+
+func pick_next_seed() -> int:
+	return _rng.randi()
+
+
+func set_type_cooldown(event_type: String, cooldown_sec: float) -> void:
+	var clean_type: String = event_type.strip_edges()
+	if not ALL_EVENT_TYPES.has(clean_type):
+		return
+	_type_cooldowns[clean_type] = maxf(cooldown_sec, 0.0)
+
+
+func get_type_cooldown_remaining(event_type: String) -> float:
+	return maxf(float(_type_cooldown_remaining.get(event_type, 0.0)), 0.0)
+
+
+func reset_pacing_state() -> void:
+	_last_event_type = EVENT_NONE
+	_type_cooldown_remaining.clear()
+	for ev_type: String in ALL_EVENT_TYPES:
+		_type_cooldown_remaining[ev_type] = 0.0
 
 
 func reset_timer() -> void:
@@ -71,6 +142,109 @@ func step(
 		return EVENT_SHELF_WATCHER
 
 	return EVENT_SHELF_WATCHER
+
+
+func get_eligible_events(
+	context: Dictionary,
+	apply_anti_repeat: bool = true
+) -> Array[String]:
+	var eligible: Array[String] = []
+	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
+	var modal_open: bool = bool(context.get("modal_open", false))
+	if not _enabled or not events_enabled or modal_open:
+		return eligible
+
+	var sound_enabled: bool = bool(context.get("sound_enabled", true))
+	var has_shelves: bool = false
+	if context.has("has_shelves"):
+		has_shelves = bool(context["has_shelves"])
+	else:
+		has_shelves = int(context.get("active_shelf_count", 0)) > 0
+	var has_fall_candidates: bool = bool(context.get("has_fall_candidates", false))
+	var has_nudge_candidate: bool = bool(context.get("has_nudge_candidate", false))
+
+	for ev_type: String in ALL_EVENT_TYPES:
+		if get_type_cooldown_remaining(ev_type) > 0.0:
+			continue
+		if _is_event_allowed_by_context(
+			ev_type,
+			sound_enabled,
+			has_shelves,
+			has_fall_candidates,
+			has_nudge_candidate
+		):
+			eligible.append(ev_type)
+
+	if apply_anti_repeat and eligible.size() > 1 and not _last_event_type.is_empty():
+		var prev_idx: int = eligible.find(_last_event_type)
+		if prev_idx != -1:
+			eligible.remove_at(prev_idx)
+
+	return eligible
+
+
+func step_contextual(delta: float, context: Dictionary) -> String:
+	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
+	var modal_open: bool = bool(context.get("modal_open", false))
+	if not _enabled or not events_enabled or modal_open or delta <= 0.0:
+		return EVENT_NONE
+
+	for ev_type: String in ALL_EVENT_TYPES:
+		var rem: float = float(_type_cooldown_remaining.get(ev_type, 0.0))
+		if rem > 0.0:
+			_type_cooldown_remaining[ev_type] = maxf(rem - delta, 0.0)
+
+	_cooldown_remaining -= delta
+	if _cooldown_remaining > 0.0:
+		return EVENT_NONE
+
+	var eligible: Array[String] = get_eligible_events(context, true)
+	if eligible.is_empty():
+		_cooldown_remaining = 0.0
+		return EVENT_NONE
+
+	var chosen: String = _pick_weighted_event(eligible)
+	_last_event_type = chosen
+	_type_cooldown_remaining[chosen] = maxf(float(_type_cooldowns.get(chosen, 0.0)), 0.0)
+	reset_timer()
+	return chosen
+
+
+func _is_event_allowed_by_context(
+	ev_type: String,
+	sound_enabled: bool,
+	has_shelves: bool,
+	has_fall_candidates: bool,
+	has_nudge_candidate: bool
+) -> bool:
+	if ev_type == EVENT_LAMP_FLICKER:
+		return true
+	if ev_type == EVENT_DISTANT_SOUND:
+		return sound_enabled
+	if ev_type == EVENT_BOOK_NUDGE:
+		return has_shelves and has_nudge_candidate
+	if ev_type == EVENT_BOOK_FALL:
+		return has_shelves and has_fall_candidates
+	if ev_type == EVENT_SHELF_WATCHER:
+		return has_shelves
+	return false
+
+
+func _pick_weighted_event(eligible: Array[String]) -> String:
+	if eligible.size() == 1:
+		return eligible[0]
+
+	var total_weight: float = 0.0
+	for ev_type: String in eligible:
+		total_weight += maxf(float(_event_weights.get(ev_type, 0.1)), 0.001)
+
+	var roll: float = _rng.randf() * total_weight
+	var acc: float = 0.0
+	for ev_type: String in eligible:
+		acc += maxf(float(_event_weights.get(ev_type, 0.1)), 0.001)
+		if roll <= acc:
+			return ev_type
+	return eligible[eligible.size() - 1]
 
 
 static func compute_lamp_flicker(time_sec: float, base_energy: float) -> float:
