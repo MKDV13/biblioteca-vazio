@@ -20,6 +20,10 @@ const FLOOR_TRIPLANAR_SCALE: Vector3 = Vector3(0.76, 0.76, 0.76)
 const FLOOR_NORMAL_SCALE: float = 1.05
 const DUST_PARTICLE_TINT: Color = Color(1.0, 0.90, 0.72, 0.24)
 
+const PREWARM_KIND_WOOD: String = "wood"
+const PREWARM_KIND_BOOK_COVER: String = "book_cover"
+const PREWARM_KIND_PAPER: String = "paper"
+
 # Paleta sóbria de biblioteca escura (8 variantes fixas no pool compartilhado)
 const BOOK_COVER_VARIANTS: Array[Dictionary] = [
 	{
@@ -66,13 +70,234 @@ const BOOK_COVER_VARIANTS: Array[Dictionary] = [
 
 var _material_cache: Dictionary = {}
 
+var _prewarm_mutex: Mutex = Mutex.new()
+var _prewarm_cancel_requested: bool = false
+var _prewarm_active: bool = false
+var _prewarm_completed: bool = false
+var _prewarm_target_keys: Array[String] = []
+var _prewarm_tasks: Array[Dictionary] = []
+var _prewarm_upload_queue: Array[Dictionary] = []
+var _prewarm_pending_maps: Dictionary = {}
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		if _prewarm_mutex is Mutex:
+			_prewarm_mutex.lock()
+			_prewarm_cancel_requested = true
+			_prewarm_mutex.unlock()
+		else:
+			_prewarm_cancel_requested = true
+		for task_entry: Dictionary in _prewarm_tasks:
+			var task_id: int = int(task_entry.get("task_id", -1))
+			if task_id >= 0:
+				WorkerThreadPool.wait_for_task_completion(task_id)
+		_prewarm_tasks.clear()
+		_prewarm_upload_queue.clear()
+		_prewarm_pending_maps.clear()
+		_prewarm_target_keys.clear()
+		_prewarm_active = false
+		_prewarm_completed = false
+
 
 func clear_cache() -> void:
+	shutdown_prewarm()
 	_material_cache.clear()
 
 
 func get_cache_size() -> int:
 	return _material_cache.size()
+
+
+func start_prewarm_library_assets(
+	shelf_wood_size: int = 512,
+	cover_tex_size: int = 256,
+	paper_tex_size: int = 256
+) -> void:
+	if _prewarm_active or _prewarm_completed:
+		return
+
+	var safe_shelf_size: int = ProceduralTextureBakery.clamp_tex_size(shelf_wood_size)
+	var safe_cover_size: int = ProceduralTextureBakery.clamp_tex_size(cover_tex_size)
+	var safe_paper_size: int = ProceduralTextureBakery.clamp_tex_size(paper_tex_size)
+
+	var planned_jobs: Array[Dictionary] = []
+
+	# 1. Madeira das estantes (shelf_wood)
+	var shelf_key: String = "wood:%s:%d" % [ProceduralTextureBakery.WOOD_PRESET_SHELF, safe_shelf_size]
+	planned_jobs.append({
+		"kind": PREWARM_KIND_WOOD,
+		"cache_key": shelf_key,
+		"preset": ProceduralTextureBakery.WOOD_PRESET_SHELF,
+		"seed_val": SEED_SHELF_WOOD,
+		"tex_size": safe_shelf_size,
+		"maps": {},
+		"baked": false,
+	})
+
+	# 2. Pool finito completo de capas de livros (0 .. BOOK_VARIANT_COUNT - 1)
+	for variant_idx: int in range(BOOK_VARIANT_COUNT):
+		var template: Dictionary = BOOK_COVER_VARIANTS[variant_idx]
+		var cover_key: String = "book_cover:%d:%d" % [variant_idx, safe_cover_size]
+		planned_jobs.append({
+			"kind": PREWARM_KIND_BOOK_COVER,
+			"cache_key": cover_key,
+			"variant_index": variant_idx,
+			"style": str(template["style"]),
+			"base_color": template["base_color"] as Color,
+			"seed_val": SEED_BOOK_COVER_BASE + variant_idx * 19,
+			"tex_size": safe_cover_size,
+			"maps": {},
+			"baked": false,
+		})
+
+	# 3. Papéis de corte (page_edges) e página aberta (paper_page -> open_page)
+	var paper_kinds: Array[String] = [
+		ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES,
+		ProceduralTextureBakery.PAPER_KIND_PAPER_PAGE,
+	]
+	for raw_paper_kind: String in paper_kinds:
+		var resolved_paper: String = ProceduralTextureBakery.normalize_paper_kind(raw_paper_kind)
+		var is_edges: bool = resolved_paper == ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES
+		var paper_key: String = "paper:%s:%d" % [resolved_paper, safe_paper_size]
+		planned_jobs.append({
+			"kind": PREWARM_KIND_PAPER,
+			"cache_key": paper_key,
+			"paper_kind": resolved_paper,
+			"seed_val": SEED_PAGE_EDGES if is_edges else SEED_OPEN_PAGE,
+			"tex_size": safe_paper_size,
+			"maps": {},
+			"baked": false,
+		})
+
+	_prewarm_target_keys.clear()
+	_prewarm_tasks.clear()
+	_prewarm_upload_queue.clear()
+	_prewarm_pending_maps.clear()
+
+	_set_prewarm_cancelled(false)
+
+	var seen_keys: Dictionary = {}
+	for job: Dictionary in planned_jobs:
+		var cache_key: String = str(job["cache_key"])
+		if seen_keys.has(cache_key):
+			continue
+		seen_keys[cache_key] = true
+		_prewarm_target_keys.append(cache_key)
+		if _material_cache.has(cache_key):
+			continue
+		var task_id: int = WorkerThreadPool.add_task(
+			Callable(self, "_prewarm_worker_task").bind(job),
+			false,
+			"Prewarm_" + cache_key
+		)
+		_prewarm_tasks.append({
+			"task_id": task_id,
+			"job": job,
+		})
+
+	if _prewarm_tasks.is_empty():
+		_prewarm_active = false
+		_prewarm_completed = true
+	else:
+		_prewarm_active = true
+		_prewarm_completed = false
+
+
+func poll_prewarm_step(max_uploads: int = 1) -> bool:
+	if _prewarm_completed:
+		return true
+	if not _prewarm_active and _prewarm_tasks.is_empty() and _prewarm_upload_queue.is_empty():
+		return false
+
+	# 1. Recolhe tasks concluídas no WorkerThreadPool (sempre com wait_for_task_completion)
+	var remaining_tasks: Array[Dictionary] = []
+	for task_entry: Dictionary in _prewarm_tasks:
+		var task_id: int = int(task_entry["task_id"])
+		if WorkerThreadPool.is_task_completed(task_id):
+			WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: Dictionary = task_entry["job"] as Dictionary
+			var cache_key: String = str(job["cache_key"])
+			if bool(job.get("baked", false)) and not _material_cache.has(cache_key) and not _prewarm_pending_maps.has(cache_key):
+				_prewarm_pending_maps[cache_key] = job["maps"]
+				_prewarm_upload_queue.append(job)
+		else:
+			remaining_tasks.append(task_entry)
+	_prewarm_tasks = remaining_tasks
+
+	# 2. Faz upload fatiado de ImageTexture + StandardMaterial3D na main thread
+	var safe_max_uploads: int = maxi(max_uploads, 1)
+	var uploads_done: int = 0
+	while uploads_done < safe_max_uploads and not _prewarm_upload_queue.is_empty():
+		var job: Dictionary = _prewarm_upload_queue.pop_front() as Dictionary
+		var cache_key: String = str(job["cache_key"])
+		if _material_cache.has(cache_key):
+			_prewarm_pending_maps.erase(cache_key)
+			continue
+
+		var maps: Dictionary = {}
+		if _prewarm_pending_maps.has(cache_key):
+			maps = _prewarm_pending_maps[cache_key] as Dictionary
+			_prewarm_pending_maps.erase(cache_key)
+		elif job.get("maps", null) is Dictionary:
+			maps = job["maps"] as Dictionary
+
+		if maps.is_empty():
+			continue
+
+		var mat: StandardMaterial3D = _materialize_prewarm_job(job, maps)
+		if mat != null:
+			_material_cache[cache_key] = mat
+			uploads_done += 1
+
+	# 3. Atualiza conclusão quando não restam tasks nem uploads pendentes
+	if _prewarm_tasks.is_empty() and _prewarm_upload_queue.is_empty():
+		_prewarm_pending_maps.clear()
+		_prewarm_active = false
+		_prewarm_completed = true
+		return true
+
+	return false
+
+
+func is_prewarm_ready() -> bool:
+	return _prewarm_completed and _prewarm_tasks.is_empty() and _prewarm_upload_queue.is_empty()
+
+
+func get_prewarm_progress() -> float:
+	if _prewarm_completed:
+		return 1.0
+	if _prewarm_target_keys.is_empty():
+		return 0.0
+
+	var cached_count: int = 0
+	var baked_pending_count: int = 0
+	for cache_key: String in _prewarm_target_keys:
+		if _material_cache.has(cache_key):
+			cached_count += 1
+		elif _prewarm_pending_maps.has(cache_key):
+			baked_pending_count += 1
+
+	var weighted_done: float = float(cached_count) + float(baked_pending_count) * 0.5
+	var ratio: float = weighted_done / float(_prewarm_target_keys.size())
+	return clampf(ratio, 0.0, 0.99)
+
+
+func shutdown_prewarm() -> void:
+	_set_prewarm_cancelled(true)
+
+	for task_entry: Dictionary in _prewarm_tasks:
+		var task_id: int = int(task_entry["task_id"])
+		WorkerThreadPool.wait_for_task_completion(task_id)
+
+	_prewarm_tasks.clear()
+	_prewarm_upload_queue.clear()
+	_prewarm_pending_maps.clear()
+	_prewarm_target_keys.clear()
+	_prewarm_active = false
+	_prewarm_completed = false
+
+	_set_prewarm_cancelled(false)
 
 
 func get_wood_material(
@@ -92,20 +317,13 @@ func get_wood_material(
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as StandardMaterial3D
 
-	var seed_val: int = SEED_DESK_WOOD if is_desk else (SEED_FLOOR_WOOD if is_floor else SEED_SHELF_WOOD)
-	var normal_scale: float = 0.54 if is_desk else (FLOOR_NORMAL_SCALE if is_floor else 0.54)
+	var maps: Dictionary = _consume_prewarmed_maps(cache_key)
+	var already_mipmapped: bool = not maps.is_empty()
+	if not already_mipmapped:
+		var seed_val: int = SEED_DESK_WOOD if is_desk else (SEED_FLOOR_WOOD if is_floor else SEED_SHELF_WOOD)
+		maps = ProceduralTextureBakery.bake_wood_maps(resolved_preset, seed_val, safe_size)
 
-	var maps: Dictionary = ProceduralTextureBakery.bake_wood_maps(resolved_preset, seed_val, safe_size)
-	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, true)
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	if is_floor:
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
-	else:
-		mat.vertex_color_use_as_albedo = true
-		mat.vertex_color_is_srgb = false
-
+	var mat: StandardMaterial3D = _finalize_wood_material(resolved_preset, maps, already_mipmapped)
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -120,18 +338,14 @@ func get_paper_material(
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as StandardMaterial3D
 
-	var is_edges: bool = resolved_kind == ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES
-	var seed_val: int = SEED_PAGE_EDGES if is_edges else SEED_OPEN_PAGE
-	var maps: Dictionary = ProceduralTextureBakery.bake_paper_maps(resolved_kind, seed_val, safe_size)
-	var mat: StandardMaterial3D = _build_pbr_material(
-		maps,
-		0.48 if is_edges else 0.30,
-		0.0,
-		true
-	)
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = false
+	var maps: Dictionary = _consume_prewarmed_maps(cache_key)
+	var already_mipmapped: bool = not maps.is_empty()
+	if not already_mipmapped:
+		var is_edges: bool = resolved_kind == ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES
+		var seed_val: int = SEED_PAGE_EDGES if is_edges else SEED_OPEN_PAGE
+		maps = ProceduralTextureBakery.bake_paper_maps(resolved_kind, seed_val, safe_size)
+
+	var mat: StandardMaterial3D = _finalize_paper_material(resolved_kind, maps, already_mipmapped)
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -199,27 +413,174 @@ func get_book_cover_material(
 		return _material_cache[cache_key] as StandardMaterial3D
 
 	var style: String = str(variant["style"])
-	var base_color: Color = variant["base_color"] as Color
-	var seed_val: int = SEED_BOOK_COVER_BASE + variant_idx * 19
-	var maps: Dictionary = ProceduralTextureBakery.bake_book_cover_maps(
-		style,
-		base_color,
-		seed_val,
-		safe_size
-	)
+	var maps: Dictionary = _consume_prewarmed_maps(cache_key)
+	var already_mipmapped: bool = not maps.is_empty()
+	if not already_mipmapped:
+		var base_color: Color = variant["base_color"] as Color
+		var seed_val: int = SEED_BOOK_COVER_BASE + variant_idx * 19
+		maps = ProceduralTextureBakery.bake_book_cover_maps(
+			style,
+			base_color,
+			seed_val,
+			safe_size
+		)
 
+	var mat: StandardMaterial3D = _finalize_book_cover_material(style, maps, already_mipmapped)
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func _prewarm_worker_task(job: Dictionary) -> void:
+	# Executado em WorkerThreadPool: APENAS CPU (Image + generate_mipmaps), zero RenderingServer/ImageTexture
+	if _is_prewarm_cancelled():
+		return
+
+	var kind: String = str(job["kind"])
+	var seed_val: int = int(job["seed_val"])
+	var tex_size: int = int(job["tex_size"])
+	var maps: Dictionary = {}
+
+	if kind == PREWARM_KIND_WOOD:
+		maps = ProceduralTextureBakery.bake_wood_maps(str(job["preset"]), seed_val, tex_size)
+	elif kind == PREWARM_KIND_BOOK_COVER:
+		maps = ProceduralTextureBakery.bake_book_cover_maps(
+			str(job["style"]),
+			job["base_color"] as Color,
+			seed_val,
+			tex_size
+		)
+	elif kind == PREWARM_KIND_PAPER:
+		maps = ProceduralTextureBakery.bake_paper_maps(str(job["paper_kind"]), seed_val, tex_size)
+	else:
+		return
+
+	if _is_prewarm_cancelled() or maps.is_empty():
+		return
+
+	_generate_maps_mipmaps(maps)
+
+	if _is_prewarm_cancelled():
+		return
+
+	job["maps"] = maps
+	job["baked"] = true
+
+
+func _is_prewarm_cancelled() -> bool:
+	_prewarm_mutex.lock()
+	var cancelled: bool = _prewarm_cancel_requested
+	_prewarm_mutex.unlock()
+	return cancelled
+
+
+func _set_prewarm_cancelled(cancelled: bool) -> void:
+	_prewarm_mutex.lock()
+	_prewarm_cancel_requested = cancelled
+	_prewarm_mutex.unlock()
+
+
+func _consume_prewarmed_maps(cache_key: String) -> Dictionary:
+	if _prewarm_pending_maps.has(cache_key):
+		var ready_maps: Dictionary = _prewarm_pending_maps[cache_key] as Dictionary
+		_prewarm_pending_maps.erase(cache_key)
+		return ready_maps
+
+	for idx: int in range(_prewarm_tasks.size()):
+		var task_entry: Dictionary = _prewarm_tasks[idx]
+		var job: Dictionary = task_entry["job"] as Dictionary
+		if str(job["cache_key"]) != cache_key:
+			continue
+		var task_id: int = int(task_entry["task_id"])
+		if WorkerThreadPool.is_task_completed(task_id):
+			WorkerThreadPool.wait_for_task_completion(task_id)
+			_prewarm_tasks.remove_at(idx)
+			if bool(job.get("baked", false)) and job.get("maps", null) is Dictionary:
+				return job["maps"] as Dictionary
+		break
+
+	return {}
+
+
+func _materialize_prewarm_job(job: Dictionary, maps: Dictionary) -> StandardMaterial3D:
+	var kind: String = str(job["kind"])
+	if kind == PREWARM_KIND_WOOD:
+		return _finalize_wood_material(str(job["preset"]), maps, true)
+	if kind == PREWARM_KIND_BOOK_COVER:
+		return _finalize_book_cover_material(str(job["style"]), maps, true)
+	if kind == PREWARM_KIND_PAPER:
+		return _finalize_paper_material(str(job["paper_kind"]), maps, true)
+	return null
+
+
+static func _finalize_wood_material(
+	resolved_preset: String,
+	maps: Dictionary,
+	already_mipmapped: bool
+) -> StandardMaterial3D:
+	var is_desk: bool = resolved_preset == ProceduralTextureBakery.WOOD_PRESET_DESK
+	var is_floor: bool = resolved_preset == ProceduralTextureBakery.WOOD_PRESET_FLOOR
+	var normal_scale: float = 0.54 if is_desk else (FLOOR_NORMAL_SCALE if is_floor else 0.54)
+
+	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, not already_mipmapped)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if is_floor:
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
+	else:
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = false
+	return mat
+
+
+static func _finalize_paper_material(
+	resolved_kind: String,
+	maps: Dictionary,
+	already_mipmapped: bool
+) -> StandardMaterial3D:
+	var is_edges: bool = resolved_kind == ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES
+	var mat: StandardMaterial3D = _build_pbr_material(
+		maps,
+		0.48 if is_edges else 0.30,
+		0.0,
+		not already_mipmapped
+	)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	return mat
+
+
+static func _finalize_book_cover_material(
+	style: String,
+	maps: Dictionary,
+	already_mipmapped: bool
+) -> StandardMaterial3D:
 	var normal_scale: float = 0.36
 	if style == ProceduralTextureBakery.COVER_STYLE_LEATHER:
 		normal_scale = 0.52
 	elif style == ProceduralTextureBakery.COVER_STYLE_LINEN:
 		normal_scale = 0.46
 
-	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, true)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, not already_mipmapped)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
-	_material_cache[cache_key] = mat
 	return mat
+
+
+static func _generate_maps_mipmaps(maps: Dictionary) -> void:
+	var albedo_img: Image = maps.get("albedo", null) as Image
+	if albedo_img != null and not albedo_img.is_empty() and not albedo_img.has_mipmaps():
+		albedo_img.generate_mipmaps(false)
+
+	var rough_img: Image = maps.get("roughness", null) as Image
+	if rough_img != null and not rough_img.is_empty() and not rough_img.has_mipmaps():
+		rough_img.generate_mipmaps(false)
+
+	var normal_img: Image = maps.get("normal", null) as Image
+	if normal_img != null and not normal_img.is_empty() and not normal_img.has_mipmaps():
+		normal_img.generate_mipmaps(true)
 
 
 static func _build_pbr_material(
@@ -228,6 +589,9 @@ static func _build_pbr_material(
 	metallic: float,
 	with_mipmaps: bool = false
 ) -> StandardMaterial3D:
+	if with_mipmaps:
+		_generate_maps_mipmaps(maps)
+
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = Color.WHITE
 	mat.metallic = clampf(metallic, 0.0, 1.0)
@@ -238,20 +602,14 @@ static func _build_pbr_material(
 
 	var albedo_img: Image = maps.get("albedo", null) as Image
 	if albedo_img != null and not albedo_img.is_empty():
-		if with_mipmaps:
-			albedo_img.generate_mipmaps(false)
 		mat.albedo_texture = ImageTexture.create_from_image(albedo_img)
 
 	var rough_img: Image = maps.get("roughness", null) as Image
 	if rough_img != null and not rough_img.is_empty():
-		if with_mipmaps:
-			rough_img.generate_mipmaps(false)
 		mat.roughness_texture = ImageTexture.create_from_image(rough_img)
 
 	var normal_img: Image = maps.get("normal", null) as Image
 	if normal_img != null and not normal_img.is_empty():
-		if with_mipmaps:
-			normal_img.generate_mipmaps(true)
 		mat.normal_texture = ImageTexture.create_from_image(normal_img)
 
 	return mat

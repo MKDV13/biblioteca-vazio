@@ -11,6 +11,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_bakery_safe_fallbacks_and_tex_size_clamp", "callable": Callable(self, "test_bakery_safe_fallbacks_and_tex_size_clamp")},
 		{"name": "test_factory_material_properties_cache_reuse_and_clear", "callable": Callable(self, "test_factory_material_properties_cache_reuse_and_clear")},
 		{"name": "test_book_cover_variants_sober_palette_and_pool_cap", "callable": Callable(self, "test_book_cover_variants_sober_palette_and_pool_cap")},
+		{"name": "test_async_prewarm_populates_cache_deterministically_and_cleans_up", "callable": Callable(self, "test_async_prewarm_populates_cache_deterministically_and_cleans_up")},
 	]
 
 
@@ -25,6 +26,15 @@ func _maps_equal(maps_a: Dictionary, maps_b: Dictionary) -> bool:
 		if img_a.get_data() != img_b.get_data():
 			return false
 	return true
+
+
+func _texture_has_mipmaps(tex: Texture2D) -> bool:
+	if tex == null:
+		return false
+	if tex.has_mipmaps():
+		return true
+	var img: Image = tex.get_image()
+	return img != null and img.has_mipmaps()
 
 
 func _validate_map_bundle(maps: Dictionary, expected_size: int, label: String) -> bool:
@@ -262,6 +272,149 @@ func test_book_cover_variants_sober_palette_and_pool_cap() -> bool:
 	factory.clear_cache()
 	if factory.get_cache_size() != 0:
 		printerr("  clear_cache() não limpou pool de capas.")
+		return false
+
+	return true
+
+
+func test_async_prewarm_populates_cache_deterministically_and_cleans_up() -> bool:
+	var prewarm_size: int = 64
+	var expected_total: int = 1 + ProceduralMaterialFactory.BOOK_VARIANT_COUNT + 2
+
+	var factory: ProceduralMaterialFactory = ProceduralMaterialFactory.new()
+	if factory.is_prewarm_ready() or not is_equal_approx(factory.get_prewarm_progress(), 0.0):
+		printerr("  Estado inicial de prewarm inválido.")
+		return false
+
+	factory.start_prewarm_library_assets(prewarm_size, prewarm_size, prewarm_size)
+	# Idempotência enquanto em execução
+	factory.start_prewarm_library_assets(prewarm_size, prewarm_size, prewarm_size)
+
+	var deadline_ms: int = Time.get_ticks_msec() + 10000
+	var done: bool = false
+	while Time.get_ticks_msec() < deadline_ms:
+		var prog: float = factory.get_prewarm_progress()
+		if prog < 0.0 or prog > 1.0:
+			printerr("  get_prewarm_progress() fora de [0, 1]: %.3f" % prog)
+			factory.shutdown_prewarm()
+			return false
+		done = factory.poll_prewarm_step(2)
+		if done:
+			break
+		OS.delay_msec(2)
+
+	if not done or not factory.is_prewarm_ready() or not is_equal_approx(factory.get_prewarm_progress(), 1.0):
+		printerr("  Prewarm não concluiu dentro do timeout (done=%s ready=%s prog=%.3f)." % [str(done), str(factory.is_prewarm_ready()), factory.get_prewarm_progress()])
+		factory.shutdown_prewarm()
+		return false
+
+	if factory.get_cache_size() != expected_total:
+		printerr("  Esperado %d materiais no cache após prewarm, obtido %d." % [expected_total, factory.get_cache_size()])
+		factory.clear_cache()
+		return false
+
+	# Idempotência após conclusão
+	factory.start_prewarm_library_assets(prewarm_size, prewarm_size, prewarm_size)
+	if not factory.is_prewarm_ready() or not factory.poll_prewarm_step(1) or factory.get_cache_size() != expected_total:
+		printerr("  Chamada repetida após conclusão quebrou idempotência do prewarm.")
+		factory.clear_cache()
+		return false
+
+	# Verifica reúso exato no cache (zero novas entradas) e propriedades PBR/mipmaps
+	var shelf_mat: StandardMaterial3D = factory.get_wood_material("shelf_wood", prewarm_size)
+	var shelf_mat_2: StandardMaterial3D = factory.get_wood_material("shelf_wood", prewarm_size)
+	var edges_mat: StandardMaterial3D = factory.get_paper_material("page_edges", prewarm_size)
+	var page_mat: StandardMaterial3D = factory.get_paper_material("paper_page", prewarm_size)
+	var open_mat: StandardMaterial3D = factory.get_paper_material("open_page", prewarm_size)
+
+	if shelf_mat == null or shelf_mat != shelf_mat_2 or edges_mat == null or page_mat == null or page_mat != open_mat:
+		printerr("  Getters não reutilizaram materiais pré-aquecidos de madeira/papel.")
+		factory.clear_cache()
+		return false
+
+	var cover_keys_by_slot: Dictionary = {}
+	for i: int in range(200):
+		var key: String = "prewarm_cover_probe_%03d" % i
+		var v_idx: int = int(ProceduralMaterialFactory.resolve_book_cover_variant(key)["variant_index"])
+		if not cover_keys_by_slot.has(v_idx):
+			cover_keys_by_slot[v_idx] = key
+		if cover_keys_by_slot.size() >= ProceduralMaterialFactory.BOOK_VARIANT_COUNT:
+			break
+
+	if cover_keys_by_slot.size() < ProceduralMaterialFactory.BOOK_VARIANT_COUNT:
+		printerr("  Não foi possível localizar chaves para todos os %d slots de capa." % ProceduralMaterialFactory.BOOK_VARIANT_COUNT)
+		factory.clear_cache()
+		return false
+
+	var mats_to_validate: Array[StandardMaterial3D] = [shelf_mat, edges_mat, page_mat]
+	for slot_idx: int in range(ProceduralMaterialFactory.BOOK_VARIANT_COUNT):
+		var key: String = str(cover_keys_by_slot[slot_idx])
+		var cover_1: StandardMaterial3D = factory.get_book_cover_material(key, prewarm_size)
+		var cover_2: StandardMaterial3D = factory.get_book_cover_material(key, prewarm_size)
+		if cover_1 == null or cover_1 != cover_2:
+			printerr("  Capa pré-aquecida inválida ou não reutilizada no slot %d." % slot_idx)
+			factory.clear_cache()
+			return false
+		mats_to_validate.append(cover_1)
+
+	if factory.get_cache_size() != expected_total:
+		printerr("  Getters criaram novas entradas além do cache pré-aquecido (%d != %d)." % [factory.get_cache_size(), expected_total])
+		factory.clear_cache()
+		return false
+
+	for mat: StandardMaterial3D in mats_to_validate:
+		if not mat.vertex_color_use_as_albedo or mat.vertex_color_is_srgb:
+			printerr("  Material pré-aquecido sem vertex_color_use_as_albedo linear.")
+			factory.clear_cache()
+			return false
+		if mat.texture_filter != BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC:
+			printerr("  Material pré-aquecido sem filtro anisotrópico com mipmaps.")
+			factory.clear_cache()
+			return false
+		if not mat.normal_enabled or mat.normal_scale < 0.25 or mat.normal_scale > 0.541:
+			printerr("  Material pré-aquecido com normal_scale fora de [0.25, 0.54]: %.4f" % mat.normal_scale)
+			factory.clear_cache()
+			return false
+		for tex: Texture2D in [mat.albedo_texture, mat.roughness_texture, mat.normal_texture]:
+			if tex == null or tex.get_width() != prewarm_size or tex.get_height() != prewarm_size:
+				printerr("  Dimensão de textura pré-aquecida divergente de %d." % prewarm_size)
+				factory.clear_cache()
+				return false
+			if not _texture_has_mipmaps(tex):
+				printerr("  Textura pré-aquecida sem mipmaps ativos.")
+				factory.clear_cache()
+				return false
+
+	# Paridade determinística entre material pré-aquecido assincronamente e síncrono
+	var sync_factory: ProceduralMaterialFactory = ProceduralMaterialFactory.new()
+	var sync_shelf: StandardMaterial3D = sync_factory.get_wood_material("shelf_wood", prewarm_size)
+	var sync_edges: StandardMaterial3D = sync_factory.get_paper_material("page_edges", prewarm_size)
+	var shelf_img_a: Image = shelf_mat.albedo_texture.get_image()
+	var shelf_img_b: Image = sync_shelf.albedo_texture.get_image()
+	var edges_img_a: Image = edges_mat.normal_texture.get_image()
+	var edges_img_b: Image = sync_edges.normal_texture.get_image()
+	sync_factory.clear_cache()
+
+	if shelf_img_a == null or shelf_img_b == null or shelf_img_a.get_data() != shelf_img_b.get_data():
+		printerr("  Albedo de shelf_wood pré-aquecido divergiu do bake síncrono.")
+		factory.clear_cache()
+		return false
+	if edges_img_a == null or edges_img_b == null or edges_img_a.get_data() != edges_img_b.get_data():
+		printerr("  Normal de page_edges pré-aquecido divergiu do bake síncrono.")
+		factory.clear_cache()
+		return false
+
+	# Limpeza via shutdown_prewarm() + clear_cache() e cancelamento seguro em voo
+	factory.shutdown_prewarm()
+	factory.clear_cache()
+	if factory.get_cache_size() != 0 or factory.is_prewarm_ready() or not is_equal_approx(factory.get_prewarm_progress(), 0.0):
+		printerr("  shutdown_prewarm() + clear_cache() não resetaram o estado corretamente.")
+		return false
+
+	factory.start_prewarm_library_assets(prewarm_size, prewarm_size, prewarm_size)
+	factory.shutdown_prewarm()
+	if factory.is_prewarm_ready():
+		printerr("  shutdown_prewarm() imediato deveria cancelar e manter is_prewarm_ready() == false.")
 		return false
 
 	return true
