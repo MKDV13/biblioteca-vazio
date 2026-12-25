@@ -83,8 +83,11 @@ func test_floor_wood_determinism_distinction_quality_and_cache() -> bool:
 	if mat_1 == null or mat_1 != mat_2 or mat_1 == mat_shelf:
 		printerr("  Cache/distinção de floor_wood falhou na fábrica.")
 		return false
-	if not mat_1.uv1_triplanar or mat_1.albedo_texture == null or mat_1.roughness_texture == null or mat_1.normal_texture == null:
-		printerr("  Material floor_wood sem triplanar ou texturas PBR obrigatórias.")
+	if mat_1.uv1_triplanar or mat_1.uv1_world_triplanar or mat_1.uv1_scale.x <= 1.0:
+		printerr("  Material floor_wood deveria usar mapeamento planar (uv1_triplanar=false, uv1_scale.x > 1.0).")
+		return false
+	if mat_1.albedo_texture == null or mat_1.roughness_texture == null or mat_1.normal_texture == null:
+		printerr("  Material floor_wood sem texturas PBR obrigatórias.")
 		return false
 
 	factory.clear_cache()

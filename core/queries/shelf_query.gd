@@ -3,6 +3,7 @@ extends RefCounted
 
 const DEFAULT_LAYOUT_SEED: int = 42
 const DEFAULT_MAX_SHELVES: int = 12
+const DEFAULT_SHELVES_PER_SECTOR: int = 24
 const GENERIC_FORMAT_TAGS: Array[String] = [
 	"pdf",
 	"docx",
@@ -34,6 +35,41 @@ static func list_all_tags(snapshot: CatalogSnapshot) -> Array[String]:
 	return tags
 
 
+static func list_tags_with_counts(snapshot: CatalogSnapshot) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if snapshot == null:
+		return result
+
+	var counts: Dictionary = {}
+	for anchor: AnchorRecord in snapshot.anchors:
+		if anchor == null:
+			continue
+		var seen_in_anchor: Dictionary = {}
+		for raw_tag: String in anchor.tags:
+			var normalized: String = CatalogRepository.normalize_tag(raw_tag)
+			if normalized.is_empty() or seen_in_anchor.has(normalized):
+				continue
+			seen_in_anchor[normalized] = true
+			counts[normalized] = int(counts.get(normalized, 0)) + 1
+
+	for tag_key: Variant in counts.keys():
+		var clean_tag: String = str(tag_key)
+		result.append({
+			"tag": "#" + clean_tag,
+			"count": int(counts[tag_key]),
+		})
+
+	result.sort_custom(
+		func(a: Dictionary, b: Dictionary) -> bool:
+			var ca: int = int(a.get("count", 0))
+			var cb: int = int(b.get("count", 0))
+			if ca != cb:
+				return ca > cb
+			return str(a.get("tag", "")) < str(b.get("tag", ""))
+	)
+	return result
+
+
 static func build_shelf_by_tag(snapshot: CatalogSnapshot, raw_tag: String) -> ShelfProjection:
 	var normalized: String = CatalogRepository.normalize_tag(raw_tag)
 	var title: String = "#" + normalized if not normalized.is_empty() else "#"
@@ -56,39 +92,130 @@ static func build_shelf_by_tag(snapshot: CatalogSnapshot, raw_tag: String) -> Sh
 	return ShelfProjection.new("tag:" + normalized, title, "tag", normalized, items)
 
 
+static func build_shelf_by_postit_color(
+	snapshot: CatalogSnapshot,
+	color: String
+) -> ShelfProjection:
+	var norm_color: String = PostitQuery.normalize_color(color)
+	var title: String = "Post-its: %s" % norm_color.capitalize()
+	var items: Array[ShelfItem] = []
+	if snapshot == null:
+		return ShelfProjection.new("postit_color:" + norm_color, title, "postit_color", norm_color, items)
+
+	var source_map: Dictionary = _build_source_map(snapshot)
+	for anchor: AnchorRecord in snapshot.anchors:
+		if not PostitQuery.is_postit(anchor):
+			continue
+		if PostitQuery.extract_color(anchor) != norm_color:
+			continue
+		var source: SourceRecord = source_map.get(anchor.source_id, null) as SourceRecord
+		items.append(_make_shelf_item(anchor, source))
+
+	return ShelfProjection.new("postit_color:" + norm_color, title, "postit_color", norm_color, items)
+
+
+static func build_annotated_shelves(
+	snapshot: CatalogSnapshot,
+	max_shelves: int = DEFAULT_SHELVES_PER_SECTOR
+) -> Array[ShelfProjection]:
+	if snapshot == null or max_shelves <= 0:
+		return []
+
+	var annotated_source_ids: Dictionary = {}
+	for anchor: AnchorRecord in snapshot.anchors:
+		if PostitQuery.is_postit(anchor):
+			var src_id: String = anchor.source_id.strip_edges()
+			if not src_id.is_empty():
+				annotated_source_ids[src_id] = true
+
+	if annotated_source_ids.is_empty():
+		return []
+
+	var all_annotated: Array[ShelfProjection] = _build_all_shelf_buckets(
+		snapshot,
+		"by_source",
+		annotated_source_ids
+	)
+	if all_annotated.size() <= max_shelves:
+		return all_annotated
+	return all_annotated.slice(0, max_shelves)
+
+
+static func count_total_shelves(
+	snapshot: CatalogSnapshot,
+	mode: String = "by_source"
+) -> int:
+	if snapshot == null:
+		return 0
+	return _build_all_shelf_buckets(snapshot, mode).size()
+
+
 static func build_all_shelves(
 	snapshot: CatalogSnapshot,
 	mode: String = "by_source",
-	max_shelves: int = DEFAULT_MAX_SHELVES
+	max_shelves: int = DEFAULT_MAX_SHELVES,
+	sector_index: int = 0,
+	shelves_per_sector: int = DEFAULT_SHELVES_PER_SECTOR
 ) -> Array[ShelfProjection]:
 	var projections: Array[ShelfProjection] = []
-	if snapshot == null or max_shelves <= 0:
+	if snapshot == null or max_shelves <= 0 or shelves_per_sector <= 0:
+		return projections
+
+	var all_buckets: Array[ShelfProjection] = _build_all_shelf_buckets(snapshot, mode)
+	if all_buckets.is_empty():
+		return projections
+
+	var safe_sector: int = maxi(sector_index, 0)
+	var safe_per_sector: int = maxi(shelves_per_sector, 1)
+	var start_idx: int = safe_sector * safe_per_sector
+	if start_idx >= all_buckets.size():
+		return projections
+
+	var page_limit: int = mini(max_shelves, safe_per_sector)
+	var end_idx: int = mini(start_idx + page_limit, all_buckets.size())
+	for idx: int in range(start_idx, end_idx):
+		projections.append(all_buckets[idx])
+	return projections
+
+
+static func _build_all_shelf_buckets(
+	snapshot: CatalogSnapshot,
+	mode: String = "by_source",
+	allowed_source_ids: Dictionary = {}
+) -> Array[ShelfProjection]:
+	var projections: Array[ShelfProjection] = []
+	if snapshot == null:
 		return projections
 
 	if mode == "by_tag":
 		var all_tags: Array[String] = list_all_tags(snapshot)
 		for tag: String in all_tags:
-			if projections.size() >= max_shelves:
-				break
 			var tag_proj: ShelfProjection = build_shelf_by_tag(snapshot, tag)
 			if not tag_proj.is_empty():
 				projections.append(tag_proj)
 		return projections
 
 	var anchors_by_source: Dictionary = {}
+	var postit_counts_by_source: Dictionary = {}
 	for anchor: AnchorRecord in snapshot.anchors:
 		if anchor == null:
 			continue
 		var src_id: String = anchor.source_id
+		if PostitQuery.is_postit(anchor):
+			postit_counts_by_source[src_id] = int(postit_counts_by_source.get(src_id, 0)) + 1
+			continue
 		if not anchors_by_source.has(src_id):
 			anchors_by_source[src_id] = []
 		(anchors_by_source[src_id] as Array).append(anchor)
 
+	var filter_sources: bool = not allowed_source_ids.is_empty()
 	var collection_buckets: Dictionary = {}
 	var ordered_buckets: Array[Dictionary] = []
 
 	for source: SourceRecord in snapshot.sources:
 		if source == null:
+			continue
+		if filter_sources and not allowed_source_ids.has(source.id):
 			continue
 		var raw_anchor_list_var: Variant = anchors_by_source.get(source.id, [])
 		if not (raw_anchor_list_var is Array) or (raw_anchor_list_var as Array).is_empty():
@@ -105,6 +232,7 @@ static func build_all_shelves(
 		if source_items.is_empty():
 			continue
 
+		var src_postit_count: int = int(postit_counts_by_source.get(source.id, 0))
 		var col_info: Dictionary = _resolve_source_collection(source, source_anchors)
 		if not col_info.is_empty():
 			var col_key: String = str(col_info.get("key", "")).strip_edges()
@@ -117,47 +245,140 @@ static func build_all_shelves(
 				var existing_items: Array[ShelfItem] = existing["items"] as Array[ShelfItem]
 				for item: ShelfItem in source_items:
 					existing_items.append(item)
+				var existing_pc: Dictionary = existing["postit_counts"] as Dictionary
+				if src_postit_count > 0:
+					existing_pc[source.id] = src_postit_count
 				if bool(col_info.get("explicit_title", false)) and not bool(existing.get("explicit_title", false)):
 					existing["title"] = col_title
 					existing["explicit_title"] = true
-			elif ordered_buckets.size() < max_shelves:
+			else:
+				var pc_map: Dictionary = {}
+				if src_postit_count > 0:
+					pc_map[source.id] = src_postit_count
 				var bucket: Dictionary = {
 					"shelf_id": "collection:" + col_key,
 					"title": col_title,
 					"query_kind": "collection",
 					"query_value": col_key,
 					"items": source_items,
+					"postit_counts": pc_map,
 					"explicit_title": bool(col_info.get("explicit_title", false)),
 				}
 				collection_buckets[col_key] = bucket
 				ordered_buckets.append(bucket)
 		else:
-			if ordered_buckets.size() >= max_shelves:
-				continue
 			var resolved_title: String = source.title.strip_edges()
 			if resolved_title.is_empty():
 				resolved_title = source.id
+			var pc_map_single: Dictionary = {}
+			if src_postit_count > 0:
+				pc_map_single[source.id] = src_postit_count
 			ordered_buckets.append({
 				"shelf_id": "source:" + source.id,
 				"title": resolved_title,
 				"query_kind": "source",
 				"query_value": source.id,
 				"items": source_items,
+				"postit_counts": pc_map_single,
 			})
 
 	for bucket: Dictionary in ordered_buckets:
-		if projections.size() >= max_shelves:
-			break
 		var typed_items: Array[ShelfItem] = bucket["items"] as Array[ShelfItem]
-		projections.append(ShelfProjection.new(
+		var proj: ShelfProjection = ShelfProjection.new(
 			str(bucket["shelf_id"]),
 			str(bucket["title"]),
 			str(bucket["query_kind"]),
 			str(bucket["query_value"]),
 			typed_items
-		))
+		)
+		var pc_dict: Dictionary = bucket.get("postit_counts", {}) as Dictionary
+		if not pc_dict.is_empty():
+			proj.set_meta("postit_counts_by_source", pc_dict)
+		projections.append(proj)
 
 	return projections
+
+
+static func compute_deterministic_slot_descriptors(
+	count: int,
+	seed_value: int = DEFAULT_LAYOUT_SEED,
+	clearance_radius: float = 4.6
+) -> Array[Dictionary]:
+	var descriptors: Array[Dictionary] = []
+	if count <= 0:
+		return descriptors
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = seed_value
+
+	var min_radius: float = maxf(clearance_radius, 3.0)
+	var base_radius: float = maxf(min_radius + 0.65, 5.25)
+
+	var remaining: int = count
+	var ring_index: int = 0
+	var slot_index: int = 0
+	var ring_radius: float = base_radius
+
+	while remaining > 0:
+		var ring_cap: int = 6
+		var max_step_deg: float = 28.0
+		var max_span_deg: float = 140.0
+		var radial_jitter_min: float = -0.10
+		var radial_jitter_max: float = 0.22
+
+		if ring_index == 1:
+			ring_cap = 10
+			max_step_deg = 24.0
+			max_span_deg = 216.0
+			radial_jitter_min = -0.12
+			radial_jitter_max = 0.26
+		elif ring_index == 2:
+			ring_cap = 16
+			max_step_deg = 18.0
+			max_span_deg = 270.0
+			radial_jitter_min = -0.14
+			radial_jitter_max = 0.28
+		elif ring_index >= 3:
+			var safe_chord: float = 2.75
+			var arc_span_rad: float = deg_to_rad(280.0)
+			ring_cap = maxi(16, int(floor((arc_span_rad * ring_radius) / safe_chord)) + 1)
+			max_step_deg = 280.0 / float(maxi(ring_cap - 1, 1))
+			max_span_deg = 280.0
+			radial_jitter_min = -0.14
+			radial_jitter_max = 0.28
+
+		var ring_count: int = mini(remaining, ring_cap)
+		var step_rad: float = deg_to_rad(max_step_deg)
+		var span_rad: float = minf(deg_to_rad(max_span_deg), step_rad * float(maxi(ring_count - 1, 0)))
+
+		for local_idx: int in range(ring_count):
+			var t: float = 0.5 if ring_count == 1 else float(local_idx) / float(ring_count - 1)
+			var angle: float = lerpf(-span_rad * 0.5, span_rad * 0.5, t)
+			var radius: float = maxf(ring_radius + rng.randf_range(radial_jitter_min, radial_jitter_max), min_radius)
+			var elevation_y: float = 0.0
+			var pos: Vector3 = Vector3(sin(angle) * radius, elevation_y, -cos(angle) * radius)
+			var xform: Transform3D = Transform3D(Basis.IDENTITY, pos).looking_at(Vector3(0.0, elevation_y, 0.0), Vector3.UP)
+			descriptors.append({
+				"slot_index": slot_index,
+				"transform": xform,
+				"ring_index": ring_index,
+				"elevation_y": elevation_y,
+				"scale_tier": 0,
+				"radius": radius,
+				"angle_rad": angle,
+			})
+			slot_index += 1
+
+		remaining -= ring_count
+		ring_index += 1
+		if ring_index == 1:
+			ring_radius += 2.85
+		elif ring_index == 2:
+			ring_radius += 3.05
+		else:
+			ring_radius += 3.15
+
+	return descriptors
 
 
 static func compute_deterministic_slots(
@@ -166,38 +387,13 @@ static func compute_deterministic_slots(
 	clearance_radius: float = 4.6
 ) -> Array[Transform3D]:
 	var slots: Array[Transform3D] = []
-	if count <= 0:
-		return slots
-
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = seed_value
-
-	var min_radius: float = maxf(clearance_radius, 3.0)
-	var inner_radius: float = maxf(min_radius + 0.65, 5.25)
-	var outer_radius: float = inner_radius + 2.85
-	var inner_cap: int = mini(count, 6)
-	var outer_count: int = maxi(count - inner_cap, 0)
-
-	var inner_step: float = deg_to_rad(28.0)
-	var inner_span: float = minf(deg_to_rad(140.0), inner_step * float(maxi(inner_cap - 1, 0)))
-
-	for idx: int in range(inner_cap):
-		var t: float = 0.5 if inner_cap == 1 else float(idx) / float(inner_cap - 1)
-		var angle: float = lerpf(-inner_span * 0.5, inner_span * 0.5, t)
-		var radius: float = maxf(inner_radius + rng.randf_range(-0.10, 0.22), min_radius)
-		var pos: Vector3 = Vector3(sin(angle) * radius, 0.0, -cos(angle) * radius)
-		slots.append(Transform3D(Basis.IDENTITY, pos).looking_at(Vector3.ZERO, Vector3.UP))
-
-	if outer_count > 0:
-		var outer_step: float = deg_to_rad(24.0)
-		var outer_span: float = minf(deg_to_rad(148.0), outer_step * float(maxi(outer_count - 1, 0)))
-		for idx: int in range(outer_count):
-			var t: float = 0.5 if outer_count == 1 else float(idx) / float(outer_count - 1)
-			var angle: float = lerpf(-outer_span * 0.5, outer_span * 0.5, t)
-			var radius: float = maxf(outer_radius + rng.randf_range(-0.12, 0.26), min_radius)
-			var pos: Vector3 = Vector3(sin(angle) * radius, 0.0, -cos(angle) * radius)
-			slots.append(Transform3D(Basis.IDENTITY, pos).looking_at(Vector3.ZERO, Vector3.UP))
-
+	var descriptors: Array[Dictionary] = compute_deterministic_slot_descriptors(
+		count,
+		seed_value,
+		clearance_radius
+	)
+	for desc: Dictionary in descriptors:
+		slots.append(desc["transform"] as Transform3D)
 	return slots
 
 

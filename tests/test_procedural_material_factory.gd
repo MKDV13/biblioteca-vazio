@@ -37,6 +37,38 @@ func _texture_has_mipmaps(tex: Texture2D) -> bool:
 	return img != null and img.has_mipmaps()
 
 
+func _images_parity_ok(img_a: Image, img_b: Image, max_mean_err: float) -> bool:
+	if img_a == null or img_b == null:
+		return false
+	if img_a.get_size() != img_b.get_size():
+		return false
+	if not img_a.is_compressed() and not img_b.is_compressed():
+		return img_a.get_data() == img_b.get_data()
+	var a: Image = img_a.duplicate() as Image
+	var b: Image = img_b.duplicate() as Image
+	if a.is_compressed():
+		a.decompress()
+	if b.is_compressed():
+		b.decompress()
+	if a.has_mipmaps():
+		a.clear_mipmaps()
+	if b.has_mipmaps():
+		b.clear_mipmaps()
+	if a.get_format() != Image.FORMAT_RGBA8:
+		a.convert(Image.FORMAT_RGBA8)
+	if b.get_format() != Image.FORMAT_RGBA8:
+		b.convert(Image.FORMAT_RGBA8)
+	var da: PackedByteArray = a.get_data()
+	var db: PackedByteArray = b.get_data()
+	if da.size() != db.size() or da.is_empty():
+		return false
+	var diff_sum: int = 0
+	for i: int in range(da.size()):
+		diff_sum += absi(int(da[i]) - int(db[i]))
+	var mean_err: float = float(diff_sum) / (float(da.size()) * 255.0)
+	return mean_err < max_mean_err
+
+
 func _validate_map_bundle(maps: Dictionary, expected_size: int, label: String) -> bool:
 	for key: String in ["albedo", "roughness", "normal"]:
 		var img: Image = maps.get(key, null) as Image
@@ -385,21 +417,27 @@ func test_async_prewarm_populates_cache_deterministically_and_cleans_up() -> boo
 				factory.clear_cache()
 				return false
 
-	# Paridade determinística entre material pré-aquecido assincronamente e síncrono
+	# Paridade determinística entre material pré-aquecido assincronamente e síncrono (aceitando S3TC em albedo/normal)
 	var sync_factory: ProceduralMaterialFactory = ProceduralMaterialFactory.new()
 	var sync_shelf: StandardMaterial3D = sync_factory.get_wood_material("shelf_wood", prewarm_size)
 	var sync_edges: StandardMaterial3D = sync_factory.get_paper_material("page_edges", prewarm_size)
 	var shelf_img_a: Image = shelf_mat.albedo_texture.get_image()
 	var shelf_img_b: Image = sync_shelf.albedo_texture.get_image()
+	var shelf_rough_a: Image = shelf_mat.roughness_texture.get_image()
+	var shelf_rough_b: Image = sync_shelf.roughness_texture.get_image()
 	var edges_img_a: Image = edges_mat.normal_texture.get_image()
 	var edges_img_b: Image = sync_edges.normal_texture.get_image()
 	sync_factory.clear_cache()
 
-	if shelf_img_a == null or shelf_img_b == null or shelf_img_a.get_data() != shelf_img_b.get_data():
+	if not _images_parity_ok(shelf_img_a, shelf_img_b, 0.04):
 		printerr("  Albedo de shelf_wood pré-aquecido divergiu do bake síncrono.")
 		factory.clear_cache()
 		return false
-	if edges_img_a == null or edges_img_b == null or edges_img_a.get_data() != edges_img_b.get_data():
+	if shelf_rough_a == null or shelf_rough_b == null or shelf_rough_a.get_data() != shelf_rough_b.get_data():
+		printerr("  Roughness R8 de shelf_wood pré-aquecido divergiu do bake síncrono.")
+		factory.clear_cache()
+		return false
+	if not _images_parity_ok(edges_img_a, edges_img_b, 0.04):
 		printerr("  Normal de page_edges pré-aquecido divergiu do bake síncrono.")
 		factory.clear_cache()
 		return false

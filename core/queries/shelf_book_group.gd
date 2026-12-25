@@ -118,31 +118,46 @@ static func compute_effective_page_count(p_items: Array[ShelfItem]) -> int:
 
 	var total_normal: int = 0
 	var has_normal: bool = false
-	var postit_locators: Dictionary = {}
-	var postit_unique_count: int = 0
+	var normal_locators: Dictionary = {}
+	var postit_items: Array[ShelfItem] = []
 
 	for item: ShelfItem in p_items:
 		if item == null:
 			continue
 		if PostitQuery.is_postit_item(item):
-			var loc_key: String = item.locator.strip_edges()
-			if loc_key.is_empty() or not postit_locators.has(loc_key):
-				if not loc_key.is_empty():
-					postit_locators[loc_key] = true
-				postit_unique_count += 1
+			postit_items.append(item)
 			continue
 		has_normal = true
+		var norm_loc: String = item.locator.strip_edges()
+		if not norm_loc.is_empty():
+			normal_locators[norm_loc] = true
 		total_normal += compute_item_equivalent_pages(item)
 
+	var seen_postit_locators: Dictionary = {}
+	var uncovered_postit_count: int = 0
+	for p_item: ShelfItem in postit_items:
+		var p_loc: String = p_item.locator.strip_edges()
+		if not p_loc.is_empty() and (normal_locators.has(p_loc) or seen_postit_locators.has(p_loc)):
+			continue
+		if not p_loc.is_empty():
+			seen_postit_locators[p_loc] = true
+		uncovered_postit_count += 1
+
 	if has_normal:
-		return maxi(total_normal, 1)
-	return postit_unique_count
+		return maxi(total_normal, 1) + uncovered_postit_count
+	return uncovered_postit_count
 
 
 static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBookGroup]:
 	var groups: Array[ShelfBookGroup] = []
 	if projection == null or projection.items.is_empty():
 		return groups
+
+	var meta_postit_counts: Dictionary = {}
+	if projection.has_meta("postit_counts_by_source"):
+		var raw_pc_var: Variant = projection.get_meta("postit_counts_by_source")
+		if raw_pc_var is Dictionary:
+			meta_postit_counts = raw_pc_var as Dictionary
 
 	var grouped_items: Dictionary = {}
 	var ordered_keys: Array[String] = []
@@ -172,18 +187,22 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 			else:
 				normal_items.append(typed_item)
 
+		# Caso misto (BUG-10): preserva todas as páginas normais e acrescenta locators
+		# de post-its ainda ausentes (sem duplicar páginas já presentes).
 		var effective_items: Array[ShelfItem] = []
-		if not normal_items.is_empty():
-			effective_items = normal_items
-		elif not postit_items.is_empty():
-			var seen_locators: Dictionary = {}
-			for postit_item: ShelfItem in postit_items:
-				var loc_key: String = postit_item.locator.strip_edges()
-				if not loc_key.is_empty() and seen_locators.has(loc_key):
-					continue
-				if not loc_key.is_empty():
-					seen_locators[loc_key] = true
-				effective_items.append(postit_item)
+		var seen_locators: Dictionary = {}
+		for normal_item: ShelfItem in normal_items:
+			effective_items.append(normal_item)
+			var norm_loc: String = normal_item.locator.strip_edges()
+			if not norm_loc.is_empty():
+				seen_locators[norm_loc] = true
+		for postit_item: ShelfItem in postit_items:
+			var loc_key: String = postit_item.locator.strip_edges()
+			if not loc_key.is_empty() and seen_locators.has(loc_key):
+				continue
+			if not loc_key.is_empty():
+				seen_locators[loc_key] = true
+			effective_items.append(postit_item)
 
 		if effective_items.is_empty():
 			continue
@@ -200,6 +219,7 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 
 		var row_info: Dictionary = _extract_shelf_row_info(effective_items)
 		var color: Color = src.get_spine_color() if src != null else first.spine_color
+		var resolved_postit_count: int = maxi(postit_items.size(), int(meta_postit_counts.get(key, 0)))
 		var group: ShelfBookGroup = ShelfBookGroup.new(
 			"book:" + key,
 			first.source_id,
@@ -209,7 +229,7 @@ static func group_projection_items(projection: ShelfProjection) -> Array[ShelfBo
 			effective_items,
 			str(row_info.get("shelf_row", "")),
 			int(row_info.get("shelf_row_index", -1)),
-			postit_items.size()
+			resolved_postit_count
 		)
 		groups.append(group)
 

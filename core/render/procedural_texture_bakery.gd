@@ -18,6 +18,10 @@ const COVER_STYLE_LEATHER: String = "leather"
 const COVER_STYLE_LINEN: String = "linen"
 const COVER_STYLE_MATTE_BOARD: String = "matte_board"
 
+const NEUTRAL_SEED_LEATHER: int = 202
+const NEUTRAL_SEED_LINEN: int = 221
+const NEUTRAL_SEED_MATTE_BOARD: int = 240
+
 const PAPER_KIND_OPEN_PAGE: String = "open_page"
 const PAPER_KIND_PAPER_PAGE: String = "paper_page"
 const PAPER_KIND_PAGE_EDGES: String = "page_edges"
@@ -122,14 +126,22 @@ static func _bake_noble_wood_maps(
 	var rough_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
-	rough_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
 	heights.resize(total_pixels)
 
 	# desk_wood: nogueira/mogno quente envernizado; shelf_wood: madeira escura legível sob penumbra
-	var col_dark: Color = Color(0.140, 0.074, 0.042, 1.0) if is_desk else Color(0.110, 0.080, 0.058, 1.0)
-	var col_mid: Color = Color(0.240, 0.134, 0.076, 1.0) if is_desk else Color(0.188, 0.142, 0.104, 1.0)
-	var col_warm: Color = Color(0.320, 0.194, 0.112, 1.0) if is_desk else Color(0.250, 0.194, 0.144, 1.0)
-	var col_pore: Color = Color(0.058, 0.030, 0.018, 1.0) if is_desk else Color(0.048, 0.036, 0.028, 1.0)
+	var dark_r: float = 0.140 if is_desk else 0.110
+	var dark_g: float = 0.074 if is_desk else 0.080
+	var dark_b: float = 0.042 if is_desk else 0.058
+	var mid_r: float = 0.240 if is_desk else 0.188
+	var mid_g: float = 0.134 if is_desk else 0.142
+	var mid_b: float = 0.076 if is_desk else 0.104
+	var warm_r: float = 0.320 if is_desk else 0.250
+	var warm_g: float = 0.194 if is_desk else 0.194
+	var warm_b: float = 0.112 if is_desk else 0.144
+	var pore_r: float = 0.058 if is_desk else 0.048
+	var pore_g: float = 0.030 if is_desk else 0.036
+	var pore_b: float = 0.018 if is_desk else 0.028
 
 	var rough_satin: float = 0.35 if is_desk else 0.49
 	var rough_fiber: float = 0.51 if is_desk else 0.67
@@ -139,17 +151,70 @@ static func _bake_noble_wood_maps(
 	var fine_v_freq: float = float(clampi(safe_size / 6, 10, 44))
 	var inv_size: float = 1.0 / float(safe_size)
 
+	# Tabelas 1D pré-computadas para amostragem horizontal seamless (OPT-09)
+	var macro_x0_lut: PackedInt32Array = PackedInt32Array()
+	var macro_x1_lut: PackedInt32Array = PackedInt32Array()
+	var macro_frac_lut: PackedFloat32Array = PackedFloat32Array()
+	var fiber_x0_lut: PackedInt32Array = PackedInt32Array()
+	var fiber_x1_lut: PackedInt32Array = PackedInt32Array()
+	var fiber_frac_lut: PackedFloat32Array = PackedFloat32Array()
+	var pore_x0_lut: PackedInt32Array = PackedInt32Array()
+	var pore_x1_lut: PackedInt32Array = PackedInt32Array()
+	var pore_frac_lut: PackedFloat32Array = PackedFloat32Array()
+	macro_x0_lut.resize(safe_size)
+	macro_x1_lut.resize(safe_size)
+	macro_frac_lut.resize(safe_size)
+	fiber_x0_lut.resize(safe_size)
+	fiber_x1_lut.resize(safe_size)
+	fiber_frac_lut.resize(safe_size)
+	pore_x0_lut.resize(safe_size)
+	pore_x1_lut.resize(safe_size)
+	pore_frac_lut.resize(safe_size)
+
+	var macro_wf: float = float(macro_w)
+	var fiber_wf: float = float(fiber_w)
+	var pore_wf: float = float(pore_w)
+	for x: int in range(safe_size):
+		var u_lut: float = float(x) * inv_size
+		var fm: float = u_lut * macro_wf
+		var m_fl: float = floor(fm)
+		var mx0: int = int(m_fl) % macro_w
+		macro_x0_lut[x] = mx0
+		macro_x1_lut[x] = (mx0 + 1) % macro_w
+		macro_frac_lut[x] = fm - m_fl
+
+		var ff: float = u_lut * fiber_wf
+		var f_fl: float = floor(ff)
+		var fx0: int = int(f_fl) % fiber_w
+		fiber_x0_lut[x] = fx0
+		fiber_x1_lut[x] = (fx0 + 1) % fiber_w
+		fiber_frac_lut[x] = ff - f_fl
+
+		var fp: float = u_lut * pore_wf
+		var p_fl: float = floor(fp)
+		var px0: int = int(p_fl) % pore_w
+		pore_x0_lut[x] = px0
+		pore_x1_lut[x] = (px0 + 1) % pore_w
+		pore_frac_lut[x] = fp - p_fl
+
 	for y: int in range(safe_size):
 		var v: float = float(y) * inv_size
 		var row_offset: int = y * safe_size
+		var macro_row: int = y * macro_w
+		var fiber_row: int = y * fiber_w
+		var pore_row: int = y * pore_w
 
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
-			var u: float = float(x) * inv_size
 
-			var n_macro: float = _sample_rect_x(macro_noise, macro_w, y, u)
-			var n_fiber: float = _sample_rect_x(fiber_noise, fiber_w, y, u)
-			var n_pore_raw: float = _sample_rect_x(pore_noise, pore_w, y, u)
+			var m0: float = macro_noise[macro_row + macro_x0_lut[x]]
+			var n_macro: float = m0 + (macro_noise[macro_row + macro_x1_lut[x]] - m0) * macro_frac_lut[x]
+
+			var f0: float = fiber_noise[fiber_row + fiber_x0_lut[x]]
+			var n_fiber: float = f0 + (fiber_noise[fiber_row + fiber_x1_lut[x]] - f0) * fiber_frac_lut[x]
+
+			var p0: float = pore_noise[pore_row + pore_x0_lut[x]]
+			var n_pore_raw: float = p0 + (pore_noise[pore_row + pore_x1_lut[x]] - p0) * pore_frac_lut[x]
 
 			# Anéis de crescimento suaves apenas na cor (sem ondulações almofadadas no heightmap)
 			var ring_raw: float = sin((v * ring_cycles + n_macro * 1.15) * TAU) * 0.5 + 0.5
@@ -164,20 +229,41 @@ static func _bake_noble_wood_maps(
 			var pore_mask: float = smoothstep(0.68, 0.88, pore_signal)
 
 			var grain_t: float = clampf(ring_band * 0.58 + fiber_detail * 0.42, 0.0, 1.0)
-			var wood_col: Color = col_dark.lerp(col_mid, grain_t * 2.0) if grain_t < 0.5 else col_mid.lerp(col_warm, (grain_t - 0.5) * 2.0)
-			var final_col: Color = wood_col.lerp(col_pore, pore_mask * 0.65)
-			_write_rgba8(albedo_bytes, idx, final_col)
+			var wr: float = 0.0
+			var wg: float = 0.0
+			var wb: float = 0.0
+			if grain_t < 0.5:
+				var gt: float = grain_t * 2.0
+				wr = dark_r + (mid_r - dark_r) * gt
+				wg = dark_g + (mid_g - dark_g) * gt
+				wb = dark_b + (mid_b - dark_b) * gt
+			else:
+				var gt: float = (grain_t - 0.5) * 2.0
+				wr = mid_r + (warm_r - mid_r) * gt
+				wg = mid_g + (warm_g - mid_g) * gt
+				wb = mid_b + (warm_b - mid_b) * gt
+
+			var pm: float = pore_mask * 0.65
+			var r_val: float = wr + (pore_r - wr) * pm
+			var g_val: float = wg + (pore_g - wg) * pm
+			var b_val: float = wb + (pore_b - wb) * pm
+
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(r_val * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(g_val * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(b_val * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
 
 			# Plano de altura limpo + micro-relevo fino das fibras + cavidade dos micro-poros
 			heights[idx] = clampf(0.76 + (fiber_detail - 0.5) * 0.24 - pore_mask * 0.52, 0.0, 1.0)
 
-			var body_rough: float = lerpf(rough_satin, rough_fiber, 1.0 - grain_t * 0.75 - fiber_detail * 0.25)
-			var rough_val: float = clampf(lerpf(body_rough, rough_pore, pore_mask), 0.30, 0.94)
-			_write_gray_rgba8(rough_bytes, idx, rough_val)
+			var body_rough: float = rough_satin + (rough_fiber - rough_satin) * (1.0 - grain_t * 0.75 - fiber_detail * 0.25)
+			var rough_val: float = clampf(body_rough + (rough_pore - body_rough) * pore_mask, 0.30, 0.94)
+			rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 
 	var normal_strength: float = 2.6 if is_desk else 2.8
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
-	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
 	return {
@@ -234,7 +320,7 @@ static func _bake_floor_wood_maps(safe_size: int, seed_val: int) -> Dictionary:
 	var rough_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
-	rough_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
 	heights.resize(total_pixels)
 
 	var plank_px_y: float = float(safe_size) / float(FLOOR_PLANK_ROWS)
@@ -344,15 +430,11 @@ static func _bake_floor_wood_maps(safe_size: int, seed_val: int) -> Dictionary:
 				0.48,
 				0.99
 			)
-			var rough_byte: int = clampi(int(round(rough_val * 255.0)), 0, 255)
-			rough_bytes[off] = rough_byte
-			rough_bytes[off + 1] = rough_byte
-			rough_bytes[off + 2] = rough_byte
-			rough_bytes[off + 3] = 255
+			rough_bytes[idx] = clampi(int(round(rough_val * 255.0)), 0, 255)
 
 	var normal_strength: float = 4.2 + (size_f / 256.0) * 1.8
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
-	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
 	return {
@@ -463,10 +545,10 @@ static func bake_book_cover_maps(
 	var metallic_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
-	rough_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
 	heights.resize(total_pixels)
 	if has_gold_fillets:
-		metallic_bytes.resize(total_pixels * 4)
+		metallic_bytes.resize(total_pixels)
 
 	var macro_noise: PackedFloat32Array = _sample_seamless_noise(
 		safe_size,
@@ -493,13 +575,19 @@ static func bake_book_cover_maps(
 	)
 
 	var inv_size: float = 1.0 / float(safe_size)
-	var thread_cycles: float = float(clampi(safe_size / 4, 8, 56))
 	var cell_px: int = maxi(1, safe_size / 32)
-	var aged_gold: Color = Color(0.78, 0.62, 0.30, 1.0)
+	var thread_cycles: float = float(safe_size) / float(cell_px * 2)
+	var base_r: float = base_color.r
+	var base_g: float = base_color.g
+	var base_b: float = base_color.b
+	var aged_gold_r: float = 0.78
+	var aged_gold_g: float = 0.62
+	var aged_gold_b: float = 0.30
 
 	for y: int in range(safe_size):
 		var v: float = (float(y) + 0.5) * inv_size
 		var row_offset: int = y * safe_size
+		var cell_y: int = y / cell_px
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
 			var u: float = (float(x) + 0.5) * inv_size
@@ -518,21 +606,21 @@ static func bake_book_cover_maps(
 				var wear: float = smoothstep(0.56, 0.90, n_macro)
 				height_val = clampf(pebble * 0.74 + n_micro * 0.14 + n_macro * 0.12 - crease * 0.22, 0.0, 1.0)
 				shade_mul = 0.76 + pebble * 0.26 + wear * 0.12 - crease * 0.14
-				var body_rough: float = lerpf(0.84, 0.42, clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0))
-				rough_val = clampf(lerpf(body_rough, 0.90, crease * 0.75), 0.36, 0.94)
+				var body_rough: float = 0.84 + (0.42 - 0.84) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
+				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.36, 0.94)
 			elif is_linen:
-				# Trama entrelaçada horizontal (trama) + vertical (urdidura) com variação orgânica por fio
+				# Trama entrelaçada horizontal (trama) + vertical (urdidura) alinhada ao cell_px (BUG-32)
 				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
 				var weft_profile: float = sin((v * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
 				var warp_ridge: float = smoothstep(0.12, 0.88, warp_profile)
 				var weft_ridge: float = smoothstep(0.12, 0.88, weft_profile)
-				var over_warp: bool = ((x / cell_px) + (y / cell_px)) % 2 == 0
+				var over_warp: bool = ((x / cell_px) + cell_y) % 2 == 0
 				var strand_top: float = warp_ridge if over_warp else weft_ridge
 				var strand_under: float = weft_ridge if over_warp else warp_ridge
 				var weave: float = strand_top * 0.72 + strand_under * 0.18 + (warp_ridge * weft_ridge) * 0.10
 				height_val = clampf(weave * 0.78 + n_micro * 0.14 + n_macro * 0.08, 0.0, 1.0)
 				shade_mul = 0.80 + weave * 0.28 + (n_macro - 0.5) * 0.10
-				rough_val = clampf(lerpf(0.96, 0.70, weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
+				rough_val = clampf(0.96 + (0.70 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
 			else:
 				# Papelão/cartonagem envelhecida com fibras curtas e manchas sutis
 				var fiber_a: float = sin((u * 16.0 + v * 5.0 + n_det * 2.4) * TAU) * 0.5 + 0.5
@@ -541,40 +629,41 @@ static func bake_book_cover_maps(
 				height_val = clampf(n_det * 0.44 + fibers * 0.34 + n_micro * 0.22, 0.0, 1.0)
 				var age_patch: float = (n_macro - 0.5) * 0.16
 				shade_mul = 0.84 + height_val * 0.24 + age_patch
-				rough_val = clampf(lerpf(0.97, 0.78, height_val * 0.68 + n_macro * 0.32), 0.76, 0.98)
+				rough_val = clampf(0.97 + (0.78 - 0.97) * (height_val * 0.68 + n_macro * 0.32), 0.76, 0.98)
 
-			var final_col: Color = Color(
-				clampf(base_color.r * shade_mul, 0.0, 1.0),
-				clampf(base_color.g * shade_mul, 0.0, 1.0),
-				clampf(base_color.b * shade_mul, 0.0, 1.0),
-				1.0
-			)
+			var fr: float = clampf(base_r * shade_mul, 0.0, 1.0)
+			var fg: float = clampf(base_g * shade_mul, 0.0, 1.0)
+			var fb: float = clampf(base_b * shade_mul, 0.0, 1.0)
 
 			if has_gold_fillets:
 				var fillet_mask: float = _sample_gold_fillet_mask(u, v, safe_size, is_leather, seed_val)
 				if fillet_mask > 0.001:
-					var patina: float = lerpf(0.88, 1.05, n_macro * 0.7 + n_micro * 0.3)
-					var gold_col: Color = Color(
-						clampf(aged_gold.r * patina, 0.0, 1.0),
-						clampf(aged_gold.g * patina, 0.0, 1.0),
-						clampf(aged_gold.b * patina, 0.0, 1.0),
-						1.0
-					)
-					final_col = final_col.lerp(gold_col, fillet_mask * 0.72)
-					var gold_rough: float = lerpf(0.22, 0.28, 1.0 - n_macro)
-					rough_val = lerpf(rough_val, gold_rough, fillet_mask)
+					var patina: float = 0.88 + (1.05 - 0.88) * (n_macro * 0.7 + n_micro * 0.3)
+					var gold_r: float = clampf(aged_gold_r * patina, 0.0, 1.0)
+					var gold_g: float = clampf(aged_gold_g * patina, 0.0, 1.0)
+					var gold_b: float = clampf(aged_gold_b * patina, 0.0, 1.0)
+					var gm: float = fillet_mask * 0.72
+					fr = fr + (gold_r - fr) * gm
+					fg = fg + (gold_g - fg) * gm
+					fb = fb + (gold_b - fb) * gm
+					var gold_rough: float = 0.22 + (0.28 - 0.22) * (1.0 - n_macro)
+					rough_val = rough_val + (gold_rough - rough_val) * fillet_mask
 					# Micro-relevo gravado (debossing sutil) ao longo dos filetes
 					height_val = clampf(height_val - fillet_mask * 0.16, 0.0, 1.0)
 				var metal_val: float = clampf(fillet_mask * 0.28, 0.0, 0.32)
-				_write_gray_rgba8(metallic_bytes, idx, metal_val)
+				metallic_bytes[idx] = clampi(int(metal_val * 255.0 + 0.5), 0, 255)
 
 			heights[idx] = height_val
-			_write_rgba8(albedo_bytes, idx, final_col)
-			_write_gray_rgba8(rough_bytes, idx, rough_val)
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(fr * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(fg * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(fb * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+			rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 
 	var normal_strength: float = 3.0 if is_leather else (2.6 if is_linen else 1.7)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
-	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
 	var result: Dictionary = {
@@ -583,8 +672,138 @@ static func bake_book_cover_maps(
 		"normal": normal_img,
 	}
 	if has_gold_fillets:
-		result["metallic"] = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, metallic_bytes)
+		result["metallic"] = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, metallic_bytes)
 	return result
+
+
+static func bake_neutral_book_cover_style_maps(
+	style: String,
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> Dictionary:
+	var safe_size: int = clamp_tex_size(tex_size)
+	var resolved_style: String = normalize_book_cover_style(style)
+	var is_leather: bool = resolved_style == COVER_STYLE_LEATHER
+	var is_linen: bool = resolved_style == COVER_STYLE_LINEN
+	var seed_val: int = NEUTRAL_SEED_LEATHER if is_leather else (NEUTRAL_SEED_LINEN if is_linen else NEUTRAL_SEED_MATTE_BOARD)
+	var total_pixels: int = safe_size * safe_size
+
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var orm_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	orm_bytes.resize(total_pixels * 2)
+	heights.resize(total_pixels)
+
+	var macro_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		seed_val,
+		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
+		0.032,
+		3
+	)
+	var detail_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		safe_size,
+		safe_size,
+		seed_val + 53,
+		FastNoiseLite.TYPE_CELLULAR if is_leather else FastNoiseLite.TYPE_PERLIN,
+		0.175 if is_leather else 0.125,
+		1 if is_leather else 3,
+		FastNoiseLite.RETURN_DISTANCE2_SUB
+	)
+	var micro_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		seed_val + 109,
+		FastNoiseLite.TYPE_PERLIN,
+		0.22,
+		2
+	)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var cell_px: int = maxi(1, safe_size / 32)
+	var thread_cycles: float = float(safe_size) / float(cell_px * 2)
+
+	for y: int in range(safe_size):
+		var v: float = (float(y) + 0.5) * inv_size
+		var row_offset: int = y * safe_size
+		var cell_y: int = y / cell_px
+		for x: int in range(safe_size):
+			var idx: int = row_offset + x
+			var u: float = (float(x) + 0.5) * inv_size
+			var n_macro: float = macro_noise[idx]
+			var n_det: float = detail_noise[idx]
+			var n_micro: float = micro_noise[idx]
+
+			var height_val: float = 0.5
+			var lum_val: float = 0.88
+			var rough_val: float = 0.85
+			var metal_val: float = 0.0
+
+			if is_leather:
+				var pebble: float = smoothstep(0.06, 0.72, n_det)
+				var crease: float = 1.0 - smoothstep(0.0, 0.24, n_det)
+				var wear: float = smoothstep(0.56, 0.90, n_macro)
+				height_val = clampf(pebble * 0.74 + n_micro * 0.14 + n_macro * 0.12 - crease * 0.22, 0.0, 1.0)
+				lum_val = clampf(0.74 + pebble * 0.20 + wear * 0.08 - crease * 0.10, 0.68, 1.0)
+				var body_rough: float = 0.84 + (0.42 - 0.84) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
+				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.36, 0.94)
+			elif is_linen:
+				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
+				var weft_profile: float = sin((v * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
+				var warp_ridge: float = smoothstep(0.12, 0.88, warp_profile)
+				var weft_ridge: float = smoothstep(0.12, 0.88, weft_profile)
+				var over_warp: bool = ((x / cell_px) + cell_y) % 2 == 0
+				var strand_top: float = warp_ridge if over_warp else weft_ridge
+				var strand_under: float = weft_ridge if over_warp else warp_ridge
+				var weave: float = strand_top * 0.72 + strand_under * 0.18 + (warp_ridge * weft_ridge) * 0.10
+				height_val = clampf(weave * 0.78 + n_micro * 0.14 + n_macro * 0.08, 0.0, 1.0)
+				lum_val = clampf(0.76 + weave * 0.22 + (n_macro - 0.5) * 0.06, 0.70, 1.0)
+				rough_val = clampf(0.96 + (0.70 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
+			else:
+				var fiber_a: float = sin((u * 16.0 + v * 5.0 + n_det * 2.4) * TAU) * 0.5 + 0.5
+				var fiber_b: float = sin((u * 6.0 - v * 14.0 + n_micro * 2.1) * TAU) * 0.5 + 0.5
+				var fibers: float = fiber_a * 0.55 + fiber_b * 0.45
+				height_val = clampf(n_det * 0.44 + fibers * 0.34 + n_micro * 0.22, 0.0, 1.0)
+				lum_val = clampf(0.78 + height_val * 0.18 + (n_macro - 0.5) * 0.10, 0.72, 1.0)
+				rough_val = clampf(0.97 + (0.78 - 0.97) * (height_val * 0.68 + n_macro * 0.32), 0.76, 0.98)
+
+			# Tom neutro grayscale/creme sutil pronto para tintura por INSTANCE_COLOR
+			var fr: float = clampf(lum_val, 0.0, 1.0)
+			var fg: float = clampf(lum_val * 0.985, 0.0, 1.0)
+			var fb: float = clampf(lum_val * 0.96, 0.0, 1.0)
+
+			if is_leather:
+				var fillet_mask: float = _sample_gold_fillet_mask(u, v, safe_size, true, seed_val)
+				if fillet_mask > 0.001:
+					var gm: float = fillet_mask * 0.75
+					fr = fr + (0.96 - fr) * gm
+					fg = fg + (0.90 - fg) * gm
+					fb = fb + (0.78 - fb) * gm
+					var gold_rough: float = 0.22 + (0.28 - 0.22) * (1.0 - n_macro)
+					rough_val = rough_val + (gold_rough - rough_val) * fillet_mask
+					metal_val = clampf(fillet_mask * 0.28, 0.0, 0.32)
+					height_val = clampf(height_val - fillet_mask * 0.16, 0.0, 1.0)
+
+			heights[idx] = height_val
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(fr * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(fg * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(fb * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+
+			var orm_off: int = idx * 2
+			orm_bytes[orm_off] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
+			orm_bytes[orm_off + 1] = clampi(int(metal_val * 255.0 + 0.5), 0, 255)
+
+	var normal_strength: float = 3.0 if is_leather else (2.6 if is_linen else 1.7)
+	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
+	var orm_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RG8, orm_bytes)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
+
+	return {
+		"albedo": albedo_img,
+		"orm": orm_img,
+		"normal": normal_img,
+	}
 
 
 static func _sample_gold_fillet_mask(
@@ -651,7 +870,7 @@ static func bake_paper_maps(
 	var rough_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
-	rough_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
 	heights.resize(total_pixels)
 
 	var macro_noise: PackedFloat32Array = _sample_seamless_noise(
@@ -669,10 +888,18 @@ static func bake_paper_maps(
 		3
 	)
 
-	var paper_ivory: Color = Color(0.86, 0.81, 0.70, 1.0)
-	var paper_warm: Color = Color(0.75, 0.68, 0.56, 1.0)
-	var edge_light: Color = Color(0.82, 0.76, 0.62, 1.0)
-	var edge_crevice: Color = Color(0.46, 0.40, 0.30, 1.0)
+	var ivory_r: float = 0.86
+	var ivory_g: float = 0.81
+	var ivory_b: float = 0.70
+	var warm_r: float = 0.75
+	var warm_g: float = 0.68
+	var warm_b: float = 0.56
+	var edge_light_r: float = 0.82
+	var edge_light_g: float = 0.76
+	var edge_light_b: float = 0.62
+	var edge_crev_r: float = 0.46
+	var edge_crev_g: float = 0.40
+	var edge_crev_b: float = 0.30
 
 	var inv_size: float = 1.0 / float(safe_size)
 	var leaf_stripes: float = float(clampi(safe_size / 3, 14, 64))
@@ -684,17 +911,22 @@ static func bake_paper_maps(
 		var row_leaf_jitter: float = macro_noise[row_offset] * 0.18
 
 		var sig_coord: float = v * sig_count
-		var sig_idx: int = int(floor(sig_coord))
-		var sig_local: float = sig_coord - floor(sig_coord)
+		var sig_floor: float = floor(sig_coord)
+		var sig_idx: int = int(sig_floor)
+		var sig_local: float = sig_coord - sig_floor
 		var sig_dist: float = minf(sig_local, 1.0 - sig_local)
 		var sig_groove: float = 1.0 - smoothstep(0.0, 0.14, sig_dist)
 		var sig_tint: float = 0.93 + float((sig_idx * 13 + seed_val) % 5) * 0.03
+		var sig_mul_r: float = sig_tint * (1.0 - sig_groove * 0.32)
+		var sig_mul_g: float = sig_tint * (1.0 - sig_groove * 0.34)
+		var sig_mul_b: float = sig_tint * (1.0 - sig_groove * 0.36)
 
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
 			var u: float = float(x) * inv_size
 			var n_macro: float = macro_noise[idx]
 			var n_grain: float = grain_noise[idx]
+			var off: int = idx * 4
 
 			if is_edges:
 				# Estrias densas de folhas agrupadas em cadernos (signatures) com micro-sombras reais
@@ -704,16 +936,16 @@ static func bake_paper_maps(
 				var height_val: float = clampf(leaf_h * (1.0 - sig_groove * 0.58), 0.0, 1.0)
 				heights[idx] = height_val
 
-				var base_edge: Color = edge_crevice.lerp(edge_light, clampf(height_val * 0.85 + n_macro * 0.15, 0.0, 1.0))
-				var col: Color = Color(
-					clampf(base_edge.r * sig_tint * (1.0 - sig_groove * 0.32), 0.0, 1.0),
-					clampf(base_edge.g * sig_tint * (1.0 - sig_groove * 0.34), 0.0, 1.0),
-					clampf(base_edge.b * sig_tint * (1.0 - sig_groove * 0.36), 0.0, 1.0),
-					1.0
-				)
-				_write_rgba8(albedo_bytes, idx, col)
-				var rough_val: float = clampf(lerpf(0.96, 0.78, leaf_h) + sig_groove * 0.08, 0.74, 0.99)
-				_write_gray_rgba8(rough_bytes, idx, rough_val)
+				var et: float = clampf(height_val * 0.85 + n_macro * 0.15, 0.0, 1.0)
+				var er: float = clampf((edge_crev_r + (edge_light_r - edge_crev_r) * et) * sig_mul_r, 0.0, 1.0)
+				var eg: float = clampf((edge_crev_g + (edge_light_g - edge_crev_g) * et) * sig_mul_g, 0.0, 1.0)
+				var eb: float = clampf((edge_crev_b + (edge_light_b - edge_crev_b) * et) * sig_mul_b, 0.0, 1.0)
+				albedo_bytes[off] = clampi(int(er * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 1] = clampi(int(eg * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 2] = clampi(int(eb * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 3] = 255
+				var rough_val: float = clampf(0.96 + (0.78 - 0.96) * leaf_h + sig_groove * 0.08, 0.74, 0.99)
+				rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 			else:
 				# Papel algodão quente/marfim de grão fino sem ruído exagerado
 				var edge_dist: float = minf(minf(u, 1.0 - u), minf(v, 1.0 - v))
@@ -722,13 +954,19 @@ static func bake_paper_maps(
 				var stain: float = clampf(border_age * 0.58 + (1.0 - n_macro) * 0.24 + (1.0 - n_grain) * 0.18, 0.0, 1.0)
 				heights[idx] = clampf(0.50 + (cotton_grain - 0.5) * 0.55, 0.0, 1.0)
 
-				var col: Color = paper_ivory.lerp(paper_warm, stain * 0.56)
-				_write_rgba8(albedo_bytes, idx, col)
-				var rough_val: float = clampf(lerpf(0.80, 0.96, 0.42 + (1.0 - cotton_grain) * 0.38 + border_age * 0.20), 0.76, 0.98)
-				_write_gray_rgba8(rough_bytes, idx, rough_val)
+				var st_t: float = stain * 0.56
+				var pr: float = ivory_r + (warm_r - ivory_r) * st_t
+				var pg: float = ivory_g + (warm_g - ivory_g) * st_t
+				var pb: float = ivory_b + (warm_b - ivory_b) * st_t
+				albedo_bytes[off] = clampi(int(pr * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 1] = clampi(int(pg * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 2] = clampi(int(pb * 255.0 + 0.5), 0, 255)
+				albedo_bytes[off + 3] = 255
+				var rough_val: float = clampf(0.80 + (0.96 - 0.80) * (0.42 + (1.0 - cotton_grain) * 0.38 + border_age * 0.20), 0.76, 0.98)
+				rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
-	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.8 if is_edges else 1.25, is_edges)
 
 	return {
@@ -750,7 +988,7 @@ static func bake_brushed_metal_maps(
 	var rough_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
-	rough_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
 	heights.resize(total_pixels)
 
 	var base_noise: PackedFloat32Array = _sample_seamless_noise(
@@ -770,6 +1008,9 @@ static func bake_brushed_metal_maps(
 
 	var inv_size: float = 1.0 / float(safe_size)
 	var brush_lines: float = float(maxi(14, safe_size / 3))
+	var base_r: float = base_color.r
+	var base_g: float = base_color.g
+	var base_b: float = base_color.b
 
 	for y: int in range(safe_size):
 		var v: float = float(y) * inv_size
@@ -786,19 +1027,17 @@ static func bake_brushed_metal_maps(
 			heights[idx] = brush
 
 			var shade: float = 0.84 + brush * 0.30
-			var col: Color = Color(
-				clampf(base_color.r * shade, 0.0, 1.0),
-				clampf(base_color.g * shade, 0.0, 1.0),
-				clampf(base_color.b * shade, 0.0, 1.0),
-				1.0
-			)
-			_write_rgba8(albedo_bytes, idx, col)
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(clampf(base_r * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(clampf(base_g * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(clampf(base_b * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
 
-			var rough_val: float = clampf(lerpf(0.24, 0.54, 1.0 - brush * 0.72 + (1.0 - micro) * 0.28), 0.18, 0.65)
-			_write_gray_rgba8(rough_bytes, idx, rough_val)
+			var rough_val: float = clampf(0.24 + (0.54 - 0.24) * (1.0 - brush * 0.72 + (1.0 - micro) * 0.28), 0.18, 0.65)
+			rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
-	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 1.6, true)
 
 	return {
@@ -845,15 +1084,22 @@ static func height_to_normal_image(
 			var dx: float = (heights[row_y + xp] - heights[row_y + xm]) * 0.5
 			var dy: float = (heights[row_yp + x] - heights[row_ym + x]) * 0.5
 
-			var n: Vector3 = Vector3(-dx * safe_strength, -dy * safe_strength, 1.0).normalized()
-			if n.z < 0.15:
-				n.z = 0.15
-				n = n.normalized()
+			var nx: float = -dx * safe_strength
+			var ny: float = -dy * safe_strength
+			var inv: float = 1.0 / sqrt(nx * nx + ny * ny + 1.0)
+			var ux: float = nx * inv
+			var uy: float = ny * inv
+			var uz: float = inv
+			if uz < 0.15:
+				var rinv: float = 1.0 / sqrt(ux * ux + uy * uy + 0.0225)
+				ux *= rinv
+				uy *= rinv
+				uz = 0.15 * rinv
 
 			var off: int = (row_y + x) * 4
-			normal_bytes[off] = clampi(int(round((n.x * 0.5 + 0.5) * 255.0)), 0, 255)
-			normal_bytes[off + 1] = clampi(int(round((n.y * 0.5 + 0.5) * 255.0)), 0, 255)
-			normal_bytes[off + 2] = clampi(int(round((n.z * 0.5 + 0.5) * 255.0)), 135, 255)
+			normal_bytes[off] = clampi(int((ux * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
+			normal_bytes[off + 1] = clampi(int((uy * 0.5 + 0.5) * 255.0 + 0.5), 0, 255)
+			normal_bytes[off + 2] = clampi(int((uz * 0.5 + 0.5) * 255.0 + 0.5), 135, 255)
 			normal_bytes[off + 3] = 255
 
 	return Image.create_from_data(safe_w, safe_h, false, Image.FORMAT_RGBA8, normal_bytes)
@@ -917,34 +1163,3 @@ static func _sample_seamless_noise_rect(
 		for x: int in range(safe_w):
 			out[row_off + x] = clampf(noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5, 0.0, 1.0)
 	return out
-
-
-static func _sample_rect_x(
-	noise: PackedFloat32Array,
-	width: int,
-	y: int,
-	u: float
-) -> float:
-	var fx: float = fposmod(u, 1.0) * float(width)
-	var x0: int = int(floor(fx)) % width
-	var x1: int = (x0 + 1) % width
-	var frac: float = fx - floor(fx)
-	var row_off: int = y * width
-	return lerpf(noise[row_off + x0], noise[row_off + x1], frac)
-
-
-static func _write_rgba8(bytes: PackedByteArray, pixel_index: int, color: Color) -> void:
-	var off: int = pixel_index * 4
-	bytes[off] = clampi(int(round(color.r * 255.0)), 0, 255)
-	bytes[off + 1] = clampi(int(round(color.g * 255.0)), 0, 255)
-	bytes[off + 2] = clampi(int(round(color.b * 255.0)), 0, 255)
-	bytes[off + 3] = 255
-
-
-static func _write_gray_rgba8(bytes: PackedByteArray, pixel_index: int, gray: float) -> void:
-	var byte_val: int = clampi(int(round(gray * 255.0)), 0, 255)
-	var off: int = pixel_index * 4
-	bytes[off] = byte_val
-	bytes[off + 1] = byte_val
-	bytes[off + 2] = byte_val
-	bytes[off + 3] = 255

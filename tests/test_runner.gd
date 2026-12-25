@@ -88,6 +88,9 @@ func _initialize() -> void:
 	var lote20_suite: TestLote20SidecarAndSearch = TestLote20SidecarAndSearch.new()
 	_run_suite("TestLote20SidecarAndSearch", lote20_suite.get_tests())
 
+	var lote21a_suite: TestLote21aRenderAndShelfCore = TestLote21aRenderAndShelfCore.new()
+	_run_suite("TestLote21aRenderAndShelfCore", lote21a_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

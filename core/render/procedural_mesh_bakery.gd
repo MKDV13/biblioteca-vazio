@@ -55,7 +55,6 @@ static func build_desk_wood_mesh(
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
 
-	var top_y_max: float = safe_leg_h + safe_top_h
 	var plank_gap: float = minf(DESK_PLANK_GAP, safe_top_d * 0.02)
 	var total_gaps: float = plank_gap * float(safe_planks - 1)
 	var plank_depth: float = (safe_top_d - total_gaps) / float(safe_planks)
@@ -163,8 +162,22 @@ static func build_desk_wood_mesh(
 	_add_beveled_box(st, Vector3(-leg_x, apron_y, 0.0), Vector3(apron_thick, safe_apron_h, apron_span_z), apron_bevel, 2, apron_ao, _make_uv_offset(32, 23, seed_val))
 	_add_beveled_box(st, Vector3(leg_x, apron_y, 0.0), Vector3(apron_thick, safe_apron_h, apron_span_z), apron_bevel, 2, apron_ao, _make_uv_offset(33, 23, seed_val))
 
-	var _unused_top_check: float = top_y_max
 	return _finalize_surface(st)
+
+
+static func compute_shelf_level_surface_y(
+	level_index: int,
+	level_count: int,
+	total_height: float,
+	frame_thickness: float
+) -> float:
+	var safe_levels: int = maxi(level_count, 1)
+	var safe_h: float = maxf(total_height, 0.45)
+	var safe_ft: float = clampf(frame_thickness, 0.014, safe_h * 0.20)
+	var safe_idx: int = clampi(level_index, 0, safe_levels - 1)
+	var usable_height: float = maxf(safe_h - safe_ft * 2.0, 0.10)
+	var band_height: float = usable_height / float(safe_levels)
+	return safe_ft + float(safe_idx) * band_height
 
 
 static func build_shelf_wood_mesh(
@@ -175,7 +188,8 @@ static func build_shelf_wood_mesh(
 	board_thickness: float = 0.032,
 	side_thickness: float = 0.036,
 	back_thickness: float = 0.016,
-	bevel: float = 0.004
+	bevel: float = 0.004,
+	positions_are_top_surface: bool = true
 ) -> ArrayMesh:
 	var safe_w: float = maxf(width, 0.35)
 	var safe_h: float = maxf(height, 0.45)
@@ -191,8 +205,8 @@ static func build_shelf_wood_mesh(
 
 	var inner_w: float = maxf(safe_w - safe_side_t * 2.0, 0.08)
 	var inner_d: float = maxf(safe_d - safe_back_t, 0.08)
-	var base_h: float = maxf(safe_board_t * 1.45, 0.044)
-	var top_h: float = maxf(safe_board_t * 1.25, 0.038)
+	var base_h: float = safe_side_t
+	var top_h: float = safe_side_t
 	var side_h: float = maxf(safe_h - base_h - top_h, 0.08)
 	var side_center_y: float = base_h + side_h * 0.5
 	var side_x: float = safe_w * 0.5 - safe_side_t * 0.5
@@ -313,11 +327,12 @@ static func build_shelf_wood_mesh(
 		var raw_y: float = shelf_y_positions[idx]
 		if is_nan(raw_y) or is_inf(raw_y):
 			continue
-		if raw_y < min_board_y or raw_y > max_board_y:
+		var board_center_y: float = (raw_y - safe_board_t * 0.5) if positions_are_top_surface else raw_y
+		if board_center_y < min_board_y or board_center_y > max_board_y:
 			continue
 		_add_beveled_box(
 			st,
-			Vector3(0.0, raw_y, board_z_center),
+			Vector3(0.0, board_center_y, board_z_center),
 			Vector3(inner_w, safe_board_t, board_depth),
 			safe_bevel,
 			0,
@@ -978,6 +993,287 @@ static func build_closed_book_mesh(
 	st_pages.commit(mesh)
 	mesh.surface_set_name(1, "page_edges")
 
+	return mesh
+
+
+static func build_shelf_book_lod_mesh(
+	book_size: Vector3 = Vector3(0.036, 0.24, 0.175)
+) -> ArrayMesh:
+	var safe_w: float = maxf(book_size.x, 0.012)
+	var safe_h: float = maxf(book_size.y, 0.060)
+	var safe_d: float = maxf(book_size.z, 0.050)
+
+	var hx: float = safe_w * 0.5
+	var hy: float = safe_h * 0.5
+	var hz: float = safe_d * 0.5
+
+	var overhang_y: float = clampf(0.0035, 0.001, safe_h * 0.06)
+	var overhang_z: float = clampf(0.0035, 0.001, safe_d * 0.05)
+	var board_t: float = clampf(safe_w * 0.11, 0.0022, minf(0.006, safe_w * 0.22))
+
+	var spine_arc_d: float = clampf(safe_w * 0.22, 0.003, minf(0.013, safe_d * 0.12))
+	var hinge_w: float = clampf(safe_d * 0.032, 0.003, 0.007)
+	var hinge_depth: float = clampf(board_t * 0.45, 0.0007, 0.0022)
+
+	var z_spine_apex: float = hz
+	var z_spine_base: float = z_spine_apex - spine_arc_d
+	var z_hinge_front: float = maxf(z_spine_base - hinge_w, -hz + 0.010)
+	var z_spine_inner: float = z_spine_base - 0.0005
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	# Codificação COLOR:
+	# R = AO assado (0.38..0.98)
+	# G = 0.0 (capa/lombada) | 1.0 (miolo page_edges)
+	# B = 1.0 (face externa da lombada para SpineLabelAtlas) | 0.0 (demais faces)
+	var c_cov_outer: Color = Color(0.94, 0.0, 0.0, 1.0)
+	var c_cov_front: Color = Color(0.88, 0.0, 0.0, 1.0)
+	var c_cov_top: Color = Color(0.90, 0.0, 0.0, 1.0)
+	var c_cov_bot: Color = Color(0.76, 0.0, 0.0, 1.0)
+	var c_cov_in: Color = Color(0.44, 0.0, 0.0, 1.0)
+
+	# 1. Duas capas laterais simples (5 quads visíveis cada = 20 tris; sem face traseira oclusa)
+	for side_sign: float in [-1.0, 1.0]:
+		var x_out: float = side_sign * hx
+		var x_in: float = side_sign * (hx - board_t)
+		var out_n: Vector3 = Vector3(side_sign, 0.0, 0.0)
+		var in_n: Vector3 = Vector3(-side_sign, 0.0, 0.0)
+
+		# Face externa (±X)
+		_emit_quad(
+			st,
+			Vector3(x_out, -hy, -hz), Vector3(x_out, hy, -hz),
+			Vector3(x_out, hy, z_hinge_front), Vector3(x_out, -hy, z_hinge_front),
+			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
+			c_cov_outer, c_cov_outer, c_cov_outer, c_cov_outer,
+			out_n, -1
+		)
+		# Face interna visível no overhang
+		_emit_quad(
+			st,
+			Vector3(x_in, -hy, z_hinge_front), Vector3(x_in, hy, z_hinge_front),
+			Vector3(x_in, hy, -hz), Vector3(x_in, -hy, -hz),
+			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
+			c_cov_in, c_cov_in, c_cov_in, c_cov_in,
+			in_n, -1
+		)
+		# Borda frontal (-Z)
+		_emit_quad(
+			st,
+			Vector3(x_in, -hy, -hz), Vector3(x_out, -hy, -hz),
+			Vector3(x_out, hy, -hz), Vector3(x_in, hy, -hz),
+			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
+			c_cov_front, c_cov_front, c_cov_front, c_cov_front,
+			Vector3(0.0, 0.0, -1.0), -1
+		)
+		# Borda superior (+Y)
+		_emit_quad(
+			st,
+			Vector3(x_in, hy, -hz), Vector3(x_out, hy, -hz),
+			Vector3(x_out, hy, z_hinge_front), Vector3(x_in, hy, z_hinge_front),
+			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
+			c_cov_top, c_cov_top, c_cov_top, c_cov_top,
+			Vector3.UP, -1
+		)
+		# Borda inferior (-Y)
+		_emit_quad(
+			st,
+			Vector3(x_in, -hy, z_hinge_front), Vector3(x_out, -hy, z_hinge_front),
+			Vector3(x_out, -hy, -hz), Vector3(x_in, -hy, -hz),
+			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
+			c_cov_bot, c_cov_bot, c_cov_bot, c_cov_bot,
+			Vector3.DOWN, -1
+		)
+
+	# 2. Sulcos de dobradiça (1 quad lateral + tampas topo/fundo cada = 12 tris)
+	var c_hinge_deep: Color = Color(0.42, 0.0, 0.0, 1.0)
+	var c_hinge_edge: Color = Color(0.76, 0.0, 0.0, 1.0)
+	for side_sign: float in [-1.0, 1.0]:
+		var x_outer: float = side_sign * hx
+		var x_groove: float = side_sign * (hx - hinge_depth)
+		var x_inner: float = side_sign * (hx - board_t)
+		var side_n: Vector3 = Vector3(side_sign, 0.0, 0.0)
+
+		_emit_quad(
+			st,
+			Vector3(x_groove, -hy, z_hinge_front), Vector3(x_groove, hy, z_hinge_front),
+			Vector3(x_outer, hy, z_spine_base), Vector3(x_outer, -hy, z_spine_base),
+			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(0.1, 1.0), Vector2(0.1, 0.0),
+			c_hinge_deep, c_hinge_deep, c_hinge_edge, c_hinge_edge,
+			side_n, -1
+		)
+		_emit_quad(
+			st,
+			Vector3(x_inner, hy, z_hinge_front), Vector3(x_outer, hy, z_hinge_front),
+			Vector3(x_outer, hy, z_spine_base), Vector3(x_inner, hy, z_spine_base),
+			Vector2(0.45, 0.45), Vector2(0.55, 0.45), Vector2(0.55, 0.55), Vector2(0.45, 0.55),
+			c_hinge_deep, c_hinge_edge, c_hinge_edge, c_hinge_deep,
+			Vector3.UP, -1
+		)
+		_emit_quad(
+			st,
+			Vector3(x_inner, -hy, z_spine_base), Vector3(x_outer, -hy, z_spine_base),
+			Vector3(x_outer, -hy, z_hinge_front), Vector3(x_inner, -hy, z_hinge_front),
+			Vector2(0.45, 0.45), Vector2(0.55, 0.45), Vector2(0.55, 0.55), Vector2(0.45, 0.55),
+			c_hinge_deep, c_hinge_edge, c_hinge_edge, c_hinge_deep,
+			Vector3.DOWN, -1
+		)
+
+	# 3. Lombada curva em +Z (6 segmentos: 12 tris externos com COLOR.b=1.0 + 24 tris de tampas com COLOR.b=0.0)
+	var spine_segs: int = BOOK_SPINE_SEGMENTS
+	var spine_xs: PackedFloat32Array = PackedFloat32Array()
+	var spine_zs: PackedFloat32Array = PackedFloat32Array()
+	var spine_arc_u: PackedFloat32Array = PackedFloat32Array()
+	spine_xs.resize(spine_segs + 1)
+	spine_zs.resize(spine_segs + 1)
+	spine_arc_u.resize(spine_segs + 1)
+
+	for k: int in range(spine_segs + 1):
+		var t: float = float(k) / float(spine_segs)
+		var angle: float = -PI * 0.5 + t * PI
+		spine_xs[k] = sin(angle) * hx
+		spine_zs[k] = z_spine_base + cos(angle) * spine_arc_d
+
+	var total_arc_len: float = 0.0
+	spine_arc_u[0] = 0.0
+	for k: int in range(1, spine_segs + 1):
+		var dx_arc: float = spine_xs[k] - spine_xs[k - 1]
+		var dz_arc: float = spine_zs[k] - spine_zs[k - 1]
+		total_arc_len += sqrt(dx_arc * dx_arc + dz_arc * dz_arc)
+		spine_arc_u[k] = total_arc_len
+
+	var inv_arc_len: float = 1.0 / maxf(total_arc_len, 0.0001)
+	for k: int in range(spine_segs + 1):
+		spine_arc_u[k] = clampf(spine_arc_u[k] * inv_arc_len, 0.0, 1.0)
+
+	var c_cap_in: Color = Color(0.46, 0.0, 0.0, 1.0)
+	for s: int in range(spine_segs):
+		var t0: float = float(s) / float(spine_segs)
+		var t1: float = float(s + 1) / float(spine_segs)
+		var x0: float = spine_xs[s]
+		var z0: float = spine_zs[s]
+		var x1: float = spine_xs[s + 1]
+		var z1: float = spine_zs[s + 1]
+
+		var am: float = -PI * 0.5 + (t0 + t1) * 0.5 * PI
+		var spine_n: Vector3 = Vector3(sin(am) * spine_arc_d, 0.0, cos(am) * hx).normalized()
+		var ao0: float = lerpf(0.62, 0.98, sin(t0 * PI))
+		var ao1: float = lerpf(0.62, 0.98, sin(t1 * PI))
+		var c0_spine: Color = Color(ao0, 0.0, 1.0, 1.0)
+		var c1_spine: Color = Color(ao1, 0.0, 1.0, 1.0)
+		var c0_cap: Color = Color(ao0, 0.0, 0.0, 1.0)
+		var c1_cap: Color = Color(ao1, 0.0, 0.0, 1.0)
+
+		var u0: float = spine_arc_u[s]
+		var u1: float = spine_arc_u[s + 1]
+
+		# UV.y = 0.0 no topo (+hy) e 1.0 na base (-hy) para orientação vertical do SpineLabelAtlas
+		_emit_quad(
+			st,
+			Vector3(x0, -hy, z0), Vector3(x0, hy, z0),
+			Vector3(x1, hy, z1), Vector3(x1, -hy, z1),
+			Vector2(u0, 1.0), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0),
+			c0_spine, c0_spine, c1_spine, c1_spine,
+			spine_n, 1
+		)
+
+		var cap_u0: float = lerpf(0.25, 0.75, u0)
+		var cap_u1: float = lerpf(0.25, 0.75, u1)
+		_emit_quad(
+			st,
+			Vector3(x0, hy, z_spine_inner), Vector3(x0, hy, z0),
+			Vector3(x1, hy, z1), Vector3(x1, hy, z_spine_inner),
+			Vector2(cap_u0, 0.46), Vector2(cap_u0, 0.54), Vector2(cap_u1, 0.54), Vector2(cap_u1, 0.46),
+			c_cap_in, c0_cap, c1_cap, c_cap_in,
+			Vector3.UP, -1
+		)
+		_emit_quad(
+			st,
+			Vector3(x0, -hy, z0), Vector3(x0, -hy, z_spine_inner),
+			Vector3(x1, -hy, z_spine_inner), Vector3(x1, -hy, z1),
+			Vector2(cap_u0, 0.54), Vector2(cap_u0, 0.46), Vector2(cap_u1, 0.46), Vector2(cap_u1, 0.54),
+			c0_cap, c_cap_in, c_cap_in, c1_cap,
+			Vector3.DOWN, -1
+		)
+
+	# 4. Bloco de páginas — apenas as 3 faces visíveis (COLOR.g = 1.0, COLOR.b = 0.0, 24 tris)
+	var page_hx: float = maxf(hx - board_t + 0.0003, 0.002)
+	var page_hy: float = maxf(hy - overhang_y, 0.010)
+	var page_z_front: float = -hz + overhang_z
+	var page_z_back: float = maxf(z_spine_base, page_z_front + 0.010)
+	var concave_d: float = clampf(safe_w * 0.075, 0.0008, minf(0.004, (page_z_back - page_z_front) * 0.14))
+	var fore_segs: int = BOOK_FORE_EDGE_SEGMENTS
+	var leaf_uv_scale: float = 18.0
+	var span_uv_scale: float = 4.0
+
+	var px: PackedFloat32Array = PackedFloat32Array()
+	var pz_front: PackedFloat32Array = PackedFloat32Array()
+	px.resize(fore_segs + 1)
+	pz_front.resize(fore_segs + 1)
+	for k: int in range(fore_segs + 1):
+		var t: float = float(k) / float(fore_segs)
+		px[k] = lerpf(-page_hx, page_hx, t)
+		pz_front[k] = page_z_front + sin(t * PI) * concave_d
+
+	for s: int in range(fore_segs):
+		var t0: float = float(s) / float(fore_segs)
+		var t1: float = float(s + 1) / float(fore_segs)
+		var x0: float = px[s]
+		var z0: float = pz_front[s]
+		var x1: float = px[s + 1]
+		var z1: float = pz_front[s + 1]
+
+		var ao0: float = lerpf(0.44, 0.98, sin(t0 * PI))
+		var ao1: float = lerpf(0.44, 0.98, sin(t1 * PI))
+		var c_p0: Color = Color(ao0, 1.0, 0.0, 1.0)
+		var c_p1: Color = Color(ao1, 1.0, 0.0, 1.0)
+		var c_pf0: Color = Color(ao0 * 0.88, 1.0, 0.0, 1.0)
+		var c_pf1: Color = Color(ao1 * 0.88, 1.0, 0.0, 1.0)
+		var c_pb0: Color = Color(ao0 * 0.62, 1.0, 0.0, 1.0)
+		var c_pb1: Color = Color(ao1 * 0.62, 1.0, 0.0, 1.0)
+		var c_pbd0: Color = Color(ao0 * 0.5456, 1.0, 0.0, 1.0)
+		var c_pbd1: Color = Color(ao1 * 0.5456, 1.0, 0.0, 1.0)
+
+		var v_leaf0: float = (x0 + page_hx) * leaf_uv_scale
+		var v_leaf1: float = (x1 + page_hx) * leaf_uv_scale
+		var dx: float = x1 - x0
+		var dz: float = z1 - z0
+		var fore_n: Vector3 = Vector3(dz, 0.0, -dx).normalized()
+		if fore_n.z > 0.0:
+			fore_n = -fore_n
+
+		_emit_quad(
+			st,
+			Vector3(x0, -page_hy, z0), Vector3(x0, page_hy, z0),
+			Vector3(x1, page_hy, z1), Vector3(x1, -page_hy, z1),
+			Vector2(-page_hy * span_uv_scale, v_leaf0), Vector2(page_hy * span_uv_scale, v_leaf0),
+			Vector2(page_hy * span_uv_scale, v_leaf1), Vector2(-page_hy * span_uv_scale, v_leaf1),
+			c_pf0, c_pf0, c_pf1, c_pf1,
+			fore_n, 2
+		)
+		_emit_quad(
+			st,
+			Vector3(x0, page_hy, z0), Vector3(x0, page_hy, page_z_back),
+			Vector3(x1, page_hy, page_z_back), Vector3(x1, page_hy, z1),
+			Vector2(z0 * span_uv_scale, v_leaf0), Vector2(page_z_back * span_uv_scale, v_leaf0),
+			Vector2(page_z_back * span_uv_scale, v_leaf1), Vector2(z1 * span_uv_scale, v_leaf1),
+			c_p0, c_pb0, c_pb1, c_p1,
+			Vector3.UP, -1
+		)
+		_emit_quad(
+			st,
+			Vector3(x0, -page_hy, page_z_back), Vector3(x0, -page_hy, z0),
+			Vector3(x1, -page_hy, z1), Vector3(x1, -page_hy, page_z_back),
+			Vector2(page_z_back * span_uv_scale, v_leaf0), Vector2(z0 * span_uv_scale, v_leaf0),
+			Vector2(z1 * span_uv_scale, v_leaf1), Vector2(page_z_back * span_uv_scale, v_leaf1),
+			c_pbd0, c_pf0, c_pf1, c_pbd1,
+			Vector3.DOWN, -1
+		)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "shelf_book_lod")
 	return mesh
 
 

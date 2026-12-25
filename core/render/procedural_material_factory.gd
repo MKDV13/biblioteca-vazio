@@ -18,6 +18,7 @@ const SEED_BOOK_COVER_BASE: int = 202
 
 const LAMP_METAL_BASE_COLOR: Color = Color(0.24, 0.20, 0.15, 1.0)
 const FLOOR_TRIPLANAR_SCALE: Vector3 = Vector3(0.76, 0.76, 0.76)
+const FLOOR_PLANAR_UV_SCALE: Vector3 = Vector3(140.0 * 0.76, 140.0 * 0.76, 1.0)
 const FLOOR_NORMAL_SCALE: float = 1.05
 const DUST_PARTICLE_TINT: Color = Color(1.0, 0.90, 0.72, 0.24)
 
@@ -28,7 +29,7 @@ const LAMP_CONE_FRESNEL_POWER: float = 2.2
 const LAMP_CONE_EDGE_SOFTNESS: float = 0.15
 
 const LAMP_LIGHT_CONE_SHADER_CODE: String = """shader_type spatial;
-render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+render_mode blend_add, depth_draw_never, cull_back, unshaded;
 
 uniform vec4 cone_color : source_color = vec4(1.0, 0.78, 0.44, 1.0);
 uniform float cone_intensity : hint_range(0.0, 1.0) = 0.11;
@@ -36,18 +37,131 @@ uniform float flicker_multiplier : hint_range(0.0, 2.0) = 1.0;
 uniform float fresnel_power : hint_range(0.5, 6.0) = 2.2;
 uniform float edge_softness : hint_range(0.01, 0.5) = 0.15;
 
-void fragment() {
+varying float v_vert_fade;
+
+void vertex() {
 	float top_fade = smoothstep(0.0, max(edge_softness, 0.01), UV.y);
 	float bottom_fade = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.85);
+	v_vert_fade = top_fade * bottom_fade;
+}
+
+void fragment() {
 	float ndotv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float fresnel = pow(clamp(ndotv, 0.0, 1.0), fresnel_power);
 	float drift_a = sin(UV.x * 12.56637 + UV.y * 5.0 - TIME * 0.42);
 	float drift_b = cos(UV.x * 18.84955 - UV.y * 7.5 + TIME * 0.27);
 	float air_density = 0.90 + 0.10 * (0.5 + 0.25 * drift_a + 0.25 * drift_b);
 	float v_grad = clamp(COLOR.a, 0.0, 1.0);
-	float alpha = top_fade * bottom_fade * fresnel * air_density * mix(0.65, 1.0, v_grad) * cone_intensity * flicker_multiplier;
+	float alpha = v_vert_fade * fresnel * air_density * mix(0.65, 1.0, v_grad) * cone_intensity * flicker_multiplier;
 	ALBEDO = cone_color.rgb;
 	ALPHA = clamp(alpha, 0.0, 0.85);
+}
+"""
+
+const CONTACT_SHADOW_SDF_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded;
+
+uniform vec4 shadow_color : source_color = vec4(0.03, 0.02, 0.015, 1.0);
+uniform float opacity : hint_range(0.0, 1.0) = 0.54;
+uniform float shape_mode : hint_range(0.0, 1.0) = 1.0;
+
+varying vec4 v_custom;
+
+void vertex() {
+	v_custom = INSTANCE_CUSTOM;
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float mode = v_custom.y > 0.5 ? v_custom.z : shape_mode;
+	float eff_opacity = v_custom.x > 0.001 ? v_custom.x : opacity;
+	float alpha = 0.0;
+	if (mode >= 0.5) {
+		vec2 q = abs(p) - vec2(0.38);
+		float out_len = length(max(q, vec2(0.0)));
+		float sdf = out_len + min(max(q.x, q.y), 0.0) - 0.14;
+		if (sdf <= 0.0) {
+			alpha = mix(0.98, 0.84, smoothstep(-0.36, 0.0, sdf));
+		} else {
+			float t_out = clamp(sdf / 0.36, 0.0, 1.0);
+			float falloff = 1.0 - smoothstep(0.0, 1.0, t_out);
+			alpha = 0.84 * pow(falloff, 1.8);
+		}
+	} else {
+		float dist = length(p);
+		float env = 1.0 - smoothstep(0.45, 0.94, dist);
+		alpha = clamp(exp(-dist * dist * 2.5) * env, 0.0, 1.0);
+	}
+	ALBEDO = shadow_color.rgb;
+	ALPHA = clamp(alpha * eff_opacity, 0.0, 0.95);
+}
+"""
+
+const SHELF_BOOKS_MULTIMESH_SHADER_CODE: String = """shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2DArray albedo_array : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray orm_array : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray normal_array : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D spine_atlas : source_color, filter_linear, repeat_disable;
+uniform bool has_spine_atlas = false;
+uniform vec2 atlas_grid_size = vec2(32.0, 8.0);
+uniform vec3 default_cover_tint : source_color = vec3(0.24, 0.16, 0.12);
+uniform vec3 highlight_color : source_color = vec3(0.95, 0.78, 0.38);
+
+varying vec2 v_atlas_tile;
+varying float v_style_index;
+varying vec3 v_cover_tint;
+varying float v_highlight;
+
+void vertex() {
+	v_atlas_tile = floor(INSTANCE_CUSTOM.xy);
+	v_style_index = clamp(floor(INSTANCE_CUSTOM.z), 0.0, 2.0);
+	vec3 packed_tint = fract(INSTANCE_CUSTOM.xyz);
+	v_cover_tint = (dot(packed_tint, vec3(1.0)) > 0.005) ? packed_tint : default_cover_tint;
+	v_highlight = clamp(INSTANCE_CUSTOM.w, 0.0, 1.0);
+}
+
+void fragment() {
+	float ao = clamp(COLOR.r, 0.0, 1.0);
+	float is_pages = step(0.5, COLOR.g);
+	float is_spine = step(0.5, COLOR.b) * (1.0 - is_pages);
+	float layer = mix(v_style_index, 3.0, is_pages);
+
+	vec3 tex_albedo = texture(albedo_array, vec3(UV, layer)).rgb;
+	vec2 orm = texture(orm_array, vec3(UV, layer)).rg;
+	vec3 n_map = texture(normal_array, vec3(UV, layer)).rgb;
+
+	vec3 base_col = mix(tex_albedo * v_cover_tint, tex_albedo, is_pages) * ao;
+	float rough_val = orm.r;
+	float metal_val = mix(orm.g, 0.0, is_pages);
+
+	if (has_spine_atlas && is_spine > 0.5) {
+		vec2 inv_grid = 1.0 / max(atlas_grid_size, vec2(1.0));
+		vec2 tile_min = v_atlas_tile * inv_grid + vec2(0.0005, 0.0005);
+		vec2 tile_max = (v_atlas_tile + vec2(1.0)) * inv_grid - vec2(0.0005, 0.0005);
+		vec2 atlas_uv = clamp(mix(tile_min, tile_max, clamp(UV, vec2(0.0), vec2(1.0))), tile_min, tile_max);
+		vec4 label_sample = texture(spine_atlas, atlas_uv);
+		base_col = mix(base_col, label_sample.rgb * mix(0.75, 1.0, ao), label_sample.a);
+	}
+
+	ALBEDO = base_col;
+	ROUGHNESS = clamp(rough_val, 0.18, 0.99);
+	METALLIC = clamp(metal_val, 0.0, 1.0);
+	NORMAL_MAP = n_map;
+	NORMAL_MAP_DEPTH = mix(0.46, 0.48, is_pages);
+	EMISSION = highlight_color * (v_highlight * 0.42);
+}
+"""
+
+const POSTIT_TABS_MULTIMESH_SHADER_CODE: String = """shader_type spatial;
+render_mode cull_back;
+
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	EMISSION = COLOR.rgb * 0.15;
+	ROUGHNESS = 0.88;
+	METALLIC = 0.0;
 }
 """
 
@@ -100,6 +214,7 @@ const BOOK_COVER_VARIANTS: Array[Dictionary] = [
 ]
 
 var _material_cache: Dictionary = {}
+var _shelf_book_arrays_cache: Dictionary = {}
 
 var _prewarm_mutex: Mutex = Mutex.new()
 var _prewarm_cancel_requested: bool = false
@@ -134,6 +249,7 @@ func _notification(what: int) -> void:
 func clear_cache() -> void:
 	shutdown_prewarm()
 	_material_cache.clear()
+	_shelf_book_arrays_cache.clear()
 
 
 func get_cache_size() -> int:
@@ -224,6 +340,7 @@ func start_prewarm_library_assets(
 		)
 		_prewarm_tasks.append({
 			"task_id": task_id,
+			"cache_key": cache_key,
 			"job": job,
 		})
 
@@ -247,8 +364,8 @@ func poll_prewarm_step(max_uploads: int = 1) -> bool:
 		var task_id: int = int(task_entry["task_id"])
 		if WorkerThreadPool.is_task_completed(task_id):
 			WorkerThreadPool.wait_for_task_completion(task_id)
+			var cache_key: String = str(task_entry.get("cache_key", ""))
 			var job: Dictionary = task_entry["job"] as Dictionary
-			var cache_key: String = str(job["cache_key"])
 			if bool(job.get("baked", false)) and not _material_cache.has(cache_key) and not _prewarm_pending_maps.has(cache_key):
 				_prewarm_pending_maps[cache_key] = job["maps"]
 				_prewarm_upload_queue.append(job)
@@ -394,12 +511,11 @@ func create_live_page_material(
 
 	var live_mat: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
 	var upload_img: Image = page_image
-	if upload_img.is_compressed() or not upload_img.has_mipmaps():
+	if not upload_img.has_mipmaps():
 		upload_img = page_image.duplicate() as Image
 		if upload_img.is_compressed():
 			upload_img.decompress()
-		if not upload_img.has_mipmaps():
-			upload_img.generate_mipmaps(false)
+		upload_img.generate_mipmaps(false)
 
 	live_mat.albedo_color = Color.WHITE
 	live_mat.albedo_texture = ImageTexture.create_from_image(upload_img)
@@ -420,7 +536,8 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 		SEED_LAMP_METAL,
 		safe_size
 	)
-	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.32, 0.78, false)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.32, 0.78, true)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
 	_material_cache[cache_key] = mat
@@ -437,6 +554,7 @@ func get_lamp_light_cone_material() -> ShaderMaterial:
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
+	mat.render_priority = 1
 	mat.set_shader_parameter("cone_color", LAMP_CONE_COLOR)
 	mat.set_shader_parameter("cone_intensity", LAMP_CONE_INTENSITY)
 	mat.set_shader_parameter("flicker_multiplier", LAMP_CONE_FLICKER_MULTIPLIER)
@@ -489,6 +607,7 @@ func get_contact_shadow_material(
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = -1
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.albedo_color = Color(1.0, 1.0, 1.0, safe_opacity)
 	if shadow_img != null and not shadow_img.is_empty():
@@ -496,6 +615,174 @@ func get_contact_shadow_material(
 
 	_material_cache[cache_key] = mat
 	return mat
+
+
+func get_contact_shadow_sdf_material(
+	shape: String = "rounded_rect",
+	opacity: float = 0.54
+) -> ShaderMaterial:
+	var resolved_shape: String = ProceduralTextureBakery.normalize_contact_shadow_shape(shape)
+	var safe_opacity: float = clampf(opacity, 0.05, 0.95)
+	var opacity_key: int = roundi(safe_opacity * 100.0)
+	var cache_key: String = "contact_shadow_sdf:%s:%d" % [resolved_shape, opacity_key]
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = CONTACT_SHADOW_SDF_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.render_priority = -1
+	mat.set_shader_parameter("opacity", safe_opacity)
+	mat.set_shader_parameter(
+		"shape_mode",
+		1.0 if resolved_shape == ProceduralTextureBakery.CONTACT_SHADOW_SHAPE_ROUNDED_RECT else 0.0
+	)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+static func pack_shelf_book_custom_data(
+	tile_col: int,
+	tile_row: int,
+	style_index: int,
+	highlight: float,
+	cover_tint: Color
+) -> Color:
+	var r: float = clampf(cover_tint.r, 0.01, 0.99)
+	var g: float = clampf(cover_tint.g, 0.01, 0.99)
+	var b: float = clampf(cover_tint.b, 0.01, 0.99)
+	return Color(
+		float(maxi(tile_col, 0)) + r,
+		float(maxi(tile_row, 0)) + g,
+		float(clampi(style_index, 0, 2)) + b,
+		clampf(highlight, 0.0, 1.0)
+	)
+
+
+func get_shelf_books_multimesh_material(
+	spine_atlas_texture: Texture2D = null,
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> ShaderMaterial:
+	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
+	var cache_key: String = "shelf_books_mm:%d" % safe_size
+	if _material_cache.has(cache_key):
+		var cached: ShaderMaterial = _material_cache[cache_key] as ShaderMaterial
+		var has_atlas: bool = spine_atlas_texture != null
+		cached.set_shader_parameter("has_spine_atlas", has_atlas)
+		if has_atlas:
+			cached.set_shader_parameter("spine_atlas", spine_atlas_texture)
+		return cached
+
+	var arrays_bundle: Dictionary = _get_or_build_shelf_book_texture_arrays(safe_size)
+	var shader: Shader = Shader.new()
+	shader.code = SHELF_BOOKS_MULTIMESH_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("albedo_array", arrays_bundle.get("albedo_array", null))
+	mat.set_shader_parameter("orm_array", arrays_bundle.get("orm_array", null))
+	mat.set_shader_parameter("normal_array", arrays_bundle.get("normal_array", null))
+	mat.set_shader_parameter("atlas_grid_size", Vector2(float(SpineLabelAtlas.GRID_COLS), float(SpineLabelAtlas.GRID_ROWS)))
+	var has_atlas: bool = spine_atlas_texture != null
+	mat.set_shader_parameter("has_spine_atlas", has_atlas)
+	if has_atlas:
+		mat.set_shader_parameter("spine_atlas", spine_atlas_texture)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_postit_tabs_multimesh_material() -> ShaderMaterial:
+	var cache_key: String = "postit_tabs_mm"
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = POSTIT_TABS_MULTIMESH_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func _get_or_build_shelf_book_texture_arrays(safe_size: int) -> Dictionary:
+	if _shelf_book_arrays_cache.has(safe_size):
+		return _shelf_book_arrays_cache[safe_size] as Dictionary
+
+	var albedo_images: Array[Image] = []
+	var orm_images: Array[Image] = []
+	var normal_images: Array[Image] = []
+
+	var styles: Array[String] = [
+		ProceduralTextureBakery.COVER_STYLE_LEATHER,
+		ProceduralTextureBakery.COVER_STYLE_LINEN,
+		ProceduralTextureBakery.COVER_STYLE_MATTE_BOARD,
+	]
+	for style: String in styles:
+		var maps: Dictionary = ProceduralTextureBakery.bake_neutral_book_cover_style_maps(style, safe_size)
+		_generate_maps_mipmaps(maps, false)
+		albedo_images.append(maps["albedo"] as Image)
+		orm_images.append(maps["orm"] as Image)
+		normal_images.append(maps["normal"] as Image)
+
+	# Camada 3: page_edges (empacota roughness R8 em RG8 com G = 0)
+	var edge_maps: Dictionary = ProceduralTextureBakery.bake_paper_maps(
+		ProceduralTextureBakery.PAPER_KIND_PAGE_EDGES,
+		SEED_PAGE_EDGES,
+		safe_size
+	)
+	var edge_albedo: Image = edge_maps["albedo"] as Image
+	var edge_rough: Image = edge_maps["roughness"] as Image
+	var edge_normal: Image = edge_maps["normal"] as Image
+	var edge_orm: Image = _pack_r8_into_rg8(edge_rough)
+	edge_albedo.generate_mipmaps(false)
+	edge_orm.generate_mipmaps(false)
+	edge_normal.generate_mipmaps(true)
+	albedo_images.append(edge_albedo)
+	orm_images.append(edge_orm)
+	normal_images.append(edge_normal)
+
+	var albedo_array: Texture2DArray = Texture2DArray.new()
+	var orm_array: Texture2DArray = Texture2DArray.new()
+	var normal_array: Texture2DArray = Texture2DArray.new()
+	var err_a: Error = albedo_array.create_from_images(albedo_images)
+	var err_o: Error = orm_array.create_from_images(orm_images)
+	var err_n: Error = normal_array.create_from_images(normal_images)
+	if err_a != OK or err_o != OK or err_n != OK:
+		printerr("ProceduralMaterialFactory: falha ao criar Texture2DArray (a=%d o=%d n=%d)." % [err_a, err_o, err_n])
+
+	var bundle: Dictionary = {
+		"albedo_array": albedo_array,
+		"orm_array": orm_array,
+		"normal_array": normal_array,
+	}
+	_shelf_book_arrays_cache[safe_size] = bundle
+	return bundle
+
+
+static func _pack_r8_into_rg8(r8_img: Image) -> Image:
+	var w: int = r8_img.get_width()
+	var h: int = r8_img.get_height()
+	var total_pixels: int = w * h
+	var src_data: PackedByteArray = r8_img.get_data()
+	var rg_bytes: PackedByteArray = PackedByteArray()
+	rg_bytes.resize(total_pixels * 2)
+	if r8_img.get_format() == Image.FORMAT_R8 and src_data.size() >= total_pixels:
+		for i: int in range(total_pixels):
+			rg_bytes[i * 2] = src_data[i]
+			rg_bytes[i * 2 + 1] = 0
+	else:
+		for y: int in range(h):
+			var row_off: int = y * w
+			for x: int in range(w):
+				var off: int = (row_off + x) * 2
+				rg_bytes[off] = clampi(int(r8_img.get_pixel(x, y).r * 255.0 + 0.5), 0, 255)
+				rg_bytes[off + 1] = 0
+	return Image.create_from_data(w, h, false, Image.FORMAT_RG8, rg_bytes)
 
 
 func get_dust_particle_material(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> StandardMaterial3D:
@@ -510,6 +797,7 @@ func get_dust_particle_material(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> Standa
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = 1
 	mat.albedo_color = DUST_PARTICLE_TINT
 	mat.vertex_color_use_as_albedo = true
 	if dust_img != null and not dust_img.is_empty():
@@ -587,7 +875,7 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 	if _is_prewarm_cancelled() or maps.is_empty():
 		return
 
-	_generate_maps_mipmaps(maps)
+	_generate_maps_mipmaps(maps, true)
 
 	if _is_prewarm_cancelled():
 		return
@@ -617,12 +905,12 @@ func _consume_prewarmed_maps(cache_key: String) -> Dictionary:
 
 	for idx: int in range(_prewarm_tasks.size()):
 		var task_entry: Dictionary = _prewarm_tasks[idx]
-		var job: Dictionary = task_entry["job"] as Dictionary
-		if str(job["cache_key"]) != cache_key:
+		if str(task_entry.get("cache_key", "")) != cache_key:
 			continue
 		var task_id: int = int(task_entry["task_id"])
 		if WorkerThreadPool.is_task_completed(task_id):
 			WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: Dictionary = task_entry["job"] as Dictionary
 			_prewarm_tasks.remove_at(idx)
 			if bool(job.get("baked", false)) and job.get("maps", null) is Dictionary:
 				return job["maps"] as Dictionary
@@ -654,9 +942,9 @@ static func _finalize_wood_material(
 	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, not already_mipmapped)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if is_floor:
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
+		mat.uv1_triplanar = false
+		mat.uv1_world_triplanar = false
+		mat.uv1_scale = FLOOR_PLANAR_UV_SCALE
 	else:
 		mat.vertex_color_use_as_albedo = true
 		mat.vertex_color_is_srgb = false
@@ -699,22 +987,42 @@ static func _finalize_book_cover_material(
 	return mat
 
 
-static func _generate_maps_mipmaps(maps: Dictionary) -> void:
+static func _generate_maps_mipmaps(maps: Dictionary, compress_s3tc: bool = false) -> void:
 	var albedo_img: Image = maps.get("albedo", null) as Image
-	if albedo_img != null and not albedo_img.is_empty() and not albedo_img.has_mipmaps():
-		albedo_img.generate_mipmaps(false)
+	if albedo_img != null and not albedo_img.is_empty():
+		if not albedo_img.has_mipmaps():
+			albedo_img.generate_mipmaps(false)
+		if compress_s3tc:
+			_try_compress_s3tc_opaque(albedo_img)
 
 	var rough_img: Image = maps.get("roughness", null) as Image
 	if rough_img != null and not rough_img.is_empty() and not rough_img.has_mipmaps():
 		rough_img.generate_mipmaps(false)
 
 	var normal_img: Image = maps.get("normal", null) as Image
-	if normal_img != null and not normal_img.is_empty() and not normal_img.has_mipmaps():
-		normal_img.generate_mipmaps(true)
+	if normal_img != null and not normal_img.is_empty():
+		if not normal_img.has_mipmaps():
+			normal_img.generate_mipmaps(true)
+		if compress_s3tc:
+			_try_compress_s3tc_opaque(normal_img)
 
 	var metallic_img: Image = maps.get("metallic", null) as Image
 	if metallic_img != null and not metallic_img.is_empty() and not metallic_img.has_mipmaps():
 		metallic_img.generate_mipmaps(false)
+
+	var orm_img: Image = maps.get("orm", null) as Image
+	if orm_img != null and not orm_img.is_empty() and not orm_img.has_mipmaps():
+		orm_img.generate_mipmaps(false)
+
+
+static func _try_compress_s3tc_opaque(img: Image) -> void:
+	if img == null or img.is_empty() or img.is_compressed():
+		return
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	if w < 4 or h < 4 or (w % 4) != 0 or (h % 4) != 0:
+		return
+	img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 
 
 static func _build_pbr_material(
