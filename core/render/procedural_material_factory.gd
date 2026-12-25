@@ -381,6 +381,32 @@ func get_paper_material(
 	return mat
 
 
+func create_live_page_material(
+	page_image: Image,
+	base_paper_tex_size: int = DEFAULT_TEX_SIZE
+) -> StandardMaterial3D:
+	var base_mat: StandardMaterial3D = get_paper_material(
+		ProceduralTextureBakery.PAPER_KIND_OPEN_PAGE,
+		base_paper_tex_size
+	)
+	if page_image == null or page_image.is_empty():
+		return base_mat
+
+	var live_mat: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
+	var upload_img: Image = page_image.duplicate() as Image
+	if upload_img.is_compressed():
+		upload_img.decompress()
+	if not upload_img.has_mipmaps():
+		upload_img.generate_mipmaps(false)
+
+	live_mat.albedo_color = Color.WHITE
+	live_mat.albedo_texture = ImageTexture.create_from_image(upload_img)
+	live_mat.vertex_color_use_as_albedo = true
+	live_mat.vertex_color_is_srgb = false
+	live_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return live_mat
+
+
 func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMaterial3D:
 	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
 	var cache_key: String = "lamp_metal:%d" % safe_size

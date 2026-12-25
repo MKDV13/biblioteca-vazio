@@ -79,6 +79,9 @@ func _initialize() -> void:
 	var optical_suite: TestProceduralOpticalFinish = TestProceduralOpticalFinish.new()
 	_run_suite("TestProceduralOpticalFinish", optical_suite.get_tests())
 
+	var page_composer_suite: TestProceduralPageComposer = TestProceduralPageComposer.new()
+	_run_suite("TestProceduralPageComposer", page_composer_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)
