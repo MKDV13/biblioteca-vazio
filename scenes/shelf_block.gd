@@ -871,14 +871,6 @@ func _spawn_book_node(
 	mesh_node.set_surface_override_material(1, page_edges_mat)
 	book_body.add_child(mesh_node)
 
-	var trim_node: MeshInstance3D = MeshInstance3D.new()
-	trim_node.name = "SpineTrim"
-	var trim_mesh: BoxMesh = BoxMesh.new()
-	trim_mesh.size = Vector3(book_size.x + 0.004, 0.012, 0.006)
-	trim_node.mesh = trim_mesh
-	trim_node.material_override = _trim_material
-	trim_node.position = Vector3(0.0, book_size.y * 0.30, -book_size.z * 0.5 + 0.002)
-	book_body.add_child(trim_node)
 
 	var shape_node: CollisionShape3D = CollisionShape3D.new()
 	shape_node.name = "BookCollider"
