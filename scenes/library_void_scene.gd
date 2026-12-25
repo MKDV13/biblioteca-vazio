@@ -10,6 +10,8 @@ const WARM_LAMP_BASE_ENERGY: float = 2.75
 const BULB_BASE_COLOR: Color = Color(1.0, 0.87, 0.60, 1.0)
 const DESK_WOOD_HIGHLIGHT: Color = Color(0.24, 0.17, 0.11, 1.0)
 const MATERIAL_TEX_SIZE: int = 256
+const MAX_LIVE_PAGE_CACHE: int = 16
+const LIVE_PAGE_MAX_BODY_CHARS: int = 2400
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
 const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
@@ -93,6 +95,10 @@ var _hand_book_mesh_node: MeshInstance3D = null
 var _hand_postit_nodes: Array[MeshInstance3D] = []
 var _hand_page_edges_material: StandardMaterial3D = null
 var _material_factory: ProceduralMaterialFactory = null
+var _media_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+var _live_page_base_paper: Image = null
+var _live_page_material_cache: Dictionary = {}
+var _live_page_cache_order: Array[String] = []
 var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_top_hover_material: StandardMaterial3D = null
@@ -171,6 +177,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _material_factory != null:
 		_material_factory.shutdown_prewarm()
+	_clear_live_page_cache()
+	_live_page_base_paper = null
+	if _media_loader != null:
+		_media_loader.clear_cache()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1161,6 +1171,7 @@ func _build_reader_overlay() -> void:
 
 	_reader_panel = BookReaderPanel.new()
 	_reader_panel.name = "BookReaderPanel"
+	_reader_panel.set_media_loader(_media_loader)
 	reader_layer.add_child(_reader_panel)
 	_reader_panel.closed.connect(_on_reader_closed)
 	_reader_panel.postit_create_requested.connect(_on_postit_create_requested)
@@ -1184,6 +1195,11 @@ func _build_import_overlay() -> void:
 
 
 func _load_initial_catalog() -> void:
+	_clear_live_page_cache()
+	if _media_loader != null:
+		_media_loader.clear_cache()
+	if _desk_book_rig != null:
+		_desk_book_rig.clear_live_pages()
 	var result: CatalogLoadResult = _repository.load_default()
 	if not result.ok or result.snapshot == null:
 		_snapshot = null
@@ -1340,6 +1356,9 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 
 	_snapshot = result.snapshot
+	_clear_live_page_cache()
+	if _media_loader != null:
+		_media_loader.clear_cache()
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_rebuild_active_view_after_mutation()
@@ -1564,6 +1583,7 @@ func _on_deposit_arc_finished() -> void:
 			ShelfBookGroup.compute_thickness_factor(_get_carried_page_count())
 		)
 	if _desk_book_rig != null:
+		_refresh_desk_book_live_pages()
 		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
 	else:
 		_on_desk_cover_opened()
@@ -1601,6 +1621,7 @@ func _on_desk_page_turn_finished() -> void:
 		return
 	if _carried_projection != null and _book_anim_state.item_index >= 0 and _book_anim_state.item_index < _carried_projection.items.size():
 		_carried_item = _carried_projection.items[_book_anim_state.item_index]
+	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
 
 
@@ -1682,6 +1703,7 @@ func _open_current_book_in_reader_2d() -> void:
 	_open_shelf_id = _carried_projection.shelf_id
 	_restore_lamp_flicker()
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
+	_refresh_desk_book_live_pages()
 
 
 func _close_desk_book_animated() -> void:
@@ -1739,6 +1761,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	pending_postit_color = ""
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
+		_desk_book_rig.clear_live_pages()
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _hud != null:
@@ -1786,6 +1809,7 @@ func _on_reader_page_changed(item_index: int) -> void:
 	_book_anim_state.item_index = item_index
 	_carried_item = _carried_projection.items[item_index]
 	var page_postits: Array[Dictionary] = _refresh_desk_postits()
+	_refresh_desk_book_live_pages()
 	_show_desk_book_preview(page_postits)
 
 
@@ -2422,3 +2446,327 @@ func _count_active_items() -> int:
 		if is_instance_valid(shelf) and shelf.projection != null:
 			total += shelf.projection.items.size()
 	return total
+
+
+func _get_live_page_base_paper() -> Image:
+	if _live_page_base_paper == null or _live_page_base_paper.is_empty():
+		_live_page_base_paper = ProceduralPageComposer.build_paper_base_image()
+	return _live_page_base_paper
+
+
+func _get_cached_live_page_material(cache_key: String) -> StandardMaterial3D:
+	if not _live_page_material_cache.has(cache_key):
+		return null
+	var idx: int = _live_page_cache_order.find(cache_key)
+	if idx != -1:
+		_live_page_cache_order.remove_at(idx)
+	_live_page_cache_order.append(cache_key)
+	return _live_page_material_cache[cache_key] as StandardMaterial3D
+
+
+func _put_cached_live_page_material(cache_key: String, mat: StandardMaterial3D) -> void:
+	if cache_key.is_empty() or mat == null:
+		return
+	if _live_page_material_cache.has(cache_key):
+		_live_page_material_cache[cache_key] = mat
+		var existing_idx: int = _live_page_cache_order.find(cache_key)
+		if existing_idx != -1:
+			_live_page_cache_order.remove_at(existing_idx)
+		_live_page_cache_order.append(cache_key)
+		return
+	while _live_page_cache_order.size() >= MAX_LIVE_PAGE_CACHE:
+		var oldest_key: String = _live_page_cache_order[0]
+		_live_page_cache_order.remove_at(0)
+		_live_page_material_cache.erase(oldest_key)
+	_live_page_material_cache[cache_key] = mat
+	_live_page_cache_order.append(cache_key)
+
+
+func _clear_live_page_cache() -> void:
+	_live_page_material_cache.clear()
+	_live_page_cache_order.clear()
+
+
+func _item_requires_sidecar(item: ShelfItem) -> bool:
+	if item == null or item.source == null:
+		return false
+	var src_type: String = item.source.type.strip_edges().to_lower()
+	if src_type == "pdf_doc" or src_type == "docx_doc" or src_type == "xlsx_doc" or src_type == "pptx_doc":
+		return true
+	var raw_path: String = item.source.path.strip_edges()
+	var ext: String = raw_path.get_extension().to_lower()
+	if OnDemandMediaLoader.SIDECAR_EXTENSIONS.has(ext):
+		return true
+	var clean_loc: String = item.locator.strip_edges()
+	if clean_loc.begins_with("file:"):
+		var hash_idx: int = clean_loc.rfind("#")
+		if hash_idx != -1:
+			var fragment: String = clean_loc.substr(hash_idx + 1).strip_edges()
+			if (
+				fragment.begins_with("page=")
+				or fragment.begins_with("section=")
+				or fragment.begins_with("sheet=")
+				or fragment.begins_with("slide=")
+			):
+				return true
+	return false
+
+
+func _lookup_cached_media_result(item: ShelfItem) -> MediaLoadResult:
+	if _media_loader == null or item == null or item.source == null:
+		return null
+	var raw_path: String = item.source.path.strip_edges()
+	var clean_locator: String = item.locator.strip_edges()
+	var base_key: String = "%s|%s|%s" % [item.source.id, raw_path, clean_locator]
+	var txt_key: String = base_key + ":txt"
+	var img_key: String = base_key + ":img"
+	var has_txt: bool = _media_loader._cache.has(txt_key)
+	var has_img: bool = _media_loader._cache.has(img_key)
+	if has_txt and has_img:
+		var txt_idx: int = _media_loader._cache_order.find(txt_key)
+		var img_idx: int = _media_loader._cache_order.find(img_key)
+		if img_idx > txt_idx:
+			return _media_loader._cache[img_key] as MediaLoadResult
+		return _media_loader._cache[txt_key] as MediaLoadResult
+	if has_txt:
+		return _media_loader._cache[txt_key] as MediaLoadResult
+	if has_img:
+		return _media_loader._cache[img_key] as MediaLoadResult
+	if _media_loader._cache.has(base_key):
+		return _media_loader._cache[base_key] as MediaLoadResult
+	return null
+
+
+func _resolve_live_page_material(
+	item: ShelfItem,
+	item_index: int,
+	total_pages: int,
+	side: String,
+	allow_sidecar_load: bool
+) -> StandardMaterial3D:
+	if item == null or _material_factory == null:
+		return null
+	var anchor_id: String = item.anchor.id if item.anchor != null else ""
+	var full_key: String = "page|%s|%d|%s|%s|%s|full" % [
+		item.source_id,
+		item_index,
+		anchor_id,
+		item.locator,
+		side,
+	]
+	var meta_key: String = "page|%s|%d|%s|%s|%s|meta" % [
+		item.source_id,
+		item_index,
+		anchor_id,
+		item.locator,
+		side,
+	]
+
+	var cached_full: StandardMaterial3D = _get_cached_live_page_material(full_key)
+	if cached_full != null:
+		return cached_full
+
+	var load_result: MediaLoadResult = _lookup_cached_media_result(item)
+	var skipped_sidecar: bool = false
+	if load_result == null:
+		if not allow_sidecar_load and _item_requires_sidecar(item):
+			skipped_sidecar = true
+			var cached_meta: StandardMaterial3D = _get_cached_live_page_material(meta_key)
+			if cached_meta != null:
+				return cached_meta
+		elif item.source != null and _media_loader != null:
+			load_result = _media_loader.load_item(item.source, item.locator, false, true)
+
+	var base_paper: Image = _get_live_page_base_paper()
+	var page_title: String = item.display_title.strip_edges()
+	if page_title.is_empty() and item.anchor != null:
+		page_title = item.anchor.title.strip_edges()
+	if page_title.is_empty():
+		page_title = item.locator.strip_edges()
+	var page_label: String = "%d / %d" % [item_index + 1, total_pages]
+
+	var tags: PackedStringArray = PackedStringArray()
+	if item.anchor != null:
+		for raw_tag: String in item.anchor.tags:
+			var clean_tag: String = raw_tag.strip_edges()
+			if not clean_tag.is_empty():
+				tags.append(clean_tag)
+
+	var composed: Image = null
+	if load_result != null and load_result.ok and load_result.kind == "image" and load_result.image != null:
+		composed = ProceduralPageComposer.compose_image_page(
+			load_result.image,
+			page_title,
+			page_label,
+			side,
+			base_paper
+		)
+	elif load_result != null and load_result.ok and load_result.kind == "text":
+		var body_slice: String = load_result.text_content
+		if body_slice.length() > LIVE_PAGE_MAX_BODY_CHARS:
+			body_slice = body_slice.substr(0, LIVE_PAGE_MAX_BODY_CHARS)
+		composed = ProceduralPageComposer.compose_text_page(
+			page_title,
+			body_slice,
+			page_label,
+			side,
+			tags,
+			base_paper
+		)
+	else:
+		var fallback_body: String = _build_live_page_fallback_body(item, load_result)
+		composed = ProceduralPageComposer.compose_text_page(
+			page_title,
+			fallback_body,
+			page_label,
+			side,
+			tags,
+			base_paper
+		)
+
+	var mat: StandardMaterial3D = _material_factory.create_live_page_material(
+		composed,
+		MATERIAL_TEX_SIZE
+	)
+	_put_cached_live_page_material(meta_key if skipped_sidecar else full_key, mat)
+	return mat
+
+
+func _resolve_flyleaf_material(
+	book_title: String,
+	subtitle: String,
+	total_pages: int,
+	source_id: String
+) -> StandardMaterial3D:
+	if _material_factory == null:
+		return null
+	var cache_key: String = "flyleaf|%s|%s|%s|%d" % [
+		source_id,
+		book_title,
+		subtitle,
+		total_pages,
+	]
+	var cached: StandardMaterial3D = _get_cached_live_page_material(cache_key)
+	if cached != null:
+		return cached
+	var composed: Image = ProceduralPageComposer.compose_flyleaf_page(
+		book_title,
+		subtitle,
+		total_pages,
+		_get_live_page_base_paper()
+	)
+	var mat: StandardMaterial3D = _material_factory.create_live_page_material(
+		composed,
+		MATERIAL_TEX_SIZE
+	)
+	_put_cached_live_page_material(cache_key, mat)
+	return mat
+
+
+func _build_flyleaf_subtitle() -> String:
+	if _carried_book_group == null:
+		return ""
+	var src: SourceRecord = _carried_book_group.source
+	if src != null and not src.description.strip_edges().is_empty():
+		return src.description.strip_edges()
+	var parts: PackedStringArray = PackedStringArray()
+	if not _carried_book_group.shelf_row.strip_edges().is_empty():
+		parts.append(_carried_book_group.shelf_row.strip_edges())
+	if src != null:
+		if not src.date.strip_edges().is_empty():
+			parts.append(src.date.strip_edges())
+		elif src.year > 0:
+			parts.append(str(src.year))
+		if not src.type.strip_edges().is_empty():
+			parts.append(src.type.strip_edges().replace("_", " "))
+	return " · ".join(parts)
+
+
+func _build_live_page_fallback_body(item: ShelfItem, load_result: MediaLoadResult) -> String:
+	var lines: PackedStringArray = PackedStringArray()
+	if item != null and item.anchor != null:
+		if not item.anchor.note.strip_edges().is_empty():
+			lines.append(item.anchor.note.strip_edges())
+		if not item.anchor.date.strip_edges().is_empty():
+			lines.append("Data: %s" % item.anchor.date.strip_edges())
+		if not item.anchor.meta.is_empty():
+			var meta_keys: Array = item.anchor.meta.keys()
+			meta_keys.sort()
+			for raw_key: Variant in meta_keys:
+				var key_text: String = str(raw_key).strip_edges()
+				if (
+					key_text.is_empty()
+					or key_text.begins_with("shelf_")
+					or key_text == "text_chars"
+					or key_text == "estimated_pages"
+					or key_text.begins_with("postit_")
+				):
+					continue
+				var val_text: String = _format_live_page_meta_value(item.anchor.meta[raw_key])
+				if not val_text.is_empty():
+					lines.append("- %s: %s" % [key_text, val_text])
+	if lines.is_empty() and item != null and item.source != null:
+		if not item.source.description.strip_edges().is_empty():
+			lines.append(item.source.description.strip_edges())
+	if lines.is_empty() and load_result != null and not load_result.ok:
+		if not load_result.error_message.strip_edges().is_empty():
+			lines.append(load_result.error_message.strip_edges())
+	if lines.is_empty() and item != null and not item.locator.strip_edges().is_empty():
+		lines.append("Ref: %s" % item.locator.strip_edges())
+	return "\n".join(lines)
+
+
+func _format_live_page_meta_value(value: Variant) -> String:
+	if value is Array:
+		var parts: PackedStringArray = PackedStringArray()
+		for entry: Variant in (value as Array):
+			var text: String = str(entry).strip_edges()
+			if not text.is_empty():
+				parts.append(text)
+		return ", ".join(parts)
+	if value is bool:
+		return "sim" if (value as bool) else "nao"
+	return str(value).strip_edges()
+
+
+func _refresh_desk_book_live_pages() -> void:
+	if _desk_book_rig == null:
+		return
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		_desk_book_rig.clear_live_pages()
+		return
+
+	var total_pages: int = _carried_projection.items.size()
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
+	var right_item: ShelfItem = _carried_projection.items[current_idx]
+	var right_mat: StandardMaterial3D = _resolve_live_page_material(
+		right_item,
+		current_idx,
+		total_pages,
+		"right",
+		true
+	)
+
+	var left_mat: StandardMaterial3D = null
+	if current_idx <= 0:
+		var book_title: String = _carried_projection.title
+		if _carried_book_group != null and not _carried_book_group.title.strip_edges().is_empty():
+			book_title = _carried_book_group.title
+		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
+		left_mat = _resolve_flyleaf_material(
+			book_title,
+			_build_flyleaf_subtitle(),
+			total_pages,
+			source_id
+		)
+	else:
+		var prev_item: ShelfItem = _carried_projection.items[current_idx - 1]
+		left_mat = _resolve_live_page_material(
+			prev_item,
+			current_idx - 1,
+			total_pages,
+			"left",
+			false
+		)
+
+	_desk_book_rig.set_live_page_materials(left_mat, right_mat)

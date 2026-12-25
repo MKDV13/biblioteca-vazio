@@ -51,6 +51,8 @@ var _transit_end_scale: Vector3 = Vector3.ONE
 var _cover_material: StandardMaterial3D = null
 var _open_page_material: StandardMaterial3D = null
 var _page_edges_material: StandardMaterial3D = null
+var _left_live_page_material: StandardMaterial3D = null
+var _right_live_page_material: StandardMaterial3D = null
 var _ribbon_material: StandardMaterial3D = null
 var _shadow_material: StandardMaterial3D = null
 
@@ -96,9 +98,50 @@ func set_material_factory(factory: ProceduralMaterialFactory = null) -> void:
 func set_book_key(book_key: String) -> void:
 	if _book_key == book_key:
 		return
+	clear_live_pages()
 	_book_key = book_key
 	if _book_root != null:
 		_refresh_cover_material()
+
+
+func set_live_page_images(left_image: Image, right_image: Image) -> void:
+	if _material_factory == null:
+		_material_factory = _get_fallback_material_factory()
+	var left_mat: StandardMaterial3D = null
+	if left_image != null and not left_image.is_empty():
+		left_mat = _material_factory.create_live_page_material(left_image, MATERIAL_TEX_SIZE)
+	var right_mat: StandardMaterial3D = null
+	if right_image != null and not right_image.is_empty():
+		right_mat = _material_factory.create_live_page_material(right_image, MATERIAL_TEX_SIZE)
+	set_live_page_materials(left_mat, right_mat)
+
+
+func set_live_page_materials(
+	left_mat: StandardMaterial3D,
+	right_mat: StandardMaterial3D
+) -> void:
+	_left_live_page_material = left_mat
+	_right_live_page_material = right_mat
+	_apply_live_page_materials_to_meshes()
+
+
+func clear_live_pages() -> void:
+	_left_live_page_material = null
+	_right_live_page_material = null
+	_apply_live_page_materials_to_meshes()
+
+
+func _apply_live_page_materials_to_meshes() -> void:
+	if _right_pages_mesh != null:
+		_right_pages_mesh.set_surface_override_material(
+			0,
+			_right_live_page_material if _right_live_page_material != null else _open_page_material
+		)
+	if _left_pages_mesh != null:
+		_left_pages_mesh.set_surface_override_material(
+			0,
+			_left_live_page_material if _left_live_page_material != null else _open_page_material
+		)
 
 
 func set_book_dimensions(book_size: Vector3, rib_count: int) -> void:
@@ -457,6 +500,7 @@ func cancel_all_tweens() -> void:
 
 func cancel_and_hide() -> void:
 	cancel_all_tweens()
+	clear_live_pages()
 	if _transit_mesh != null:
 		_transit_mesh.visible = false
 	if _book_root != null:
@@ -562,6 +606,7 @@ func _on_page_turn_done(on_finished: Callable) -> void:
 func _on_close_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
 	set_book_visible(false)
+	clear_live_pages()
 	if on_finished.is_valid():
 		on_finished.call()
 
@@ -579,7 +624,10 @@ func _apply_thickness(pages_h: float) -> void:
 			8
 		)
 		_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
-		_right_pages_mesh.set_surface_override_material(0, _open_page_material)
+		_right_pages_mesh.set_surface_override_material(
+			0,
+			_right_live_page_material if _right_live_page_material != null else _open_page_material
+		)
 		_right_pages_mesh.set_surface_override_material(1, _page_edges_material)
 
 	if _left_pages_mesh != null:
@@ -592,7 +640,10 @@ func _apply_thickness(pages_h: float) -> void:
 			8
 		)
 		_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
-		_left_pages_mesh.set_surface_override_material(0, _open_page_material)
+		_left_pages_mesh.set_surface_override_material(
+			0,
+			_left_live_page_material if _left_live_page_material != null else _open_page_material
+		)
 		_left_pages_mesh.set_surface_override_material(1, _page_edges_material)
 
 	if _page_flip_pivot != null:
@@ -743,6 +794,7 @@ func _build_rig() -> void:
 	_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 	_left_pages_mesh.visible = false
 	_book_root.add_child(_left_pages_mesh)
+	_apply_live_page_materials_to_meshes()
 
 	# Pivô de folha fina para animação curta de folhear
 	_page_flip_pivot = Node3D.new()

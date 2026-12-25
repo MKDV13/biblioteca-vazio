@@ -110,6 +110,16 @@ func _ready() -> void:
 	_build_ui()
 
 
+func get_media_loader() -> OnDemandMediaLoader:
+	if _media_loader == null:
+		_media_loader = OnDemandMediaLoader.new()
+	return _media_loader
+
+
+func set_media_loader(loader: OnDemandMediaLoader) -> void:
+	_media_loader = loader if loader != null else OnDemandMediaLoader.new()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
