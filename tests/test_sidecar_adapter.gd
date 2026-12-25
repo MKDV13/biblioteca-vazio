@@ -14,6 +14,8 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_rejects_legacy_doc_format", "callable": Callable(self, "test_rejects_legacy_doc_format")},
 		{"name": "test_missing_python_and_missing_file_fail_cleanly", "callable": Callable(self, "test_missing_python_and_missing_file_fail_cleanly")},
 		{"name": "test_render_blank_pdf_on_demand_image_and_cleanup", "callable": Callable(self, "test_render_blank_pdf_on_demand_image_and_cleanup")},
+		{"name": "test_daemon_warm_latency_rgba_and_shutdown", "callable": Callable(self, "test_daemon_warm_latency_rgba_and_shutdown")},
+		{"name": "test_standalone_resolution_and_cleanup_stale_temps", "callable": Callable(self, "test_standalone_resolution_and_cleanup_stale_temps")},
 	]
 
 
@@ -280,4 +282,127 @@ func test_render_blank_pdf_on_demand_image_and_cleanup() -> bool:
 		printerr("  Falha ao remover %s" % TMP_BLANK_PDF_PATH)
 		passed = false
 
+	return passed
+
+
+func test_daemon_warm_latency_rgba_and_shutdown() -> bool:
+	var pdf_path: String = "user://test_lote20_daemon.pdf"
+	var py_code: String = (
+		"import sys; from pypdf import PdfWriter; "
+		+ "w = PdfWriter(); "
+		+ "w.add_blank_page(width=595, height=842); "
+		+ "w.add_blank_page(width=595, height=842); "
+		+ "f = open(sys.argv[1], 'wb'); w.write(f); f.close()"
+	)
+	if not _run_python_helper(py_code, pdf_path):
+		return false
+
+	var passed: bool = true
+	# Aquecimento (inicia daemon se não estiver rodando).
+	var warm_1: Dictionary = SidecarRunner.read_pdf_page(pdf_path, 1, true, 384)
+	if not bool(warm_1.get("ok", false)) or str(warm_1.get("kind", "")) != "image":
+		printerr("  Falha no 1º read_pdf_page via daemon: %s" % str(warm_1))
+		passed = false
+	elif not SidecarRunner.is_daemon_running():
+		printerr("  Daemon deveria estar ativo após read_pdf_page.")
+		passed = false
+
+	if passed:
+		var img1: Image = warm_1.get("image", null) as Image
+		if img1 == null or img1.get_format() != Image.FORMAT_RGBA8:
+			printerr("  Imagem retornada deveria ser FORMAT_RGBA8.")
+			passed = false
+		elif maxi(img1.get_width(), img1.get_height()) > 384:
+			printerr("  Imagem excedeu max_side 384: %dx%d" % [img1.get_width(), img1.get_height()])
+			passed = false
+
+	if passed:
+		var t0: int = Time.get_ticks_usec()
+		var warm_2: Dictionary = SidecarRunner.read_pdf_page(pdf_path, 2, true, 384)
+		var elapsed_ms: float = float(Time.get_ticks_usec() - t0) / 1000.0
+		if not bool(warm_2.get("ok", false)) or str(warm_2.get("kind", "")) != "image":
+			printerr("  Falha no 2º read_pdf_page quente: %s" % str(warm_2))
+			passed = false
+		elif elapsed_ms >= 150.0:
+			printerr("  2º read_pdf_page quente excedeu 150 ms: %.2f ms" % elapsed_ms)
+			passed = false
+
+		var t1: int = Time.get_ticks_usec()
+		var read_warm: Dictionary = SidecarRunner.read(pdf_path, "page:1")
+		var read_ms: float = float(Time.get_ticks_usec() - t1) / 1000.0
+		if passed and not bool(read_warm.get("ok", false)):
+			printerr("  read quente falhou via daemon: %s" % str(read_warm))
+			passed = false
+		elif passed and read_ms >= 150.0:
+			printerr("  read quente excedeu 150 ms: %.2f ms" % read_ms)
+			passed = false
+
+	SidecarRunner.shutdown_daemon()
+	if passed and SidecarRunner.is_daemon_running():
+		printerr("  Daemon deveria estar encerrado após shutdown_daemon().")
+		passed = false
+
+	if not _remove_file(pdf_path):
+		printerr("  Falha ao remover %s (possível handle preso!)" % pdf_path)
+		passed = false
+
+	return passed
+
+
+func test_standalone_resolution_and_cleanup_stale_temps() -> bool:
+	var fake_root: String = ProjectSettings.globalize_path("user://test_lote20_fake_exe")
+	var runtime_dir: String = fake_root.path_join("sidecar_runtime")
+	var script_dir: String = fake_root.path_join("sidecar")
+	if DirAccess.make_dir_recursive_absolute(runtime_dir) != OK or DirAccess.make_dir_recursive_absolute(script_dir) != OK:
+		printerr("  Falha ao criar diretórios falsos standalone.")
+		return false
+
+	var fake_py: String = runtime_dir.path_join("python.exe")
+	var fake_script: String = script_dir.path_join("extract_doc.py")
+	var f_py: FileAccess = FileAccess.open(fake_py, FileAccess.WRITE)
+	var f_sc: FileAccess = FileAccess.open(fake_script, FileAccess.WRITE)
+	if f_py == null or f_sc == null:
+		printerr("  Falha ao gravar arquivos falsos standalone.")
+		return false
+	f_py.store_string("stub")
+	f_py.close()
+	f_sc.store_string("# stub")
+	f_sc.close()
+
+	var passed: bool = true
+	var resolved_py: String = SidecarRunner.resolve_python_executable_for_env("", true, fake_root)
+	var resolved_sc: String = SidecarRunner.resolve_sidecar_script_path(true, fake_root)
+	if AdapterUtils.normalize_path_key(resolved_py) != AdapterUtils.normalize_path_key(fake_py):
+		printerr("  Resolução standalone de python.exe falhou: '%s'" % resolved_py)
+		passed = false
+	if AdapterUtils.normalize_path_key(resolved_sc) != AdapterUtils.normalize_path_key(fake_script):
+		printerr("  Resolução standalone de extract_doc.py falhou: '%s'" % resolved_sc)
+		passed = false
+
+	# Testa cleanup_stale_temp_files()
+	var stale_paths: Array[String] = [
+		"user://sidecar_tmp_lote20_stale.json",
+		"user://sidecar_batch_in_lote20_stale.json",
+		"user://sidecar_daemon_lote20_stale.json",
+		"user://tmp_pdf_page_lote20_stale.png",
+	]
+	for sp: String in stale_paths:
+		var sf: FileAccess = FileAccess.open(sp, FileAccess.WRITE)
+		if sf != null:
+			sf.store_string("{}")
+			sf.close()
+	var cleaned: int = SidecarRunner.cleanup_stale_temp_files()
+	if cleaned < stale_paths.size():
+		printerr("  cleanup_stale_temp_files removeu apenas %d (esperado >= %d)" % [cleaned, stale_paths.size()])
+		passed = false
+	for sp: String in stale_paths:
+		if FileAccess.file_exists(sp):
+			printerr("  Arquivo residual não removido: %s" % sp)
+			passed = false
+
+	DirAccess.remove_absolute(fake_py)
+	DirAccess.remove_absolute(fake_script)
+	DirAccess.remove_absolute(runtime_dir)
+	DirAccess.remove_absolute(script_dir)
+	DirAccess.remove_absolute(fake_root)
 	return passed

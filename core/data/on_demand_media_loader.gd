@@ -2,23 +2,47 @@ class_name OnDemandMediaLoader
 extends RefCounted
 
 const MAX_CACHE_ENTRIES: int = 3
+const MAX_OPEN_ZIPS: int = 2
+const MAX_CSV_INDEX_ENTRIES: int = 4
 const MAX_READ_BYTES: int = 4 * 1024 * 1024
 const IMAGE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp"]
 const TEXT_EXTENSIONS: Array[String] = ["txt", "md"]
 const DIRECT_CANDIDATE_EXTENSIONS: Array[String] = ["png", "jpg", "jpeg", "webp", "txt", "md"]
 const SIDECAR_EXTENSIONS: Array[String] = ["pdf", "docx", "xlsx", "xlsm", "pptx"]
+const SIDECAR_SOURCE_TYPES: Array[String] = ["pdf_doc", "docx_doc", "xlsx_workbook", "pptx_deck"]
 const SIDECAR_LOCATOR_PREFIXES: Array[String] = ["page:", "section:", "sheet:", "slide:"]
 const AUTO_SCANNED_IMAGE_NOTE: String = "Página escaneada sem texto extraível — exibida automaticamente como imagem."
 
 var _cache: Dictionary = {}
 var _cache_order: Array[String] = []
+var _zip_readers: Dictionary = {}
+var _zip_order: Array[String] = []
+var _csv_indexes: Dictionary = {}
+var _csv_index_order: Array[String] = []
+
+
+static func is_sidecar_source_type(source_type: String) -> bool:
+	return SIDECAR_SOURCE_TYPES.has(source_type.strip_edges().to_lower())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for key_var: Variant in _zip_readers.keys():
+			var entry: Variant = _zip_readers[key_var]
+			if entry is Dictionary:
+				var reader: ZIPReader = (entry as Dictionary).get("reader", null) as ZIPReader
+				if reader != null:
+					reader.close()
+		_zip_readers.clear()
+		_zip_order.clear()
 
 
 func load_item(
 	source: SourceRecord,
 	locator: String,
 	prefer_image: bool = false,
-	allow_auto_image_fallback: bool = true
+	allow_auto_image_fallback: bool = true,
+	max_side: int = SidecarRunner.DEFAULT_RENDER_MAX_SIDE
 ) -> MediaLoadResult:
 	if source == null or source.path.strip_edges().is_empty():
 		return MediaLoadResult.failure(
@@ -28,12 +52,19 @@ func load_item(
 		)
 
 	var raw_path: String = source.path.strip_edges()
-	var clean_locator: String = locator.strip_edges()
+	var clean_locator: String = _normalize_locator_preserving_sheet_name(locator)
 	var base_key: String = _make_cache_key(source.id, raw_path, clean_locator)
 	var is_pdf_page: bool = _is_pdf_page_request(raw_path, clean_locator)
+	var safe_max_side: int = maxi(max_side, 64)
 
 	if is_pdf_page:
-		var cached_pdf: MediaLoadResult = _lookup_pdf_cache(base_key, prefer_image, allow_auto_image_fallback)
+		var cached_pdf: MediaLoadResult = _lookup_pdf_cache(
+			base_key,
+			prefer_image,
+			allow_auto_image_fallback,
+			safe_max_side,
+			true
+		)
 		if cached_pdf != null:
 			return cached_pdf
 	elif _cache.has(base_key):
@@ -42,7 +73,13 @@ func load_item(
 
 	var result: MediaLoadResult = null
 	if clean_locator.begins_with("file:"):
-		result = _load_file_locator(raw_path, clean_locator, prefer_image, allow_auto_image_fallback)
+		result = _load_file_locator(
+			raw_path,
+			clean_locator,
+			prefer_image,
+			allow_auto_image_fallback,
+			safe_max_side
+		)
 	elif clean_locator.begins_with("zip:") or clean_locator.begins_with("zip_row:"):
 		result = _load_zip_locator(raw_path, clean_locator)
 	elif FileAccess.file_exists(raw_path):
@@ -50,7 +87,13 @@ func load_item(
 		if ext == "csv" and clean_locator.begins_with("row:"):
 			result = _load_csv_row_from_file(raw_path, clean_locator.substr(4).strip_edges())
 		elif is_pdf_page:
-			result = _load_pdf_page_locator(raw_path, clean_locator, prefer_image, allow_auto_image_fallback)
+			result = _load_pdf_page_locator(
+				raw_path,
+				clean_locator,
+				prefer_image,
+				allow_auto_image_fallback,
+				safe_max_side
+			)
 		elif SIDECAR_EXTENSIONS.has(ext) and _is_sidecar_locator(clean_locator):
 			result = _load_sidecar_locator(raw_path, clean_locator)
 		else:
@@ -68,16 +111,47 @@ func load_item(
 	if result.ok:
 		var store_key: String = base_key
 		if is_pdf_page:
-			store_key = base_key + (":img" if result.kind == "image" else ":txt")
+			store_key = base_key + (_pdf_image_suffix(safe_max_side) if result.kind == "image" else ":txt")
 		_put_cache(store_key, result)
 
 	return result
+
+
+func peek_cached(
+	source: SourceRecord,
+	locator: String,
+	prefer_image: bool = false,
+	allow_auto_image_fallback: bool = true,
+	max_side: int = SidecarRunner.DEFAULT_RENDER_MAX_SIDE
+) -> MediaLoadResult:
+	if source == null or source.path.strip_edges().is_empty():
+		return null
+
+	var raw_path: String = source.path.strip_edges()
+	var clean_locator: String = _normalize_locator_preserving_sheet_name(locator)
+	var base_key: String = _make_cache_key(source.id, raw_path, clean_locator)
+	var is_pdf_page: bool = _is_pdf_page_request(raw_path, clean_locator)
+	var safe_max_side: int = maxi(max_side, 64)
+
+	if is_pdf_page:
+		return _lookup_pdf_cache(
+			base_key,
+			prefer_image,
+			allow_auto_image_fallback,
+			safe_max_side,
+			false
+		)
+
+	if _cache.has(base_key):
+		return _cache[base_key] as MediaLoadResult
+	return null
 
 
 func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 	if items.is_empty() or current_index < 0 or current_index >= items.size():
 		return
 
+	var daemon_ready: bool = SidecarRunner.is_daemon_running()
 	var neighbor_indices: Array[int] = [current_index - 1, current_index + 1]
 	for idx: int in neighbor_indices:
 		if idx < 0 or idx >= items.size():
@@ -86,22 +160,17 @@ func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
 		if neighbor == null or neighbor.source == null:
 			continue
 		var neighbor_path: String = neighbor.source.path.strip_edges()
-		var neighbor_loc: String = neighbor.locator.strip_edges()
-		# Não dispara subprocesso do sidecar em pré-carga síncrona (fluidez na HD 4000)
-		if _is_sidecar_backed_neighbor(neighbor.source, neighbor_path, neighbor_loc):
+		var neighbor_loc: String = _normalize_locator_preserving_sheet_name(neighbor.locator)
+		# Sem daemon ativo, não dispara subprocesso CLI em pré-carga síncrona (fluidez na HD 4000).
+		if _is_sidecar_backed_neighbor(neighbor.source, neighbor_path, neighbor_loc) and not daemon_ready:
 			continue
-		var key: String = _make_cache_key(
-			neighbor.source.id,
-			neighbor_path,
-			neighbor_loc
-		)
-		if not _cache.has(key):
+		if peek_cached(neighbor.source, neighbor_loc) == null:
 			load_item(neighbor.source, neighbor_loc)
 
 	var current_item: ShelfItem = items[current_index]
 	if current_item != null and current_item.source != null:
 		var current_path: String = current_item.source.path.strip_edges()
-		var current_loc: String = current_item.locator.strip_edges()
+		var current_loc: String = _normalize_locator_preserving_sheet_name(current_item.locator)
 		var current_base: String = _make_cache_key(current_item.source.id, current_path, current_loc)
 		for candidate_key: String in [current_base, current_base + ":txt", current_base + ":img"]:
 			if _cache.has(candidate_key):
@@ -112,13 +181,29 @@ func get_cache_size() -> int:
 	return _cache.size()
 
 
+func get_open_zip_count() -> int:
+	return _zip_readers.size()
+
+
 func clear_cache() -> void:
 	_cache.clear()
 	_cache_order.clear()
+	_csv_indexes.clear()
+	_csv_index_order.clear()
+	_close_all_zip_readers()
+
+
+func _normalize_locator_preserving_sheet_name(raw_locator: String) -> String:
+	var left_trimmed: String = raw_locator.strip_edges(true, false)
+	if left_trimmed.begins_with("sheet:"):
+		return "sheet:" + left_trimmed.substr(6)
+	if left_trimmed.begins_with("file:") and left_trimmed.contains("#sheet="):
+		return left_trimmed
+	return raw_locator.strip_edges()
 
 
 func _is_sidecar_backed_neighbor(source: SourceRecord, raw_path: String, clean_locator: String) -> bool:
-	if source != null and source.type == "pdf_doc":
+	if source != null and is_sidecar_source_type(source.type):
 		return true
 	var ext: String = raw_path.get_extension().to_lower()
 	if SIDECAR_EXTENSIONS.has(ext):
@@ -131,38 +216,49 @@ func _is_sidecar_backed_neighbor(source: SourceRecord, raw_path: String, clean_l
 
 
 func _parse_file_locator(clean_locator: String) -> Dictionary:
-	var payload: String = clean_locator.substr(5).strip_edges()
-	var hash_idx: int = payload.rfind("#")
-	if hash_idx != -1:
-		var fragment: String = payload.substr(hash_idx + 1).strip_edges()
-		var candidate_rel: String = payload.substr(0, hash_idx).strip_edges().replace("\\", "/")
-		if fragment.begins_with("page="):
+	var payload: String = clean_locator.substr(5)
+	if payload.begins_with(" ") or payload.begins_with("\t"):
+		payload = payload.strip_edges(true, false)
+
+	var markers: Array[String] = ["#page=", "#section=", "#sheet=", "#slide="]
+	var best_idx: int = -1
+	var best_marker: String = ""
+	for marker: String in markers:
+		var idx: int = payload.rfind(marker)
+		if idx > best_idx:
+			best_idx = idx
+			best_marker = marker
+
+	if best_idx != -1:
+		var candidate_rel: String = payload.substr(0, best_idx).strip_edges().replace("\\", "/")
+		var raw_value: String = payload.substr(best_idx + best_marker.length())
+		if best_marker == "#page=":
 			return {
 				"rel_path": candidate_rel,
-				"sub_locator": "page:" + fragment.substr(5).strip_edges(),
+				"sub_locator": "page:" + raw_value.strip_edges(),
 				"is_pdf_page": true,
 			}
-		if fragment.begins_with("section="):
+		if best_marker == "#section=":
 			return {
 				"rel_path": candidate_rel,
-				"sub_locator": "section:" + fragment.substr(8).strip_edges(),
+				"sub_locator": "section:" + raw_value.strip_edges(),
 				"is_pdf_page": false,
 			}
-		if fragment.begins_with("sheet="):
+		if best_marker == "#sheet=":
 			return {
 				"rel_path": candidate_rel,
-				"sub_locator": "sheet:" + fragment.substr(6).strip_edges(),
+				"sub_locator": "sheet:" + raw_value,
 				"is_pdf_page": false,
 			}
-		if fragment.begins_with("slide="):
+		if best_marker == "#slide=":
 			return {
 				"rel_path": candidate_rel,
-				"sub_locator": "slide:" + fragment.substr(6).strip_edges(),
+				"sub_locator": "slide:" + raw_value.strip_edges(),
 				"is_pdf_page": false,
 			}
 
 	return {
-		"rel_path": payload.replace("\\", "/"),
+		"rel_path": payload.strip_edges().replace("\\", "/"),
 		"sub_locator": "",
 		"is_pdf_page": false,
 	}
@@ -172,7 +268,8 @@ func _load_file_locator(
 	raw_path: String,
 	clean_locator: String,
 	prefer_image: bool,
-	allow_auto_image_fallback: bool
+	allow_auto_image_fallback: bool,
+	max_side: int
 ) -> MediaLoadResult:
 	var parsed: Dictionary = _parse_file_locator(clean_locator)
 	var rel_raw: String = str(parsed.get("rel_path", ""))
@@ -216,7 +313,7 @@ func _load_file_locator(
 	if not sub_locator.is_empty():
 		var target_ext: String = target_path.get_extension().to_lower()
 		if target_ext == "pdf" and sub_locator.begins_with("page:"):
-			return _load_pdf_page_locator(target_path, sub_locator, prefer_image, allow_auto_image_fallback)
+			return _load_pdf_page_locator(target_path, sub_locator, prefer_image, allow_auto_image_fallback, max_side)
 		if SIDECAR_EXTENSIONS.has(target_ext) and _is_sidecar_locator(sub_locator):
 			return _load_sidecar_locator(target_path, sub_locator)
 		return MediaLoadResult.failure(
@@ -238,6 +335,12 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 			csv_path
 		)
 
+	var mtime: int = _get_file_mtime(csv_path)
+	var index_key: String = "file|" + AdapterUtils.normalize_path_key(csv_path)
+	var cached_index: Dictionary = _get_csv_index(index_key, mtime)
+	if not cached_index.is_empty():
+		return _lookup_csv_index(cached_index, row_key, csv_path)
+
 	var file: FileAccess = FileAccess.open(csv_path, FileAccess.READ)
 	if file == null:
 		return MediaLoadResult.failure(
@@ -257,7 +360,35 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 	var raw_text: String = file.get_as_text()
 	file.close()
 
-	return _extract_csv_row_result(raw_text, row_key, csv_path)
+	var built: Dictionary = _build_csv_index(raw_text, mtime)
+	if bool(built.get("has_rows", false)):
+		_put_csv_index(index_key, built)
+		return _lookup_csv_index(built, row_key, csv_path)
+	return MediaLoadResult.failure(
+		"missing",
+		"CSV_ROW_NOT_FOUND",
+		"CSV sem linhas de dados em '%s'." % csv_path,
+		csv_path
+	)
+
+
+func _parse_zip_row_locator(clean_locator: String) -> Dictionary:
+	var payload: String = clean_locator.substr(8).strip_edges()
+	var lowered: String = payload.to_lower()
+	var csv_sep_idx: int = lowered.find(".csv:")
+	if csv_sep_idx > 0:
+		var split_at: int = csv_sep_idx + 4
+		return {
+			"entry_path": payload.substr(0, split_at).replace("\\", "/"),
+			"row_key": payload.substr(split_at + 1).strip_edges(),
+		}
+	var sep_idx: int = payload.rfind(":")
+	if sep_idx <= 0 or sep_idx >= payload.length() - 1:
+		return {"entry_path": "", "row_key": ""}
+	return {
+		"entry_path": payload.substr(0, sep_idx).replace("\\", "/"),
+		"row_key": payload.substr(sep_idx + 1).strip_edges(),
+	}
 
 
 func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResult:
@@ -282,17 +413,16 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 	var row_key: String = ""
 
 	if is_zip_row:
-		var payload: String = clean_locator.substr(8).strip_edges()
-		var sep_idx: int = payload.rfind(":")
-		if sep_idx <= 0 or sep_idx >= payload.length() - 1:
+		var parsed_zr: Dictionary = _parse_zip_row_locator(clean_locator)
+		entry_path = str(parsed_zr.get("entry_path", ""))
+		row_key = str(parsed_zr.get("row_key", ""))
+		if entry_path.is_empty() or row_key.is_empty():
 			return MediaLoadResult.failure(
 				"missing",
 				"INVALID_ZIP_LOCATOR",
 				"Locator zip_row malformado: '%s'." % clean_locator,
 				zip_path
 			)
-		entry_path = payload.substr(0, sep_idx).replace("\\", "/")
-		row_key = payload.substr(sep_idx + 1).strip_edges()
 	else:
 		entry_path = clean_locator.substr(4).strip_edges().replace("\\", "/")
 
@@ -304,18 +434,25 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 			zip_path
 		)
 
-	var reader: ZIPReader = ZIPReader.new()
-	var open_err: Error = reader.open(zip_path)
-	if open_err != OK:
+	var resolved_display: String = "%s#%s" % [zip_path, entry_path]
+	var zip_mtime: int = _get_file_mtime(zip_path)
+	if is_zip_row:
+		var csv_key: String = "zip|%s|%s" % [AdapterUtils.normalize_path_key(zip_path), entry_path]
+		var cached_csv: Dictionary = _get_csv_index(csv_key, zip_mtime)
+		if not cached_csv.is_empty():
+			return _lookup_csv_index(cached_csv, row_key, resolved_display)
+
+	var zip_result: Dictionary = _acquire_zip_reader(zip_path, zip_mtime)
+	if not bool(zip_result.get("ok", false)):
 		return MediaLoadResult.failure(
 			"missing",
 			"ZIP_OPEN_FAILED",
-			"Falha ao abrir .zip (%s): código %d" % [zip_path, open_err],
+			"Falha ao abrir .zip (%s): código %d" % [zip_path, int(zip_result.get("error", FAILED))],
 			zip_path
 		)
 
+	var reader: ZIPReader = zip_result["reader"] as ZIPReader
 	if not reader.file_exists(entry_path):
-		reader.close()
 		return MediaLoadResult.failure(
 			"missing",
 			"ZIP_ENTRY_NOT_FOUND",
@@ -324,8 +461,6 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		)
 
 	var raw_bytes: PackedByteArray = reader.read_file(entry_path)
-	reader.close()
-
 	if raw_bytes.size() > MAX_READ_BYTES:
 		return MediaLoadResult.failure(
 			"unsupported",
@@ -334,17 +469,13 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 			zip_path
 		)
 
-	var resolved_display: String = "%s#%s" % [zip_path, entry_path]
 	var text_content: String = raw_bytes.get_string_from_utf8()
 	if is_zip_row:
-		return _extract_csv_row_result(text_content, row_key, resolved_display)
-
-	return MediaLoadResult.success_text(resolved_display, AdapterUtils.strip_bom(text_content))
-
-
-func _extract_csv_row_result(raw_csv_text: String, row_key: String, resolved_display: String) -> MediaLoadResult:
-	var parsed_rows: Array[PackedStringArray] = AdapterUtils.parse_csv_text(raw_csv_text)
-	if parsed_rows.size() < 2:
+		var built: Dictionary = _build_csv_index(text_content, zip_mtime)
+		if bool(built.get("has_rows", false)):
+			var csv_store_key: String = "zip|%s|%s" % [AdapterUtils.normalize_path_key(zip_path), entry_path]
+			_put_csv_index(csv_store_key, built)
+			return _lookup_csv_index(built, row_key, resolved_display)
 		return MediaLoadResult.failure(
 			"missing",
 			"CSV_ROW_NOT_FOUND",
@@ -352,31 +483,59 @@ func _extract_csv_row_result(raw_csv_text: String, row_key: String, resolved_dis
 			resolved_display
 		)
 
-	var headers: PackedStringArray = parsed_rows[0]
-	var data_rows: Array[PackedStringArray] = []
-	for idx: int in range(1, parsed_rows.size()):
-		if not AdapterUtils.is_csv_row_empty(parsed_rows[idx]):
-			data_rows.append(parsed_rows[idx])
+	return MediaLoadResult.success_text(resolved_display, AdapterUtils.strip_bom(text_content))
 
+
+func _build_csv_index(raw_csv_text: String, mtime: int) -> Dictionary:
+	var parsed_rows: Array[PackedStringArray] = AdapterUtils.parse_csv_text(raw_csv_text)
+	if parsed_rows.size() < 2:
+		return {"has_rows": false, "mtime": mtime}
+
+	var headers: PackedStringArray = parsed_rows[0]
 	var id_col_index: int = -1
 	for col_idx: int in range(headers.size()):
 		if AdapterUtils.ID_HEADERS.has(AdapterUtils.normalize_header_key(headers[col_idx])):
 			id_col_index = col_idx
 			break
 
-	if id_col_index != -1:
-		for row: PackedStringArray in data_rows:
-			if id_col_index < row.size():
-				var cell_key: String = row[id_col_index].strip_edges()
-				if cell_key == row_key or cell_key == "row:" + row_key:
-					var formatted_by_id: String = AdapterUtils.format_csv_row_as_text(headers, row)
-					return MediaLoadResult.success_text(resolved_display, formatted_by_id)
+	var by_id: Dictionary = {}
+	var by_index: Array[String] = []
+	for idx: int in range(1, parsed_rows.size()):
+		var row: PackedStringArray = parsed_rows[idx]
+		if AdapterUtils.is_csv_row_empty(row):
+			continue
+		var formatted: String = AdapterUtils.format_csv_row_as_text(headers, row)
+		by_index.append(formatted)
+		if id_col_index != -1 and id_col_index < row.size():
+			var cell_key: String = row[id_col_index].strip_edges()
+			if not cell_key.is_empty():
+				if not by_id.has(cell_key):
+					by_id[cell_key] = formatted
+				if cell_key.begins_with("row:"):
+					var stripped_key: String = cell_key.substr(4).strip_edges()
+					if not stripped_key.is_empty() and not by_id.has(stripped_key):
+						by_id[stripped_key] = formatted
 
+	return {
+		"has_rows": not by_index.is_empty(),
+		"mtime": mtime,
+		"by_id": by_id,
+		"by_index": by_index,
+	}
+
+
+func _lookup_csv_index(index_data: Dictionary, row_key: String, resolved_display: String) -> MediaLoadResult:
+	var by_id: Dictionary = index_data.get("by_id", {}) as Dictionary
+	if by_id.has(row_key):
+		return MediaLoadResult.success_text(resolved_display, str(by_id[row_key]))
+	if by_id.has("row:" + row_key):
+		return MediaLoadResult.success_text(resolved_display, str(by_id["row:" + row_key]))
+
+	var by_index: Array = index_data.get("by_index", []) as Array
 	if row_key.is_valid_int():
 		var idx_1based: int = row_key.to_int()
-		if idx_1based >= 1 and idx_1based <= data_rows.size():
-			var formatted_by_idx: String = AdapterUtils.format_csv_row_as_text(headers, data_rows[idx_1based - 1])
-			return MediaLoadResult.success_text(resolved_display, formatted_by_idx)
+		if idx_1based >= 1 and idx_1based <= by_index.size():
+			return MediaLoadResult.success_text(resolved_display, str(by_index[idx_1based - 1]))
 
 	return MediaLoadResult.failure(
 		"missing",
@@ -384,6 +543,75 @@ func _extract_csv_row_result(raw_csv_text: String, row_key: String, resolved_dis
 		"Linha '%s' não encontrada no CSV '%s'." % [row_key, resolved_display],
 		resolved_display
 	)
+
+
+func _get_csv_index(key: String, expected_mtime: int) -> Dictionary:
+	if not _csv_indexes.has(key):
+		return {}
+	var entry: Dictionary = _csv_indexes[key] as Dictionary
+	if int(entry.get("mtime", -1)) != expected_mtime:
+		_csv_indexes.erase(key)
+		_csv_index_order.erase(key)
+		return {}
+	_touch_order(_csv_index_order, key)
+	return entry
+
+
+func _put_csv_index(key: String, index_data: Dictionary) -> void:
+	if _csv_indexes.has(key):
+		_csv_indexes[key] = index_data
+		_touch_order(_csv_index_order, key)
+		return
+	while _csv_index_order.size() >= MAX_CSV_INDEX_ENTRIES:
+		var oldest: String = _csv_index_order[0]
+		_csv_index_order.remove_at(0)
+		_csv_indexes.erase(oldest)
+	_csv_indexes[key] = index_data
+	_csv_index_order.append(key)
+
+
+func _acquire_zip_reader(zip_path: String, zip_mtime: int) -> Dictionary:
+	var key: String = AdapterUtils.normalize_path_key(zip_path)
+	if _zip_readers.has(key):
+		var entry: Dictionary = _zip_readers[key] as Dictionary
+		if int(entry.get("mtime", -1)) == zip_mtime:
+			_touch_order(_zip_order, key)
+			return {"ok": true, "reader": entry["reader"]}
+		_close_zip_key(key)
+
+	var reader: ZIPReader = ZIPReader.new()
+	var open_err: Error = reader.open(zip_path)
+	if open_err != OK:
+		return {"ok": false, "error": open_err}
+
+	while _zip_order.size() >= MAX_OPEN_ZIPS:
+		var oldest_key: String = _zip_order[0]
+		_close_zip_key(oldest_key)
+
+	_zip_readers[key] = {"reader": reader, "mtime": zip_mtime}
+	_zip_order.append(key)
+	return {"ok": true, "reader": reader}
+
+
+func _close_zip_key(key: String) -> void:
+	if _zip_readers.has(key):
+		var entry: Dictionary = _zip_readers[key] as Dictionary
+		var reader: ZIPReader = entry.get("reader", null) as ZIPReader
+		if reader != null:
+			reader.close()
+		_zip_readers.erase(key)
+	_zip_order.erase(key)
+
+
+func _close_all_zip_readers() -> void:
+	var keys: Array = _zip_readers.keys()
+	for key_var: Variant in keys:
+		var entry: Dictionary = _zip_readers[key_var] as Dictionary
+		var reader: ZIPReader = entry.get("reader", null) as ZIPReader
+		if reader != null:
+			reader.close()
+	_zip_readers.clear()
+	_zip_order.clear()
 
 
 func _load_from_directory_locator(dir_path: String, clean_locator: String) -> MediaLoadResult:
@@ -442,7 +670,15 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 				"Falha ao abrir arquivo de texto (%s): código %d" % [path, FileAccess.get_open_error()],
 				path
 			)
-		var content: String = file.get_as_text()
+		if file.get_length() > MAX_READ_BYTES:
+			file.close()
+			return MediaLoadResult.failure(
+				"unsupported",
+				"FILE_TOO_LARGE",
+				"Arquivo de texto excede 4 MB para leitura sob demanda: %s" % path,
+				path
+			)
+		var content: String = AdapterUtils.strip_bom(file.get_as_text())
 		file.close()
 		return MediaLoadResult.success_text(path, content)
 
@@ -473,29 +709,39 @@ func _is_pdf_page_request(raw_path: String, clean_locator: String) -> bool:
 	return false
 
 
+func _pdf_image_suffix(max_side: int) -> String:
+	if max_side == SidecarRunner.DEFAULT_RENDER_MAX_SIDE:
+		return ":img"
+	return ":img:%d" % max_side
+
+
 func _lookup_pdf_cache(
 	base_key: String,
 	prefer_image: bool,
-	allow_auto_image_fallback: bool
+	allow_auto_image_fallback: bool,
+	max_side: int,
+	touch_lru: bool
 ) -> MediaLoadResult:
+	var img_key: String = base_key + _pdf_image_suffix(max_side)
 	if prefer_image:
-		var img_key: String = base_key + ":img"
 		if _cache.has(img_key):
-			_touch_cache_key(img_key)
+			if touch_lru:
+				_touch_cache_key(img_key)
 			return _cache[img_key] as MediaLoadResult
 		return null
 
 	var txt_key: String = base_key + ":txt"
 	if _cache.has(txt_key):
-		_touch_cache_key(txt_key)
+		if touch_lru:
+			_touch_cache_key(txt_key)
 		return _cache[txt_key] as MediaLoadResult
 
 	if allow_auto_image_fallback:
-		var auto_img_key: String = base_key + ":img"
-		if _cache.has(auto_img_key):
-			var cached_img: MediaLoadResult = _cache[auto_img_key] as MediaLoadResult
+		if _cache.has(img_key):
+			var cached_img: MediaLoadResult = _cache[img_key] as MediaLoadResult
 			if cached_img != null and cached_img.text_content == AUTO_SCANNED_IMAGE_NOTE:
-				_touch_cache_key(auto_img_key)
+				if touch_lru:
+					_touch_cache_key(img_key)
 				return cached_img
 
 	return null
@@ -505,63 +751,48 @@ func _load_pdf_page_locator(
 	raw_path: String,
 	clean_locator: String,
 	prefer_image: bool,
-	allow_auto_image_fallback: bool
+	allow_auto_image_fallback: bool,
+	max_side: int
 ) -> MediaLoadResult:
-	if prefer_image:
-		return _render_pdf_page_to_image(raw_path, clean_locator, false)
-
-	var data: Dictionary = SidecarRunner.read(raw_path, clean_locator)
-	if not bool(data.get("ok", false)):
-		return _build_sidecar_failure(data, raw_path)
-
-	var is_empty_scanned: bool = false
-	var meta_variant: Variant = data.get("meta", {})
-	if meta_variant is Dictionary:
-		is_empty_scanned = bool((meta_variant as Dictionary).get("empty_scanned_page", false))
-	var content: String = str(data.get("content", "")).strip_edges()
-
-	if allow_auto_image_fallback and (is_empty_scanned or content.is_empty()):
-		return _render_pdf_page_to_image(raw_path, clean_locator, true)
-
-	return _format_sidecar_text_result(data, raw_path, clean_locator)
-
-
-func _render_pdf_page_to_image(
-	raw_path: String,
-	clean_locator: String,
-	is_auto_scanned: bool
-) -> MediaLoadResult:
-	var tmp_png_user: String = "user://tmp_pdf_page_%d_%d.png" % [Time.get_ticks_usec(), randi()]
-	var tmp_png_fs: String = ProjectSettings.globalize_path(tmp_png_user)
-
-	var render_data: Dictionary = SidecarRunner.render_pdf_page(raw_path, clean_locator, tmp_png_fs)
-	if not bool(render_data.get("ok", false)):
-		_remove_temp_file_absolute(tmp_png_fs)
-		return _build_sidecar_failure(render_data, raw_path)
-
-	var loaded_image: Image = Image.load_from_file(tmp_png_fs)
-	_remove_temp_file_absolute(tmp_png_fs)
-
-	if loaded_image == null or loaded_image.is_empty():
+	var page_token: String = clean_locator.substr(5).strip_edges() if clean_locator.begins_with("page:") else ""
+	if not page_token.is_valid_int() or page_token.to_int() < 1:
 		return MediaLoadResult.failure(
-			"unsupported",
-			"IMAGE_DECODE_ERROR",
-			"Falha ao carregar imagem PNG renderizada para '%s' (%s)." % [raw_path, clean_locator],
+			"missing",
+			"LOCATOR_NOT_FOUND",
+			"Locator de página PDF inválido: '%s'." % clean_locator,
 			raw_path
 		)
 
-	var img_result: MediaLoadResult = MediaLoadResult.success_image(
-		"%s#%s" % [raw_path, clean_locator],
-		loaded_image
+	var page_num: int = page_token.to_int()
+	var data: Dictionary = SidecarRunner.read_pdf_page(
+		raw_path,
+		page_num,
+		prefer_image,
+		max_side,
+		allow_auto_image_fallback
 	)
-	if is_auto_scanned:
-		img_result.text_content = AUTO_SCANNED_IMAGE_NOTE
-	return img_result
+	if not bool(data.get("ok", false)):
+		return _build_sidecar_failure(data, raw_path)
 
+	var kind: String = str(data.get("kind", "text"))
+	if kind == "image":
+		var loaded_image: Image = data.get("image", null) as Image
+		if loaded_image == null or loaded_image.is_empty():
+			return MediaLoadResult.failure(
+				"unsupported",
+				"IMAGE_DECODE_ERROR",
+				"Falha ao obter imagem renderizada para '%s' (%s)." % [raw_path, clean_locator],
+				raw_path
+			)
+		var img_result: MediaLoadResult = MediaLoadResult.success_image(
+			"%s#%s" % [raw_path, clean_locator],
+			loaded_image
+		)
+		if bool(data.get("auto_scanned", false)):
+			img_result.text_content = AUTO_SCANNED_IMAGE_NOTE
+		return img_result
 
-func _remove_temp_file_absolute(fs_path: String) -> void:
-	if not fs_path.is_empty() and FileAccess.file_exists(fs_path):
-		DirAccess.remove_absolute(fs_path)
+	return _format_sidecar_text_result(data, raw_path, clean_locator)
 
 
 func _load_sidecar_locator(raw_path: String, clean_locator: String) -> MediaLoadResult:
@@ -611,6 +842,13 @@ func _is_safe_relative_subpath(rel_path: String) -> bool:
 	return true
 
 
+func _get_file_mtime(path: String) -> int:
+	var fs_path: String = _to_filesystem_path(path)
+	if not FileAccess.file_exists(fs_path):
+		return -1
+	return FileAccess.get_modified_time(fs_path)
+
+
 func _directory_exists(path: String) -> bool:
 	return DirAccess.dir_exists_absolute(_to_filesystem_path(path))
 
@@ -641,7 +879,11 @@ func _put_cache(key: String, result: MediaLoadResult) -> void:
 
 
 func _touch_cache_key(key: String) -> void:
-	var idx: int = _cache_order.find(key)
+	_touch_order(_cache_order, key)
+
+
+func _touch_order(order_list: Array[String], key: String) -> void:
+	var idx: int = order_list.find(key)
 	if idx != -1:
-		_cache_order.remove_at(idx)
-	_cache_order.append(key)
+		order_list.remove_at(idx)
+	order_list.append(key)

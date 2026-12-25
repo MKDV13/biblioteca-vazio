@@ -16,6 +16,8 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_file_locator_in_temp_folder", "callable": Callable(self, "test_file_locator_in_temp_folder")},
 		{"name": "test_zip_and_zip_row_locators", "callable": Callable(self, "test_zip_and_zip_row_locators")},
 		{"name": "test_blocks_path_traversal_in_file_locator", "callable": Callable(self, "test_blocks_path_traversal_in_file_locator")},
+		{"name": "test_bug21_txt_size_bom_sheet_hash_and_zip_row_colon", "callable": Callable(self, "test_bug21_txt_size_bom_sheet_hash_and_zip_row_colon")},
+		{"name": "test_bug26_bug33_and_zip_reader_cache_cap", "callable": Callable(self, "test_bug26_bug33_and_zip_reader_cache_cap")},
 	]
 
 
@@ -275,6 +277,8 @@ func test_zip_and_zip_row_locators() -> bool:
 		printerr("  Falha em zip_row:Tables/sonhos.csv:s07: ok=%s code=%s" % [str(row_res.ok), row_res.error_code])
 		passed = false
 
+	loader.clear_cache()
+
 	if not _remove_temp_file(TMP_ZIP_PATH):
 		printerr("  Falha ao remover ZIP temporário de mídia.")
 		passed = false
@@ -299,3 +303,144 @@ func test_blocks_path_traversal_in_file_locator() -> bool:
 		printerr("  Path traversal deveria ser bloqueado com INVALID_LOCATOR_PATH, obteve ok=%s code=%s" % [str(res.ok), res.error_code])
 		return false
 	return true
+
+
+func test_bug21_txt_size_bom_sheet_hash_and_zip_row_colon() -> bool:
+	var passed: bool = true
+	var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+
+	# 1. BOM UTF-8 removido em .txt
+	var bom_path: String = "user://test_lote20_bom.txt"
+	if not _write_temp_file(bom_path, "\uFEFFTexto sem BOM"):
+		return false
+	var bom_src: SourceRecord = SourceRecord.new("src_bom", "BOM", "text_note", 2026, "2026-12-25", bom_path, 1, "page")
+	var bom_res: MediaLoadResult = loader.load_item(bom_src, "page:1")
+	if not bom_res.ok or bom_res.text_content != "Texto sem BOM":
+		printerr("  BOM não foi removido em .txt: '%s'" % bom_res.text_content)
+		passed = false
+	_remove_temp_file(bom_path)
+
+	# 2. .txt > 4 MB rejeitado com FILE_TOO_LARGE
+	var big_path: String = "user://test_lote20_big.txt"
+	var big_file: FileAccess = FileAccess.open(big_path, FileAccess.WRITE)
+	if big_file == null:
+		return false
+	var chunk: PackedByteArray = PackedByteArray()
+	chunk.resize(1024 * 1024)
+	chunk.fill(65)
+	for _i: int in range(5):
+		big_file.store_buffer(chunk)
+	big_file.close()
+	var big_src: SourceRecord = SourceRecord.new("src_big", "Grande", "text_note", 2026, "2026-12-25", big_path, 1, "page")
+	var big_res: MediaLoadResult = loader.load_item(big_src, "page:1")
+	if big_res.ok or big_res.error_code != "FILE_TOO_LARGE":
+		printerr("  .txt > 4 MB deveria retornar FILE_TOO_LARGE, obteve ok=%s code=%s" % [str(big_res.ok), big_res.error_code])
+		passed = false
+	_remove_temp_file(big_path)
+
+	# 3. Parsing de aba Excel com '#' e espaços preservados
+	var parsed_sheet: Dictionary = loader._parse_file_locator("file:planilha.xlsx#sheet=Resumo #1 ")
+	if str(parsed_sheet.get("rel_path", "")) != "planilha.xlsx" or str(parsed_sheet.get("sub_locator", "")) != "sheet:Resumo #1 ":
+		printerr("  _parse_file_locator quebrou aba com '#' ou espaço: %s" % str(parsed_sheet))
+		passed = false
+
+	# 4. zip_row: com ':' dentro do row_key
+	var zip_colon_path: String = "user://test_lote20_colon.zip"
+	var packer: ZIPPacker = ZIPPacker.new()
+	if packer.open(zip_colon_path) != OK:
+		return false
+	packer.start_file("Tables/eventos.csv")
+	packer.write_file("id,Titulo\ntime:12:30,Reunião do Vazio\n".to_utf8_buffer())
+	packer.close_file()
+	packer.close()
+
+	var colon_src: SourceRecord = SourceRecord.new("src_colon_zip", "ZIP Colon", "notion_zip", 2026, "2026-12-25", zip_colon_path, 1, "zip")
+	var colon_res: MediaLoadResult = loader.load_item(colon_src, "zip_row:Tables/eventos.csv:time:12:30")
+	if not colon_res.ok or not colon_res.text_content.contains("Reunião do Vazio"):
+		printerr("  zip_row: com ':' no row_key falhou: ok=%s code=%s msg=%s" % [str(colon_res.ok), colon_res.error_code, colon_res.error_message])
+		passed = false
+
+	loader.clear_cache()
+	if not _remove_temp_file(zip_colon_path):
+		printerr("  Falha ao remover %s" % zip_colon_path)
+		passed = false
+
+	return passed
+
+
+func test_bug26_bug33_and_zip_reader_cache_cap() -> bool:
+	var passed: bool = true
+
+	# BUG-26: predicado centralizado
+	for st: String in ["pdf_doc", "docx_doc", "xlsx_workbook", "pptx_deck"]:
+		if not OnDemandMediaLoader.is_sidecar_source_type(st):
+			printerr("  is_sidecar_source_type deveria ser true para '%s'" % st)
+			passed = false
+	for st_non: String in ["image_folder", "text_note", "csv_table", "notion_zip"]:
+		if OnDemandMediaLoader.is_sidecar_source_type(st_non):
+			printerr("  is_sidecar_source_type deveria ser false para '%s'" % st_non)
+			passed = false
+
+	# BUG-33: peek_cached() não muta LRU nem faz I/O
+	var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var t_paths: Array[String] = []
+	var t_srcs: Array[SourceRecord] = []
+	for i: int in range(4):
+		var p: String = "user://test_lote20_peek_%d.txt" % i
+		t_paths.append(p)
+		if not _write_temp_file(p, "Conteúdo %d" % i):
+			return false
+		t_srcs.append(SourceRecord.new("src_pk_%d" % i, "PK %d" % i, "text_note", 2026, "2026-12-25", p, 1, "page"))
+
+	# Antes de carregar, peek_cached deve retornar null sem I/O
+	if loader.peek_cached(t_srcs[0], "page:1") != null or loader.get_cache_size() != 0:
+		printerr("  peek_cached deveria retornar null sem carregar.")
+		passed = false
+
+	# Preenche cache com [0, 1, 2]; peek em 0 não pode tocar LRU; ao carregar 3, 0 deve ser evictado!
+	loader.load_item(t_srcs[0], "page:1")
+	loader.load_item(t_srcs[1], "page:1")
+	loader.load_item(t_srcs[2], "page:1")
+	var peeked_0: MediaLoadResult = loader.peek_cached(t_srcs[0], "page:1")
+	if peeked_0 == null or peeked_0.text_content != "Conteúdo 0":
+		printerr("  peek_cached deveria encontrar item 0.")
+		passed = false
+	loader.load_item(t_srcs[3], "page:1")
+	if loader.peek_cached(t_srcs[0], "page:1") != null:
+		printerr("  peek_cached não deveria ter promovido item 0 na LRU.")
+		passed = false
+
+	# OPT-17: cache de até 2 ZIPReader abertos e fechamento em clear_cache()
+	var zip_paths: Array[String] = []
+	for zi: int in range(3):
+		var zp: String = "user://test_lote20_zipcap_%d.zip" % zi
+		zip_paths.append(zp)
+		var packer: ZIPPacker = ZIPPacker.new()
+		if packer.open(zp) != OK:
+			return false
+		packer.start_file("nota.md")
+		packer.write_file(("Nota ZIP %d" % zi).to_utf8_buffer())
+		packer.close_file()
+		packer.close()
+		var zsrc: SourceRecord = SourceRecord.new("src_zc_%d" % zi, "ZC %d" % zi, "notion_zip", 2026, "2026-12-25", zp, 1, "zip")
+		var zres: MediaLoadResult = loader.load_item(zsrc, "zip:nota.md")
+		if not zres.ok:
+			printerr("  Falha ao ler ZIP %d" % zi)
+			passed = false
+		if loader.get_open_zip_count() > OnDemandMediaLoader.MAX_OPEN_ZIPS:
+			printerr("  ZIPReaders abertos excedeu %d: %d" % [OnDemandMediaLoader.MAX_OPEN_ZIPS, loader.get_open_zip_count()])
+			passed = false
+
+	loader.clear_cache()
+	if loader.get_open_zip_count() != 0:
+		printerr("  clear_cache() deveria fechar todos os ZIPReaders, restantes: %d" % loader.get_open_zip_count())
+		passed = false
+
+	for p: String in t_paths:
+		_remove_temp_file(p)
+	for zp: String in zip_paths:
+		if not _remove_temp_file(zp):
+			printerr("  Falha ao remover ZIP %s (handle preso?)" % zp)
+			passed = false
+
+	return passed

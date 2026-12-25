@@ -85,6 +85,11 @@ func _initialize() -> void:
 	var lote19_suite: TestLote19DataFoundation = TestLote19DataFoundation.new()
 	_run_suite("TestLote19DataFoundation", lote19_suite.get_tests())
 
+	var lote20_suite: TestLote20SidecarAndSearch = TestLote20SidecarAndSearch.new()
+	_run_suite("TestLote20SidecarAndSearch", lote20_suite.get_tests())
+
+	SidecarRunner.shutdown_daemon()
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)
