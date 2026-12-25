@@ -587,7 +587,7 @@ func _build_visuals() -> void:
 
 	if _material_factory == null:
 		_material_factory = _get_fallback_material_factory()
-	_frame_material = _material_factory.get_wood_material("shelf_wood", MATERIAL_TEX_SIZE)
+	_frame_material = _material_factory.get_wood_material("shelf_wood", 512)
 
 	_trim_material = StandardMaterial3D.new()
 	_trim_material.albedo_color = Color(0.56, 0.45, 0.27, 1.0)
@@ -608,62 +608,24 @@ func _build_frame() -> void:
 	frame_root.name = "Frame"
 	add_child(frame_root)
 
-	_add_frame_box(
-		frame_root,
-		"Base",
-		Vector3(SHELF_WIDTH, FRAME_THICKNESS, SHELF_DEPTH),
-		Vector3(0.0, FRAME_THICKNESS * 0.5, 0.0)
-	)
-	_add_frame_box(
-		frame_root,
-		"Top",
-		Vector3(SHELF_WIDTH, FRAME_THICKNESS, SHELF_DEPTH),
-		Vector3(0.0, _shelf_height - FRAME_THICKNESS * 0.5, 0.0)
-	)
-
-	var side_height: float = _shelf_height - FRAME_THICKNESS * 2.0
-	var side_x: float = (SHELF_WIDTH - FRAME_THICKNESS) * 0.5
-	_add_frame_box(
-		frame_root,
-		"LeftSide",
-		Vector3(FRAME_THICKNESS, side_height, SHELF_DEPTH),
-		Vector3(-side_x, _shelf_height * 0.5, 0.0)
-	)
-	_add_frame_box(
-		frame_root,
-		"RightSide",
-		Vector3(FRAME_THICKNESS, side_height, SHELF_DEPTH),
-		Vector3(side_x, _shelf_height * 0.5, 0.0)
-	)
-
-	_add_frame_box(
-		frame_root,
-		"BackPanel",
-		Vector3(SHELF_WIDTH - FRAME_THICKNESS * 2.0, side_height, 0.03),
-		Vector3(0.0, _shelf_height * 0.5, SHELF_DEPTH * 0.5 - 0.015)
-	)
-
-	var inner_width: float = SHELF_WIDTH - FRAME_THICKNESS * 2.0
-	var inner_depth: float = SHELF_DEPTH - 0.04
+	var shelf_y_positions: PackedFloat32Array = PackedFloat32Array()
 	for level: int in range(1, _level_count):
-		var shelf_y: float = _get_level_surface_y(level) - FRAME_THICKNESS * 0.5
-		_add_frame_box(
-			frame_root,
-			"Plank_%d" % level,
-			Vector3(inner_width, FRAME_THICKNESS * 0.75, inner_depth),
-			Vector3(0.0, shelf_y, -0.01)
-		)
+		shelf_y_positions.append(_get_level_surface_y(level) - FRAME_THICKNESS * 0.5)
 
-
-func _add_frame_box(parent: Node3D, box_name: String, size: Vector3, pos: Vector3) -> void:
 	var mesh_instance: MeshInstance3D = MeshInstance3D.new()
-	mesh_instance.name = box_name
-	var box_mesh: BoxMesh = BoxMesh.new()
-	box_mesh.size = size
-	mesh_instance.mesh = box_mesh
+	mesh_instance.name = "ShelfWoodMesh"
+	mesh_instance.mesh = ProceduralMeshBakery.build_shelf_wood_mesh(
+		SHELF_WIDTH,
+		_shelf_height,
+		SHELF_DEPTH,
+		shelf_y_positions,
+		FRAME_THICKNESS * 0.75,
+		FRAME_THICKNESS,
+		0.03,
+		0.004
+	)
 	mesh_instance.material_override = _frame_material
-	mesh_instance.position = pos
-	parent.add_child(mesh_instance)
+	frame_root.add_child(mesh_instance)
 	_frame_meshes.append(mesh_instance)
 
 

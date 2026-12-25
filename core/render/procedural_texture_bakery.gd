@@ -59,21 +59,42 @@ static func bake_wood_maps(
 	var resolved_preset: String = normalize_wood_preset(preset)
 	if resolved_preset == WOOD_PRESET_FLOOR:
 		return _bake_floor_wood_maps(safe_size, seed_val)
+	return _bake_noble_wood_maps(safe_size, resolved_preset == WOOD_PRESET_DESK, seed_val)
 
-	var is_desk: bool = resolved_preset == WOOD_PRESET_DESK
-	var primary_noise: PackedFloat32Array = _sample_seamless_noise(
+
+static func _bake_noble_wood_maps(
+	safe_size: int,
+	is_desk: bool,
+	seed_val: int
+) -> Dictionary:
+	# Ruídos retangulares seamless comprimidos em X -> fibras e poros naturalmente alongados no eixo U sem emenda
+	var macro_w: int = maxi(8, safe_size / 6)
+	var fiber_w: int = maxi(8, safe_size / 4)
+	var pore_w: int = maxi(10, safe_size / 3)
+
+	var macro_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		macro_w,
 		safe_size,
 		seed_val,
 		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
-		0.018 if is_desk else 0.024,
-		4
+		0.032 if is_desk else 0.038,
+		3
 	)
-	var fine_noise: PackedFloat32Array = _sample_seamless_noise(
+	var fiber_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		fiber_w,
 		safe_size,
 		seed_val + 37,
 		FastNoiseLite.TYPE_PERLIN,
-		0.085,
+		0.115 if is_desk else 0.105,
 		3
+	)
+	var pore_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		pore_w,
+		safe_size,
+		seed_val + 89,
+		FastNoiseLite.TYPE_PERLIN,
+		0.24,
+		2
 	)
 
 	var total_pixels: int = safe_size * safe_size
@@ -84,56 +105,60 @@ static func bake_wood_maps(
 	rough_bytes.resize(total_pixels * 4)
 	heights.resize(total_pixels)
 
-	var col_light: Color = Color(0.27, 0.175, 0.112, 1.0) if is_desk else Color(0.135, 0.112, 0.095, 1.0)
-	var col_dark: Color = Color(0.145, 0.085, 0.052, 1.0) if is_desk else Color(0.068, 0.056, 0.048, 1.0)
-	var rough_polish: float = 0.36 if is_desk else 0.72
-	var rough_pore: float = 0.74 if is_desk else 0.94
-	var plank_count: float = 3.0 if is_desk else 2.0
-	var ring_freq: float = 6.0 if is_desk else 5.0
+	# desk_wood: nogueira/mogno quente envernizado; shelf_wood: madeira escura legível sob penumbra
+	var col_dark: Color = Color(0.140, 0.074, 0.042, 1.0) if is_desk else Color(0.110, 0.080, 0.058, 1.0)
+	var col_mid: Color = Color(0.240, 0.134, 0.076, 1.0) if is_desk else Color(0.188, 0.142, 0.104, 1.0)
+	var col_warm: Color = Color(0.320, 0.194, 0.112, 1.0) if is_desk else Color(0.250, 0.194, 0.144, 1.0)
+	var col_pore: Color = Color(0.058, 0.030, 0.018, 1.0) if is_desk else Color(0.048, 0.036, 0.028, 1.0)
+
+	var rough_satin: float = 0.35 if is_desk else 0.49
+	var rough_fiber: float = 0.51 if is_desk else 0.67
+	var rough_pore: float = 0.88 if is_desk else 0.81
+
+	var ring_cycles: float = 4.0 if is_desk else 3.0
+	var fine_v_freq: float = float(clampi(safe_size / 6, 10, 44))
 	var inv_size: float = 1.0 / float(safe_size)
 
 	for y: int in range(safe_size):
 		var v: float = float(y) * inv_size
-		var plank_coord: float = v * plank_count
-		var plank_idx: int = int(floor(plank_coord))
-		var plank_local: float = plank_coord - float(plank_idx)
-		var seam_dist: float = minf(plank_local, 1.0 - plank_local)
-		var seam_mask: float = 1.0 - smoothstep(0.0, 0.028, seam_dist)
-		var plank_tint: float = 0.94 + float((plank_idx * 17 + seed_val) % 7) * 0.02
 		var row_offset: int = y * safe_size
 
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
 			var u: float = float(x) * inv_size
-			var n_big: float = primary_noise[idx]
-			var n_fine: float = fine_noise[idx]
 
-			var streak_x: int = (x / 4 + plank_idx * 11) % safe_size
-			var streak_sample: float = fine_noise[row_offset + streak_x]
-			var ring_wave: float = sin((v * ring_freq + n_big * 1.45 + streak_sample * 0.22) * TAU) * 0.5 + 0.5
-			var fiber: float = sin((v * 24.0 + u * 2.0 + n_fine * 1.8) * TAU) * 0.5 + 0.5
-			var grain: float = clampf(ring_wave * 0.62 + streak_sample * 0.24 + fiber * 0.14, 0.0, 1.0)
+			var n_macro: float = _sample_rect_x(macro_noise, macro_w, y, u)
+			var n_fiber: float = _sample_rect_x(fiber_noise, fiber_w, y, u)
+			var n_pore_raw: float = _sample_rect_x(pore_noise, pore_w, y, u)
 
-			var height_val: float = clampf(grain * 0.78 + n_fine * 0.22 - seam_mask * 0.55, 0.0, 1.0)
-			heights[idx] = height_val
+			# Anéis de crescimento suaves apenas na cor (sem ondulações almofadadas no heightmap)
+			var ring_raw: float = sin((v * ring_cycles + n_macro * 1.15) * TAU) * 0.5 + 0.5
+			var ring_band: float = smoothstep(0.15, 0.85, ring_raw)
 
-			var base_col: Color = col_dark.lerp(col_light, grain)
-			var shade: float = plank_tint * (1.0 - seam_mask * 0.42)
-			var final_col: Color = Color(
-				clampf(base_col.r * shade, 0.0, 1.0),
-				clampf(base_col.g * shade, 0.0, 1.0),
-				clampf(base_col.b * shade, 0.0, 1.0),
-				1.0
-			)
+			# Fibras longitudinais finas de alta frequência ao longo do eixo U
+			var fiber_wave: float = sin((v * fine_v_freq + n_macro * 1.55 + n_fiber * 0.55) * TAU) * 0.5 + 0.5
+			var fiber_detail: float = clampf(fiber_wave * 0.52 + n_fiber * 0.48, 0.0, 1.0)
+
+			# Micro-poros alongados escuros e foscos
+			var pore_signal: float = clampf(n_pore_raw * 0.65 + (1.0 - fiber_detail) * 0.35, 0.0, 1.0)
+			var pore_mask: float = smoothstep(0.68, 0.88, pore_signal)
+
+			var grain_t: float = clampf(ring_band * 0.58 + fiber_detail * 0.42, 0.0, 1.0)
+			var wood_col: Color = col_dark.lerp(col_mid, grain_t * 2.0) if grain_t < 0.5 else col_mid.lerp(col_warm, (grain_t - 0.5) * 2.0)
+			var final_col: Color = wood_col.lerp(col_pore, pore_mask * 0.65)
 			_write_rgba8(albedo_bytes, idx, final_col)
 
-			var pore_factor: float = clampf((1.0 - grain) * 0.65 + (1.0 - n_fine) * 0.35 + seam_mask * 0.35, 0.0, 1.0)
-			var rough_val: float = clampf(lerpf(rough_polish, rough_pore, pore_factor), 0.15, 0.98)
+			# Plano de altura limpo + micro-relevo fino das fibras + cavidade dos micro-poros
+			heights[idx] = clampf(0.76 + (fiber_detail - 0.5) * 0.24 - pore_mask * 0.52, 0.0, 1.0)
+
+			var body_rough: float = lerpf(rough_satin, rough_fiber, 1.0 - grain_t * 0.75 - fiber_detail * 0.25)
+			var rough_val: float = clampf(lerpf(body_rough, rough_pore, pore_mask), 0.30, 0.94)
 			_write_gray_rgba8(rough_bytes, idx, rough_val)
 
+	var normal_strength: float = 2.6 if is_desk else 2.8
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
-	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.2 if is_desk else 2.5, true)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
 	return {
 		"albedo": albedo_img,
@@ -652,6 +677,19 @@ static func _sample_seamless_noise(
 	frequency: float,
 	octaves: int
 ) -> PackedFloat32Array:
+	return _sample_seamless_noise_rect(size, size, seed_val, noise_type, frequency, octaves)
+
+
+static func _sample_seamless_noise_rect(
+	width: int,
+	height: int,
+	seed_val: int,
+	noise_type: FastNoiseLite.NoiseType,
+	frequency: float,
+	octaves: int
+) -> PackedFloat32Array:
+	var safe_w: int = maxi(width, 2)
+	var safe_h: int = maxi(height, 2)
 	var noise: FastNoiseLite = FastNoiseLite.new()
 	noise.seed = seed_val
 	noise.noise_type = noise_type
@@ -664,23 +702,37 @@ static func _sample_seamless_noise(
 	if noise_type == FastNoiseLite.TYPE_CELLULAR:
 		noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
 
-	var total_pixels: int = size * size
+	var total_pixels: int = safe_w * safe_h
 	var out: PackedFloat32Array = PackedFloat32Array()
 	out.resize(total_pixels)
 
-	var seamless_img: Image = noise.get_seamless_image(size, size, false, false, 0.12, true)
-	if seamless_img != null and seamless_img.get_width() == size and seamless_img.get_height() == size:
+	var seamless_img: Image = noise.get_seamless_image(safe_w, safe_h, false, false, 0.12, true)
+	if seamless_img != null and seamless_img.get_width() == safe_w and seamless_img.get_height() == safe_h:
 		var raw: PackedByteArray = seamless_img.get_data()
 		if raw.size() == total_pixels:
 			for i: int in range(total_pixels):
 				out[i] = float(raw[i]) / 255.0
 			return out
 
-	for y: int in range(size):
-		var row_off: int = y * size
-		for x: int in range(size):
+	for y: int in range(safe_h):
+		var row_off: int = y * safe_w
+		for x: int in range(safe_w):
 			out[row_off + x] = clampf(noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5, 0.0, 1.0)
 	return out
+
+
+static func _sample_rect_x(
+	noise: PackedFloat32Array,
+	width: int,
+	y: int,
+	u: float
+) -> float:
+	var fx: float = fposmod(u, 1.0) * float(width)
+	var x0: int = int(floor(fx)) % width
+	var x1: int = (x0 + 1) % width
+	var frac: float = fx - floor(fx)
+	var row_off: int = y * width
+	return lerpf(noise[row_off + x0], noise[row_off + x1], frac)
 
 
 static func _write_rgba8(bytes: PackedByteArray, pixel_index: int, color: Color) -> void:

@@ -2,6 +2,7 @@ class_name ProceduralMaterialFactory
 extends RefCounted
 
 const DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_TEX_SIZE
+const DESK_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SIZE
 const FLOOR_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SIZE
 const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
 const BOOK_VARIANT_COUNT: int = 8
@@ -84,7 +85,7 @@ func get_wood_material(
 
 	var requested_size: int = tex_size
 	if requested_size == -1:
-		requested_size = FLOOR_DEFAULT_TEX_SIZE if is_floor else DEFAULT_TEX_SIZE
+		requested_size = FLOOR_DEFAULT_TEX_SIZE if is_floor else (DESK_DEFAULT_TEX_SIZE if is_desk else DEFAULT_TEX_SIZE)
 	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(requested_size)
 
 	var cache_key: String = "wood:%s:%d" % [resolved_preset, safe_size]
@@ -92,15 +93,15 @@ func get_wood_material(
 		return _material_cache[cache_key] as StandardMaterial3D
 
 	var seed_val: int = SEED_DESK_WOOD if is_desk else (SEED_FLOOR_WOOD if is_floor else SEED_SHELF_WOOD)
-	var normal_scale: float = 0.38 if is_desk else (FLOOR_NORMAL_SCALE if is_floor else 0.46)
+	var normal_scale: float = 0.54 if is_desk else (FLOOR_NORMAL_SCALE if is_floor else 0.54)
 
 	var maps: Dictionary = ProceduralTextureBakery.bake_wood_maps(resolved_preset, seed_val, safe_size)
-	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, is_floor)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, true)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if is_floor:
 		mat.uv1_triplanar = true
 		mat.uv1_world_triplanar = true
 		mat.uv1_scale = FLOOR_TRIPLANAR_SCALE
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	else:
 		mat.vertex_color_use_as_albedo = true
 		mat.vertex_color_is_srgb = false

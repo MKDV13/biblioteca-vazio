@@ -84,7 +84,7 @@ var _material_factory: ProceduralMaterialFactory = null
 var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_top_hover_material: StandardMaterial3D = null
-var _desk_top_mesh_node: MeshInstance3D = null
+var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
 var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
@@ -717,14 +717,19 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.collision_mask = 0
 	add_child(desk_root)
 
-	_desk_top_material = _material_factory.get_wood_material("desk_wood", MATERIAL_TEX_SIZE)
-	_desk_top_mesh_node = _add_box_primitive(
-		desk_root,
-		"DeskTop",
+	_desk_top_material = _material_factory.get_wood_material("desk_wood")
+	_desk_wood_node = MeshInstance3D.new()
+	_desk_wood_node.name = "DeskWoodMesh"
+	_desk_wood_node.mesh = ProceduralMeshBakery.build_desk_wood_mesh(
 		Vector3(2.2, 0.08, 1.05),
-		Vector3(0.0, 0.78, 0.0),
-		_desk_top_material
+		0.74,
+		0.08,
+		0.085,
+		6,
+		501
 	)
+	_desk_wood_node.material_override = _desk_top_material
+	desk_root.add_child(_desk_wood_node)
 
 	var desk_collider: CollisionShape3D = CollisionShape3D.new()
 	desk_collider.name = "DeskCollider"
@@ -733,21 +738,6 @@ func _build_desk_and_warm_light() -> void:
 	desk_collider.shape = desk_shape
 	desk_collider.position = Vector3(0.0, 0.55, 0.0)
 	desk_root.add_child(desk_collider)
-
-	var leg_offsets: Array[Vector3] = [
-		Vector3(-0.98, 0.37, -0.42),
-		Vector3(0.98, 0.37, -0.42),
-		Vector3(-0.98, 0.37, 0.42),
-		Vector3(0.98, 0.37, 0.42),
-	]
-	for idx: int in range(leg_offsets.size()):
-		_add_box_primitive(
-			desk_root,
-			"DeskLeg_%d" % idx,
-			Vector3(0.08, 0.74, 0.08),
-			leg_offsets[idx],
-			_desk_top_material
-		)
 
 	_desk_book_rig = DeskBookRig.new()
 	_desk_book_rig.name = "DeskBookRig"
@@ -759,9 +749,20 @@ func _build_desk_and_warm_light() -> void:
 	var lamp_x: float = 0.88
 	var lamp_z: float = -0.30
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
-	_add_cylinder_primitive(desk_root, "LampBase", 0.12, 0.14, 0.04, Vector3(lamp_x, 0.84, lamp_z), lamp_metal_mat)
-	_add_cylinder_primitive(desk_root, "LampStem", 0.022, 0.022, 0.48, Vector3(lamp_x, 1.10, lamp_z), lamp_metal_mat)
-	_add_cylinder_primitive(desk_root, "LampShade", 0.08, 0.19, 0.15, Vector3(lamp_x - 0.04, 1.35, lamp_z), lamp_metal_mat)
+	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
+	lamp_metal_node.name = "LampMetalMesh"
+	lamp_metal_node.mesh = ProceduralMeshBakery.build_lamp_metal_mesh(
+		0.14,
+		0.04,
+		0.442,
+		0.15,
+		0.19,
+		0.08,
+		16
+	)
+	lamp_metal_node.material_override = lamp_metal_mat
+	lamp_metal_node.position = Vector3(lamp_x, DESK_SURFACE_Y, lamp_z)
+	desk_root.add_child(lamp_metal_node)
 
 	var bulb_node: MeshInstance3D = MeshInstance3D.new()
 	bulb_node.name = "LampBulbVisual"
@@ -779,7 +780,7 @@ func _build_desk_and_warm_light() -> void:
 	_bulb_base_emission = _bulb_material.emission
 	_bulb_base_emission_energy = _bulb_material.emission_energy_multiplier
 	bulb_node.material_override = _bulb_material
-	bulb_node.position = Vector3(lamp_x - 0.04, 1.245, lamp_z)
+	bulb_node.position = Vector3(lamp_x - 0.04, DESK_SURFACE_Y + 0.52, lamp_z)
 	desk_root.add_child(bulb_node)
 
 	# Única luz dinâmica ativa na cena
@@ -810,7 +811,7 @@ func _build_desk_and_warm_light() -> void:
 	(dust_particles.mesh as QuadMesh).size = Vector2(0.015, 0.015)
 	dust_particles.material_override = _material_factory.get_dust_particle_material()
 	dust_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dust_particles.position = Vector3(lamp_x - 0.04, 1.22, lamp_z)
+	dust_particles.position = Vector3(lamp_x - 0.04, DESK_SURFACE_Y + 0.38, lamp_z)
 	desk_root.add_child(dust_particles)
 
 	_build_postit_pads(desk_root)
@@ -855,56 +856,19 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 		_postit_pads[color_key] = pad_body
 
 
-func _add_box_primitive(
-	parent: Node3D,
-	node_name: String,
-	size: Vector3,
-	pos: Vector3,
-	material: Material
-) -> MeshInstance3D:
-	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.name = node_name
-	var mesh: BoxMesh = BoxMesh.new()
-	mesh.size = size
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = pos
-	parent.add_child(instance)
-	return instance
-
-
 func _set_desk_top_highlight(enabled: bool) -> void:
-	if _desk_top_mesh_node == null or _desk_top_material == null:
+	if _desk_wood_node == null or _desk_top_material == null:
 		return
 	if enabled:
 		if _desk_top_hover_material == null:
 			_desk_top_hover_material = _desk_top_material.duplicate() as StandardMaterial3D
-			_desk_top_hover_material.albedo_color = DESK_WOOD_HIGHLIGHT
-		_desk_top_mesh_node.material_override = _desk_top_hover_material
+			_desk_top_hover_material.albedo_color = _desk_top_material.albedo_color.lerp(
+				DESK_WOOD_HIGHLIGHT,
+				0.08
+			)
+		_desk_wood_node.material_override = _desk_top_hover_material
 	else:
-		_desk_top_mesh_node.material_override = _desk_top_material
-
-
-func _add_cylinder_primitive(
-	parent: Node3D,
-	node_name: String,
-	top_radius: float,
-	bottom_radius: float,
-	height: float,
-	pos: Vector3,
-	material: Material
-) -> void:
-	var instance: MeshInstance3D = MeshInstance3D.new()
-	instance.name = node_name
-	var mesh: CylinderMesh = CylinderMesh.new()
-	mesh.top_radius = top_radius
-	mesh.bottom_radius = bottom_radius
-	mesh.height = height
-	mesh.radial_segments = 16
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = pos
-	parent.add_child(instance)
+		_desk_wood_node.material_override = _desk_top_material
 
 
 func _build_player_and_camera() -> void:
