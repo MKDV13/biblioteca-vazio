@@ -37,6 +37,19 @@ const DEFAULT_EVENT_WEIGHTS: Dictionary = {
 	EVENT_BOOK_NUDGE: 0.18,
 }
 
+const PROFILE_OFF: String = "off"
+const PROFILE_CONTEMPLATIVE: String = "contemplative"
+const PROFILE_LIMINAL: String = "liminal"
+const CONTEMPLATIVE_INTERVAL_SCALE: float = 2.2
+
+const CONTEMPLATIVE_EVENT_WEIGHTS: Dictionary = {
+	EVENT_BOOK_FALL: 0.0,
+	EVENT_SHELF_WATCHER: 0.0,
+	EVENT_LAMP_FLICKER: 0.32,
+	EVENT_DISTANT_SOUND: 0.44,
+	EVENT_BOOK_NUDGE: 0.24,
+}
+
 const FLICKER_MAX_DROP: float = 0.32
 const FLICKER_MAX_BOOST: float = 0.14
 const FLICKER_MIN_FLOOR: float = 0.25
@@ -50,6 +63,7 @@ var _last_event_type: String = EVENT_NONE
 var _type_cooldowns: Dictionary = {}
 var _type_cooldown_remaining: Dictionary = {}
 var _event_weights: Dictionary = {}
+var _profile: String = PROFILE_LIMINAL
 
 
 func _init(
@@ -75,12 +89,43 @@ func _init(
 
 func set_enabled(p_enabled: bool) -> void:
 	_enabled = p_enabled
-	if _enabled and _cooldown_remaining <= 0.0:
+	if _enabled and _profile != PROFILE_OFF and _cooldown_remaining <= 0.0:
 		reset_timer()
 
 
 func is_enabled() -> bool:
 	return _enabled
+
+
+static func normalize_profile_id(profile_id: String) -> String:
+	var clean: String = profile_id.strip_edges().to_lower()
+	if clean == PROFILE_OFF or clean == PROFILE_CONTEMPLATIVE or clean == PROFILE_LIMINAL:
+		return clean
+	return PROFILE_LIMINAL
+
+
+static func get_available_profiles() -> Array[String]:
+	var profiles: Array[String] = [
+		PROFILE_OFF,
+		PROFILE_CONTEMPLATIVE,
+		PROFILE_LIMINAL,
+	]
+	return profiles
+
+
+func get_profile() -> String:
+	return _profile
+
+
+func set_profile(profile_id: String) -> void:
+	var normalized: String = normalize_profile_id(profile_id)
+	if normalized == _profile:
+		return
+	_profile = normalized
+	if _profile == PROFILE_OFF:
+		_cooldown_remaining = 0.0
+	else:
+		reset_timer()
 
 
 func get_time_until_next() -> float:
@@ -118,7 +163,14 @@ func reset_pacing_state() -> void:
 
 
 func reset_timer() -> void:
-	_cooldown_remaining = _rng.randf_range(_min_interval_sec, _max_interval_sec)
+	if _profile == PROFILE_OFF:
+		_cooldown_remaining = 0.0
+		return
+	var scale: float = _get_interval_scale()
+	_cooldown_remaining = _rng.randf_range(
+		_min_interval_sec * scale,
+		_max_interval_sec * scale
+	)
 
 
 func step(
@@ -127,7 +179,7 @@ func step(
 	has_fall_candidates: bool,
 	modal_open: bool
 ) -> String:
-	if not _enabled or modal_open or active_shelf_count <= 0 or delta <= 0.0:
+	if not _enabled or _profile == PROFILE_OFF or _profile == PROFILE_CONTEMPLATIVE or modal_open or active_shelf_count <= 0 or delta <= 0.0:
 		return EVENT_NONE
 
 	_cooldown_remaining -= delta
@@ -151,7 +203,7 @@ func get_eligible_events(
 	var eligible: Array[String] = []
 	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
 	var modal_open: bool = bool(context.get("modal_open", false))
-	if not _enabled or not events_enabled or modal_open:
+	if not _enabled or _profile == PROFILE_OFF or not events_enabled or modal_open:
 		return eligible
 
 	var sound_enabled: bool = bool(context.get("sound_enabled", true))
@@ -164,6 +216,8 @@ func get_eligible_events(
 	var has_nudge_candidate: bool = bool(context.get("has_nudge_candidate", false))
 
 	for ev_type: String in ALL_EVENT_TYPES:
+		if not _is_event_allowed_by_profile(ev_type):
+			continue
 		if get_type_cooldown_remaining(ev_type) > 0.0:
 			continue
 		if _is_event_allowed_by_context(
@@ -186,7 +240,7 @@ func get_eligible_events(
 func step_contextual(delta: float, context: Dictionary) -> String:
 	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
 	var modal_open: bool = bool(context.get("modal_open", false))
-	if not _enabled or not events_enabled or modal_open or delta <= 0.0:
+	if not _enabled or _profile == PROFILE_OFF or not events_enabled or modal_open or delta <= 0.0:
 		return EVENT_NONE
 
 	for ev_type: String in ALL_EVENT_TYPES:
@@ -230,18 +284,39 @@ func _is_event_allowed_by_context(
 	return false
 
 
+func _get_interval_scale() -> float:
+	if _profile == PROFILE_OFF:
+		return 0.0
+	if _profile == PROFILE_CONTEMPLATIVE:
+		return CONTEMPLATIVE_INTERVAL_SCALE
+	return 1.0
+
+
+func _is_event_allowed_by_profile(ev_type: String) -> bool:
+	if _profile == PROFILE_OFF:
+		return false
+	if _profile == PROFILE_CONTEMPLATIVE:
+		return ev_type != EVENT_BOOK_FALL and ev_type != EVENT_SHELF_WATCHER
+	return true
+
+
 func _pick_weighted_event(eligible: Array[String]) -> String:
 	if eligible.size() == 1:
 		return eligible[0]
 
+	var weights: Dictionary = (
+		CONTEMPLATIVE_EVENT_WEIGHTS
+		if _profile == PROFILE_CONTEMPLATIVE
+		else _event_weights
+	)
 	var total_weight: float = 0.0
 	for ev_type: String in eligible:
-		total_weight += maxf(float(_event_weights.get(ev_type, 0.1)), 0.001)
+		total_weight += maxf(float(weights.get(ev_type, 0.1)), 0.001)
 
 	var roll: float = _rng.randf() * total_weight
 	var acc: float = 0.0
 	for ev_type: String in eligible:
-		acc += maxf(float(_event_weights.get(ev_type, 0.1)), 0.001)
+		acc += maxf(float(weights.get(ev_type, 0.1)), 0.001)
 		if roll <= acc:
 			return ev_type
 	return eligible[eligible.size() - 1]

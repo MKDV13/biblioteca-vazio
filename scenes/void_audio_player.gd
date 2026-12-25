@@ -11,68 +11,191 @@ const RUSTLE_DURATION_SEC: float = 0.82
 const STEP_DURATION_SEC: float = 0.34
 const STEP_INTERVAL_SEC: float = 0.52
 
+const SFX_2D_POOL_SIZE: int = 6
+const SFX_3D_POOL_SIZE: int = 4
+const SFX_3D_UNIT_SIZE: float = 2.8
+const SFX_3D_MAX_DISTANCE: float = 18.0
+const RAIN_VOLUME_DB: float = -19.0
+const RAIN_FADE_SPEED: float = 0.85
+const RAIN_DURATION_SEC: float = 3.0
+const AMBIENT_DURATION_SEC: float = 2.0
+const MAX_NYQUIST_RATIO: float = 0.45
+const FOOTSTEP_VARIANT_COUNT: int = 4
+
 var _muted: bool = false
 var _master_volume: float = DEFAULT_MASTER_VOLUME
 var _is_headless: bool = false
 var _ambient_player: AudioStreamPlayer = null
-var _sfx_player: AudioStreamPlayer = null
+var _rain_player: AudioStreamPlayer = null
 var _distant_player: AudioStreamPlayer = null
+var _sfx_2d_pool: Array[AudioStreamPlayer] = []
+var _sfx_2d_base_volumes: Array[float] = []
+var _sfx_2d_cursor: int = 0
+var _sfx_3d_pool: Array[AudioStreamPlayer3D] = []
+var _sfx_3d_base_volumes: Array[float] = []
+var _sfx_3d_transient: Array[bool] = []
+var _sfx_3d_cursor: int = 0
 
 var _ambient_stream: AudioStreamWAV = null
+var _rain_stream: AudioStreamWAV = null
 var _thud_streams: Dictionary = {}
 var _postit_foley_streams: Dictionary = {}
+var _rumble_streams: Dictionary = {}
+var _footstep_streams: Dictionary = {}
+var _page_turn_streams: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
-var _sfx_base_volume_db: float = SFX_VOLUME_DB
 var _distant_base_volume_db: float = DISTANT_VOLUME_DB
+
+var _mood_id: String = ProceduralAtmosphereProfile.DEFAULT_MOOD
+var _target_rain_intensity: float = 0.0
+var _current_rain_intensity: float = 0.0
+
+var _prewarm_mutex: Mutex = Mutex.new()
+var _prewarm_task_id: int = -1
+var _prewarm_job: Dictionary = {}
+var _prewarm_ready: bool = false
+
+
+static func clamp_nyquist_hz(freq_hz: float, sample_rate: int = MIX_RATE) -> float:
+	var safe_rate: float = float(maxi(sample_rate, 1000))
+	var max_hz: float = safe_rate * MAX_NYQUIST_RATIO
+	if is_nan(freq_hz):
+		return 1.0
+	if is_inf(freq_hz):
+		return max_hz if freq_hz > 0.0 else 1.0
+	return clampf(freq_hz, 1.0, max_hz)
+
+
+static func compute_one_pole_alpha(cutoff_hz: float, sample_rate: int = MIX_RATE) -> float:
+	var safe_rate: float = float(maxi(sample_rate, 1000))
+	var safe_hz: float = clamp_nyquist_hz(cutoff_hz, int(safe_rate))
+	var alpha: float = 1.0 - exp(-TAU * safe_hz / safe_rate)
+	return clampf(alpha, 0.0001, 0.9999)
+
+
+static func _encode_safe_s16(sample: float) -> int:
+	if is_nan(sample) or is_inf(sample):
+		return 0
+	return clampi(int(round(clampf(sample, -1.0, 1.0) * 32767.0)), -32768, 32767)
 
 
 func _ready() -> void:
 	_is_headless = DisplayServer.get_name() == "headless"
 
-	_ambient_stream = _build_ambient_drone_wav(2.0)
-	_get_book_thud_stream(1.0)
-	_click_stream = _build_dry_click_wav(0.036)
-	_retreat_stream = _build_watcher_retreat_wav(0.24)
-	_lamp_crackle_stream = _build_lamp_crackle_wav(0.075)
-
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientDronePlayer"
-	_ambient_player.stream = _ambient_stream
 	_ambient_player.volume_db = AMBIENT_VOLUME_DB + _get_master_volume_db()
 	add_child(_ambient_player)
 
-	_sfx_player = AudioStreamPlayer.new()
-	_sfx_player.name = "DrySfxPlayer"
-	_sfx_player.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
-	add_child(_sfx_player)
+	_rain_player = AudioStreamPlayer.new()
+	_rain_player.name = "DistantRainPlayer"
+	_rain_player.volume_db = SILENT_MASTER_VOLUME_DB
+	add_child(_rain_player)
 
 	_distant_player = AudioStreamPlayer.new()
 	_distant_player.name = "DistantSoundPlayer"
 	_distant_player.finished.connect(_on_distant_sound_finished)
 	add_child(_distant_player)
 
-	if not _is_headless and not _muted:
-		_ambient_player.play()
+	_sfx_2d_pool.clear()
+	_sfx_2d_base_volumes.clear()
+	for idx: int in range(SFX_2D_POOL_SIZE):
+		var p2d: AudioStreamPlayer = AudioStreamPlayer.new()
+		p2d.name = "Sfx2DPool_%d" % idx
+		p2d.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
+		add_child(p2d)
+		_sfx_2d_pool.append(p2d)
+		_sfx_2d_base_volumes.append(SFX_VOLUME_DB)
+
+	_sfx_3d_pool.clear()
+	_sfx_3d_base_volumes.clear()
+	_sfx_3d_transient.clear()
+	for idx: int in range(SFX_3D_POOL_SIZE):
+		var p3d: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+		p3d.name = "Sfx3DPool_%d" % idx
+		p3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		p3d.unit_size = SFX_3D_UNIT_SIZE
+		p3d.max_distance = SFX_3D_MAX_DISTANCE
+		p3d.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
+		p3d.finished.connect(_on_sfx_3d_finished.bind(idx))
+		add_child(p3d)
+		_sfx_3d_pool.append(p3d)
+		_sfx_3d_base_volumes.append(SFX_VOLUME_DB)
+		_sfx_3d_transient.append(false)
+
+	_start_prewarm_task()
+	_sync_process_state()
+
+
+func _process(delta: float) -> void:
+	if _prewarm_task_id >= 0:
+		poll_prewarm()
+
+	if not is_equal_approx(_current_rain_intensity, _target_rain_intensity):
+		var safe_delta: float = maxf(delta, 0.0)
+		_current_rain_intensity = move_toward(
+			_current_rain_intensity,
+			_target_rain_intensity,
+			safe_delta * RAIN_FADE_SPEED
+		)
+		_apply_rain_player_state()
+
+	_sync_process_state()
 
 
 func _exit_tree() -> void:
+	_shutdown_prewarm()
 	if _ambient_player != null:
 		_ambient_player.stop()
 		_ambient_player.stream = null
-	if _sfx_player != null:
-		_sfx_player.stop()
-		_sfx_player.stream = null
+	if _rain_player != null:
+		_rain_player.stop()
+		_rain_player.stream = null
 	if _distant_player != null:
 		_distant_player.stop()
 		_distant_player.stream = null
+	for p2d: AudioStreamPlayer in _sfx_2d_pool:
+		if is_instance_valid(p2d):
+			p2d.stop()
+			p2d.stream = null
+	for p3d: AudioStreamPlayer3D in _sfx_3d_pool:
+		if is_instance_valid(p3d):
+			p3d.stop()
+			p3d.stream = null
+	_sfx_2d_pool.clear()
+	_sfx_2d_base_volumes.clear()
+	_sfx_3d_pool.clear()
+	_sfx_3d_base_volumes.clear()
+	_sfx_3d_transient.clear()
 	_ambient_stream = null
+	_rain_stream = null
 	_thud_streams.clear()
 	_postit_foley_streams.clear()
+	_rumble_streams.clear()
+	_footstep_streams.clear()
+	_page_turn_streams.clear()
 	_click_stream = null
 	_retreat_stream = null
 	_lamp_crackle_stream = null
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_shutdown_prewarm()
+
+
+func get_2d_pool_size() -> int:
+	return _sfx_2d_pool.size()
+
+
+func get_3d_pool_size() -> int:
+	return _sfx_3d_pool.size()
+
+
+func is_audio_prewarm_ready() -> bool:
+	return _prewarm_ready
 
 
 func set_muted(muted: bool) -> void:
@@ -81,14 +204,25 @@ func set_muted(muted: bool) -> void:
 		return
 	if _muted:
 		_ambient_player.stop()
-		if _sfx_player != null:
-			_sfx_player.stop()
+		if _rain_player != null:
+			_rain_player.stop()
 		if _distant_player != null:
 			_distant_player.stop()
 			_distant_player.stream = null
+		for p2d: AudioStreamPlayer in _sfx_2d_pool:
+			if is_instance_valid(p2d):
+				p2d.stop()
+		for idx: int in range(_sfx_3d_pool.size()):
+			var p3d: AudioStreamPlayer3D = _sfx_3d_pool[idx]
+			if is_instance_valid(p3d):
+				p3d.stop()
+				if idx < _sfx_3d_transient.size() and _sfx_3d_transient[idx]:
+					p3d.stream = null
+					_sfx_3d_transient[idx] = false
 	elif not _is_headless:
-		if not _ambient_player.playing:
+		if _ambient_player.stream != null and not _ambient_player.playing:
 			_ambient_player.play()
+		_apply_rain_player_state()
 
 
 func is_muted() -> bool:
@@ -96,47 +230,150 @@ func is_muted() -> bool:
 
 
 func set_master_volume(value: float) -> void:
+	if is_nan(value) or is_inf(value):
+		return
 	_master_volume = clampf(value, 0.0, 1.0)
 	var master_db: float = _get_master_volume_db()
 	if _ambient_player != null:
 		_ambient_player.volume_db = AMBIENT_VOLUME_DB + master_db
-	if _sfx_player != null:
-		_sfx_player.volume_db = _sfx_base_volume_db + master_db
+	if _rain_player != null:
+		_apply_rain_player_state()
 	if _distant_player != null and _distant_player.stream != null:
 		_distant_player.volume_db = _distant_base_volume_db + master_db
+	for idx: int in range(_sfx_2d_pool.size()):
+		var p2d: AudioStreamPlayer = _sfx_2d_pool[idx]
+		if is_instance_valid(p2d):
+			var base_db: float = _sfx_2d_base_volumes[idx] if idx < _sfx_2d_base_volumes.size() else SFX_VOLUME_DB
+			p2d.volume_db = base_db + master_db
+	for idx: int in range(_sfx_3d_pool.size()):
+		var p3d: AudioStreamPlayer3D = _sfx_3d_pool[idx]
+		if is_instance_valid(p3d):
+			var base_db: float = _sfx_3d_base_volumes[idx] if idx < _sfx_3d_base_volumes.size() else SFX_VOLUME_DB
+			p3d.volume_db = base_db + master_db
 
 
 func get_master_volume() -> float:
 	return _master_volume
 
 
-func _get_master_volume_db() -> float:
-	if _master_volume <= 0.001:
-		return SILENT_MASTER_VOLUME_DB
-	return linear_to_db(_master_volume)
+func set_rain_intensity(intensity: float) -> void:
+	if is_nan(intensity) or is_inf(intensity):
+		return
+	_target_rain_intensity = clampf(intensity, 0.0, 1.0)
+	if _rain_stream != null and _rain_player != null and _rain_player.stream == null:
+		_rain_player.stream = _rain_stream
+	_apply_rain_player_state()
+	_sync_process_state()
 
 
-func play_book_thud(thickness_factor: float = 1.0) -> void:
-	_play_sfx(_get_book_thud_stream(thickness_factor), SFX_VOLUME_DB)
+func get_rain_intensity() -> float:
+	return _target_rain_intensity
+
+
+func set_mood(mood_id: String) -> void:
+	var profile: Dictionary = ProceduralAtmosphereProfile.get_mood_profile(mood_id)
+	_mood_id = str(profile.get("mood_id", ProceduralAtmosphereProfile.DEFAULT_MOOD))
+	set_rain_intensity(float(profile.get("rain_intensity", 0.0)))
+
+
+func get_mood() -> String:
+	return _mood_id
+
+
+func poll_prewarm() -> bool:
+	if _prewarm_ready:
+		return true
+	if _prewarm_task_id < 0:
+		return false
+	if not WorkerThreadPool.is_task_completed(_prewarm_task_id):
+		return false
+
+	WorkerThreadPool.wait_for_task_completion(_prewarm_task_id)
+	_prewarm_task_id = -1
+	var job_done: bool = bool(_prewarm_job.get("done", false))
+	var buffers_var: Variant = _prewarm_job.get("buffers", {})
+	_prewarm_job = {}
+
+	if job_done and buffers_var is Dictionary:
+		_finalize_prewarm_buffers(buffers_var as Dictionary)
+	_sync_process_state()
+	return _prewarm_ready
+
+
+func flush_prewarm_sync() -> void:
+	if _prewarm_ready:
+		_sync_process_state()
+		return
+	if _prewarm_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_prewarm_task_id)
+		_prewarm_task_id = -1
+		var job_done: bool = bool(_prewarm_job.get("done", false))
+		var buffers_var: Variant = _prewarm_job.get("buffers", {})
+		_prewarm_job = {}
+		if job_done and buffers_var is Dictionary:
+			_finalize_prewarm_buffers(buffers_var as Dictionary)
+	if not _prewarm_ready:
+		var sync_job: Dictionary = {"cancel": false, "done": false, "buffers": {}}
+		_prewarm_worker_task(sync_job)
+		if bool(sync_job.get("done", false)):
+			var sync_buffers: Variant = sync_job.get("buffers", {})
+			if sync_buffers is Dictionary:
+				_finalize_prewarm_buffers(sync_buffers as Dictionary)
+	_sync_process_state()
+
+
+func play_book_thud(
+	thickness_factor: float = 1.0,
+	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+) -> void:
+	_play_sfx(get_book_thud_stream(thickness_factor, material_style), SFX_VOLUME_DB)
+
+
+func play_book_thud_3d(
+	world_pos: Vector3,
+	thickness_factor: float = 1.0,
+	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+) -> void:
+	_play_sfx_3d(get_book_thud_stream(thickness_factor, material_style), world_pos, SFX_VOLUME_DB)
+
+
+func play_shelf_rumble_3d(world_pos: Vector3, rising: bool = true) -> void:
+	_play_sfx_3d(get_shelf_rumble_stream(rising), world_pos, SFX_VOLUME_DB - 1.5)
+
+
+func play_footstep_3d(world_pos: Vector3, step_index: int = 0) -> void:
+	_play_sfx_3d(get_footstep_stream(step_index), world_pos, SFX_VOLUME_DB - 7.5)
+
+
+func play_page_turn_foley(direction: int = 1) -> void:
+	_play_sfx(get_page_turn_stream(direction), SFX_VOLUME_DB - 3.5)
 
 
 func play_postit_foley(action: String) -> void:
 	var clean_action: String = action.strip_edges().to_lower()
 	if not _postit_foley_streams.has(clean_action):
-		_postit_foley_streams[clean_action] = _build_postit_foley_wav(clean_action)
+		_postit_foley_streams[clean_action] = _finalize_oneshot_wav(
+			_synthesize_postit_foley_pcm(clean_action)
+		)
 	var stream: AudioStreamWAV = _postit_foley_streams[clean_action] as AudioStreamWAV
 	_play_sfx(stream, SFX_VOLUME_DB - 4.0)
 
 
 func play_ui_click() -> void:
+	if _click_stream == null:
+		_click_stream = _finalize_oneshot_wav(_synthesize_dry_click_pcm(0.036))
 	_play_sfx(_click_stream, SFX_VOLUME_DB - 3.0)
 
 
 func play_watcher_retreat() -> void:
+	if _retreat_stream == null:
+		_retreat_stream = _finalize_oneshot_wav(_synthesize_watcher_retreat_pcm(0.24))
 	_play_sfx(_retreat_stream, SFX_VOLUME_DB - 5.0)
 
 
 func play_lamp_flicker() -> void:
+	if _lamp_crackle_stream == null:
+		_lamp_crackle_stream = _finalize_oneshot_wav(_synthesize_lamp_crackle_pcm(0.075))
 	_play_sfx(_lamp_crackle_stream, SFX_VOLUME_DB - 9.0)
 
 
@@ -151,7 +388,8 @@ func play_distant_sound_cue(cue: Dictionary) -> void:
 	var pan: float = clampf(float(cue.get("pan", 0.0)), -0.85, 0.85)
 	var volume_scale: float = clampf(float(cue.get("volume_scale", 0.25)), 0.25, 0.55)
 	var step_count: int = clampi(int(cue.get("step_count", 0)), 2, 5)
-	var stream: AudioStreamWAV = _build_distant_sound_wav(subtype, pan, step_count)
+	var pcm: PackedByteArray = _synthesize_distant_sound_pcm(subtype, pan, step_count, true)
+	var stream: AudioStreamWAV = _finalize_stereo_oneshot_wav(pcm)
 	if stream == null:
 		return
 
@@ -163,100 +401,442 @@ func play_distant_sound_cue(cue: Dictionary) -> void:
 	_distant_player.play()
 
 
+func play_distant_sound_cue_3d(cue: Dictionary, world_pos: Vector3) -> void:
+	if _muted:
+		return
+	var subtype: String = str(cue.get("subtype", ""))
+	if subtype != AtmosphereEventFx.SOUND_SUBTYPE_PAGE_RUSTLE and subtype != AtmosphereEventFx.SOUND_SUBTYPE_DISTANT_STEPS:
+		return
+
+	var volume_scale: float = clampf(float(cue.get("volume_scale", 0.25)), 0.25, 0.55)
+	var step_count: int = clampi(int(cue.get("step_count", 0)), 2, 5)
+	var pcm: PackedByteArray = _synthesize_distant_sound_pcm(subtype, 0.0, step_count, false)
+	var stream: AudioStreamWAV = _finalize_oneshot_wav(pcm)
+	if stream == null:
+		return
+	var cue_db: float = linear_to_db(volume_scale) + DISTANT_VOLUME_DB
+	_play_sfx_3d(stream, world_pos, cue_db, true)
+
+
+func get_ambient_stream() -> AudioStreamWAV:
+	if _ambient_stream == null:
+		_ambient_stream = _finalize_loop_wav(_synthesize_ambient_drone_pcm(AMBIENT_DURATION_SEC))
+	return _ambient_stream
+
+
+func get_rain_stream() -> AudioStreamWAV:
+	if _rain_stream == null:
+		_rain_stream = _finalize_loop_wav(_synthesize_rain_loop_pcm(RAIN_DURATION_SEC))
+	return _rain_stream
+
+
+func get_book_thud_stream(
+	thickness_factor: float = 1.0,
+	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+) -> AudioStreamWAV:
+	var cache_key: String = _make_thud_cache_key(thickness_factor, material_style)
+	if not _thud_streams.has(cache_key):
+		var bucket: float = roundf(clampf(thickness_factor, 0.5, 3.0) * 10.0) / 10.0
+		var style: String = ProceduralAtmosphereProfile.normalize_thud_material_style(material_style)
+		_thud_streams[cache_key] = _finalize_oneshot_wav(
+			_synthesize_book_thud_pcm(bucket, style)
+		)
+	return _thud_streams[cache_key] as AudioStreamWAV
+
+
+func get_shelf_rumble_stream(rising: bool = true) -> AudioStreamWAV:
+	var key: String = "rise" if rising else "sink"
+	if not _rumble_streams.has(key):
+		_rumble_streams[key] = _finalize_oneshot_wav(_synthesize_shelf_rumble_pcm(rising))
+	return _rumble_streams[key] as AudioStreamWAV
+
+
+func get_footstep_stream(step_index: int = 0) -> AudioStreamWAV:
+	var variant: int = posmod(step_index, FOOTSTEP_VARIANT_COUNT)
+	if not _footstep_streams.has(variant):
+		_footstep_streams[variant] = _finalize_oneshot_wav(_synthesize_footstep_pcm(variant))
+	return _footstep_streams[variant] as AudioStreamWAV
+
+
+func get_page_turn_stream(direction: int = 1) -> AudioStreamWAV:
+	var key: String = "fwd" if direction >= 0 else "back"
+	if not _page_turn_streams.has(key):
+		_page_turn_streams[key] = _finalize_oneshot_wav(_synthesize_page_turn_pcm(direction))
+	return _page_turn_streams[key] as AudioStreamWAV
+
+
+func _start_prewarm_task() -> void:
+	if _prewarm_ready or _prewarm_task_id >= 0:
+		return
+	_prewarm_job = {"cancel": false, "done": false, "buffers": {}}
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_prewarm_worker_task").bind(_prewarm_job),
+		false,
+		"VoidAudioPrewarm"
+	)
+	if task_id >= 0:
+		_prewarm_task_id = task_id
+	else:
+		_prewarm_worker_task(_prewarm_job)
+		if bool(_prewarm_job.get("done", false)):
+			var buffers_var: Variant = _prewarm_job.get("buffers", {})
+			if buffers_var is Dictionary:
+				_finalize_prewarm_buffers(buffers_var as Dictionary)
+		_prewarm_job = {}
+
+
+func _shutdown_prewarm() -> void:
+	_prewarm_mutex.lock()
+	if not _prewarm_job.is_empty():
+		_prewarm_job["cancel"] = true
+	_prewarm_mutex.unlock()
+	if _prewarm_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_prewarm_task_id)
+		_prewarm_task_id = -1
+	_prewarm_job = {}
+
+
+func _is_prewarm_cancelled(job: Dictionary) -> bool:
+	_prewarm_mutex.lock()
+	var cancelled: bool = bool(job.get("cancel", false))
+	_prewarm_mutex.unlock()
+	return cancelled
+
+
+func _prewarm_worker_task(job: Dictionary) -> void:
+	# WorkerThreadPool executes PURE CPU PCM synthesis only: never touch Node/SceneTree/AudioServer.
+	var buffers: Dictionary = {}
+	var jobs: Array[Dictionary] = [
+		{"key": "ambient", "kind": "ambient"},
+		{"key": "rain", "kind": "rain"},
+		{"key": "click", "kind": "click"},
+		{"key": "retreat", "kind": "retreat"},
+		{"key": "lamp_crackle", "kind": "lamp_crackle"},
+		{"key": "thud_1.0_leather", "kind": "thud", "style": ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER},
+		{"key": "thud_1.0_linen", "kind": "thud", "style": ProceduralAtmosphereProfile.THUD_MATERIAL_LINEN},
+		{"key": "thud_1.0_matte_board", "kind": "thud", "style": ProceduralAtmosphereProfile.THUD_MATERIAL_MATTE_BOARD},
+		{"key": "rumble_rise", "kind": "rumble", "rising": true},
+		{"key": "rumble_sink", "kind": "rumble", "rising": false},
+		{"key": "page_turn_fwd", "kind": "page_turn", "direction": 1},
+		{"key": "page_turn_back", "kind": "page_turn", "direction": -1},
+		{"key": "footstep_0", "kind": "footstep", "variant": 0},
+		{"key": "footstep_1", "kind": "footstep", "variant": 1},
+		{"key": "footstep_2", "kind": "footstep", "variant": 2},
+		{"key": "footstep_3", "kind": "footstep", "variant": 3},
+		{"key": "postit_attach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH},
+		{"key": "postit_detach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH},
+	]
+
+	for entry: Dictionary in jobs:
+		if _is_prewarm_cancelled(job):
+			return
+		var key: String = str(entry["key"])
+		var kind: String = str(entry["kind"])
+		var pcm: PackedByteArray = PackedByteArray()
+		if kind == "ambient":
+			pcm = _synthesize_ambient_drone_pcm(AMBIENT_DURATION_SEC)
+		elif kind == "rain":
+			pcm = _synthesize_rain_loop_pcm(RAIN_DURATION_SEC)
+		elif kind == "click":
+			pcm = _synthesize_dry_click_pcm(0.036)
+		elif kind == "retreat":
+			pcm = _synthesize_watcher_retreat_pcm(0.24)
+		elif kind == "lamp_crackle":
+			pcm = _synthesize_lamp_crackle_pcm(0.075)
+		elif kind == "thud":
+			pcm = _synthesize_book_thud_pcm(1.0, str(entry["style"]))
+		elif kind == "rumble":
+			pcm = _synthesize_shelf_rumble_pcm(bool(entry["rising"]))
+		elif kind == "page_turn":
+			pcm = _synthesize_page_turn_pcm(int(entry["direction"]))
+		elif kind == "footstep":
+			pcm = _synthesize_footstep_pcm(int(entry["variant"]))
+		elif kind == "postit":
+			pcm = _synthesize_postit_foley_pcm(str(entry["action"]))
+		buffers[key] = pcm
+
+	if _is_prewarm_cancelled(job):
+		return
+	job["buffers"] = buffers
+	job["done"] = true
+
+
+func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
+	if _ambient_stream == null and buffers.has("ambient"):
+		_ambient_stream = _finalize_loop_wav(buffers["ambient"] as PackedByteArray)
+	if _rain_stream == null and buffers.has("rain"):
+		_rain_stream = _finalize_loop_wav(buffers["rain"] as PackedByteArray)
+	if _click_stream == null and buffers.has("click"):
+		_click_stream = _finalize_oneshot_wav(buffers["click"] as PackedByteArray)
+	if _retreat_stream == null and buffers.has("retreat"):
+		_retreat_stream = _finalize_oneshot_wav(buffers["retreat"] as PackedByteArray)
+	if _lamp_crackle_stream == null and buffers.has("lamp_crackle"):
+		_lamp_crackle_stream = _finalize_oneshot_wav(buffers["lamp_crackle"] as PackedByteArray)
+
+	for style: String in [
+		ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER,
+		ProceduralAtmosphereProfile.THUD_MATERIAL_LINEN,
+		ProceduralAtmosphereProfile.THUD_MATERIAL_MATTE_BOARD,
+	]:
+		var key: String = "thud_1.0_%s" % style
+		var cache_key: String = _make_thud_cache_key(1.0, style)
+		if not _thud_streams.has(cache_key) and buffers.has(key):
+			_thud_streams[cache_key] = _finalize_oneshot_wav(buffers[key] as PackedByteArray)
+
+	if not _rumble_streams.has("rise") and buffers.has("rumble_rise"):
+		_rumble_streams["rise"] = _finalize_oneshot_wav(buffers["rumble_rise"] as PackedByteArray)
+	if not _rumble_streams.has("sink") and buffers.has("rumble_sink"):
+		_rumble_streams["sink"] = _finalize_oneshot_wav(buffers["rumble_sink"] as PackedByteArray)
+
+	if not _page_turn_streams.has("fwd") and buffers.has("page_turn_fwd"):
+		_page_turn_streams["fwd"] = _finalize_oneshot_wav(buffers["page_turn_fwd"] as PackedByteArray)
+	if not _page_turn_streams.has("back") and buffers.has("page_turn_back"):
+		_page_turn_streams["back"] = _finalize_oneshot_wav(buffers["page_turn_back"] as PackedByteArray)
+
+	for variant: int in range(FOOTSTEP_VARIANT_COUNT):
+		var step_key: String = "footstep_%d" % variant
+		if not _footstep_streams.has(variant) and buffers.has(step_key):
+			_footstep_streams[variant] = _finalize_oneshot_wav(buffers[step_key] as PackedByteArray)
+
+	for action: String in [
+		ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH,
+		ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH,
+	]:
+		var pkey: String = "postit_%s" % action
+		if not _postit_foley_streams.has(action) and buffers.has(pkey):
+			_postit_foley_streams[action] = _finalize_oneshot_wav(buffers[pkey] as PackedByteArray)
+
+	if _ambient_player != null and _ambient_player.stream == null and _ambient_stream != null:
+		_ambient_player.stream = _ambient_stream
+		_ambient_player.volume_db = AMBIENT_VOLUME_DB + _get_master_volume_db()
+		if not _is_headless and not _muted and not _ambient_player.playing:
+			_ambient_player.play()
+
+	if _rain_player != null and _rain_player.stream == null and _rain_stream != null:
+		_rain_player.stream = _rain_stream
+		_apply_rain_player_state()
+
+	_prewarm_ready = true
+
+
+func _apply_rain_player_state() -> void:
+	if _rain_player == null:
+		return
+	var active_intensity: float = clampf(_current_rain_intensity, 0.0, 1.0)
+	if _muted or active_intensity <= 0.002:
+		_rain_player.volume_db = SILENT_MASTER_VOLUME_DB
+		if _rain_player.playing and (_muted or _target_rain_intensity <= 0.002):
+			_rain_player.stop()
+		return
+	_rain_player.volume_db = RAIN_VOLUME_DB + linear_to_db(active_intensity) + _get_master_volume_db()
+	if not _is_headless and _rain_player.stream != null and not _rain_player.playing:
+		_rain_player.play()
+
+
+func _sync_process_state() -> void:
+	var needs_process: bool = (
+		_prewarm_task_id >= 0
+		or not is_equal_approx(_current_rain_intensity, _target_rain_intensity)
+	)
+	set_process(needs_process)
+
+
 func _on_distant_sound_finished() -> void:
 	if _distant_player != null and not _distant_player.playing:
 		_distant_player.stream = null
 
 
-func _play_sfx(stream: AudioStreamWAV, volume_db: float) -> void:
-	if _muted or _is_headless or _sfx_player == null or stream == null:
+func _on_sfx_3d_finished(slot_idx: int) -> void:
+	if slot_idx < 0 or slot_idx >= _sfx_3d_pool.size():
 		return
-	_sfx_player.stop()
-	_sfx_player.stream = stream
-	_sfx_base_volume_db = volume_db
-	_sfx_player.volume_db = volume_db + _get_master_volume_db()
-	_sfx_player.play()
+	var p3d: AudioStreamPlayer3D = _sfx_3d_pool[slot_idx]
+	if is_instance_valid(p3d) and not p3d.playing and slot_idx < _sfx_3d_transient.size() and _sfx_3d_transient[slot_idx]:
+		p3d.stream = null
+		_sfx_3d_transient[slot_idx] = false
 
 
-func _build_lamp_crackle_wav(duration_sec: float) -> AudioStreamWAV:
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+func _get_master_volume_db() -> float:
+	if _master_volume <= 0.001:
+		return SILENT_MASTER_VOLUME_DB
+	return linear_to_db(_master_volume)
+
+
+func _acquire_2d_slot() -> int:
+	var count: int = _sfx_2d_pool.size()
+	if count <= 0:
+		return -1
+	var chosen: int = _sfx_2d_cursor % count
+	for offset: int in range(count):
+		var candidate: int = (_sfx_2d_cursor + offset) % count
+		var player: AudioStreamPlayer = _sfx_2d_pool[candidate]
+		if is_instance_valid(player) and not player.playing:
+			chosen = candidate
+			break
+	_sfx_2d_cursor = (chosen + 1) % count
+	return chosen
+
+
+func _acquire_3d_slot() -> int:
+	var count: int = _sfx_3d_pool.size()
+	if count <= 0:
+		return -1
+	var chosen: int = _sfx_3d_cursor % count
+	for offset: int in range(count):
+		var candidate: int = (_sfx_3d_cursor + offset) % count
+		var player: AudioStreamPlayer3D = _sfx_3d_pool[candidate]
+		if is_instance_valid(player) and not player.playing:
+			chosen = candidate
+			break
+	_sfx_3d_cursor = (chosen + 1) % count
+	return chosen
+
+
+func _play_sfx(stream: AudioStreamWAV, volume_db: float) -> void:
+	if _muted or stream == null or _sfx_2d_pool.is_empty():
+		return
+	var slot: int = _acquire_2d_slot()
+	if slot < 0:
+		return
+	var player: AudioStreamPlayer = _sfx_2d_pool[slot]
+	if not is_instance_valid(player):
+		return
+	player.stop()
+	player.stream = stream
+	_sfx_2d_base_volumes[slot] = volume_db
+	player.volume_db = volume_db + _get_master_volume_db()
+	if not _is_headless:
+		player.play()
+
+
+func _play_sfx_3d(
+	stream: AudioStreamWAV,
+	world_pos: Vector3,
+	volume_db: float,
+	is_transient: bool = false
+) -> void:
+	if _muted or stream == null or _sfx_3d_pool.is_empty():
+		return
+	var slot: int = _acquire_3d_slot()
+	if slot < 0:
+		return
+	var player: AudioStreamPlayer3D = _sfx_3d_pool[slot]
+	if not is_instance_valid(player):
+		return
+	player.stop()
+	if player.is_inside_tree():
+		player.global_position = world_pos
+	else:
+		player.position = world_pos
+	player.stream = stream
+	_sfx_3d_base_volumes[slot] = volume_db
+	_sfx_3d_transient[slot] = is_transient
+	player.volume_db = volume_db + _get_master_volume_db()
+	if not _is_headless:
+		player.play()
+
+
+static func _make_thud_cache_key(thickness_factor: float, material_style: String) -> String:
+	var bucket: float = roundf(clampf(thickness_factor, 0.5, 3.0) * 10.0) / 10.0
+	var style: String = ProceduralAtmosphereProfile.normalize_thud_material_style(material_style)
+	return "%.1f|%s" % [bucket, style]
+
+
+static func _synthesize_lamp_crackle_pcm(duration_sec: float) -> PackedByteArray:
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 5713
 	var lowpass: float = 0.0
+	var alpha: float = compute_one_pole_alpha(1800.0, MIX_RATE)
+	var phase: float = 0.0
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
 		var progress: float = t / maxf(duration_sec, 0.001)
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, 0.38)
+		lowpass = lerpf(lowpass, noise_raw, alpha)
+		var freq: float = clamp_nyquist_hz(760.0 - 240.0 * progress, MIX_RATE)
+		phase += TAU * freq / float(MIX_RATE)
 		var envelope: float = exp(-progress * 16.0)
-		var tone: float = sin(TAU * (760.0 - 240.0 * progress) * t) * 0.25
+		var tone: float = sin(phase) * 0.25
 		var sample: float = (lowpass * 0.48 + tone) * envelope * 0.20
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	return _finalize_oneshot_wav(pcm)
+	return pcm
 
 
-func _build_distant_sound_wav(subtype: String, pan: float, step_count: int) -> AudioStreamWAV:
+static func _synthesize_distant_sound_pcm(
+	subtype: String,
+	pan: float,
+	step_count: int,
+	stereo: bool
+) -> PackedByteArray:
 	var is_steps: bool = subtype == AtmosphereEventFx.SOUND_SUBTYPE_DISTANT_STEPS
 	var duration_sec: float = RUSTLE_DURATION_SEC
 	if is_steps:
 		duration_sec = float(step_count - 1) * STEP_INTERVAL_SEC + STEP_DURATION_SEC
 
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var bytes_per_frame: int = 4 if stereo else 2
 	var pcm: PackedByteArray = PackedByteArray()
-	pcm.resize(sample_count * 4)
+	pcm.resize(sample_count * bytes_per_frame)
+
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.randomize()
+	rng.seed = 3191 if is_steps else 3557
 	var lowpass: float = 0.0
+	var lp_alpha: float = compute_one_pole_alpha(460.0 if is_steps else 280.0, MIX_RATE)
 	var pan_angle: float = (clampf(pan, -1.0, 1.0) + 1.0) * PI * 0.25
 	var left_gain: float = cos(pan_angle)
 	var right_gain: float = sin(pan_angle)
+	var step_phase: float = 0.0
+	var last_step_idx: int = -1
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, 0.12 if is_steps else 0.075)
+		lowpass = lerpf(lowpass, noise_raw, lp_alpha)
 		var sample: float = 0.0
 
 		if is_steps:
 			var step_idx: int = int(floor(t / STEP_INTERVAL_SEC))
 			var local_t: float = t - float(step_idx) * STEP_INTERVAL_SEC
+			if step_idx != last_step_idx:
+				last_step_idx = step_idx
+				step_phase = 0.0
 			if step_idx < step_count and local_t < STEP_DURATION_SEC:
 				var step_progress: float = local_t / STEP_DURATION_SEC
 				var envelope: float = exp(-step_progress * 7.5)
-				var phase: float = TAU * (76.0 * local_t - 24.0 * local_t * local_t)
-				var footfall: float = sin(phase) * 0.30 + lowpass * 0.46
+				var freq: float = clamp_nyquist_hz(76.0 - 48.0 * local_t, MIX_RATE)
+				step_phase += TAU * freq / float(MIX_RATE)
+				var footfall: float = sin(step_phase) * 0.30 + lowpass * 0.46
 				sample = footfall * envelope * sin(PI * step_progress)
 		else:
 			var rustle_progress: float = t / RUSTLE_DURATION_SEC
 			var envelope: float = pow(maxf(sin(PI * rustle_progress), 0.0), 0.65)
-			var dry_tick: float = noise_raw * 0.16 * exp(-rustle_progress * 12.0)
+			var dry_tick: float = lowpass * 0.16 * exp(-rustle_progress * 12.0)
 			sample = (lowpass * 0.62 + dry_tick) * envelope * 0.48
 
-		sample *= 1.45
-		sample = clampf(sample, -0.9, 0.9)
-		var left_s16: int = clampi(int(round(sample * left_gain * 32767.0)), -32768, 32767)
-		var right_s16: int = clampi(int(round(sample * right_gain * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 4, left_s16)
-		pcm.encode_s16(idx * 4 + 2, right_s16)
+		sample = clampf(sample * 1.45, -0.9, 0.9)
+		if stereo:
+			pcm.encode_s16(idx * 4, _encode_safe_s16(sample * left_gain))
+			pcm.encode_s16(idx * 4 + 2, _encode_safe_s16(sample * right_gain))
+		else:
+			pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	return _finalize_stereo_oneshot_wav(pcm)
+	return pcm
 
 
-func _build_ambient_drone_wav(duration_sec: float) -> AudioStreamWAV:
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+static func _synthesize_ambient_drone_pcm(duration_sec: float) -> PackedByteArray:
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
-	# Frequências com número inteiro exato de ciclos em 2.0s para loop contínuo sem estalo
-	var f1: float = 54.0
-	var f2: float = 81.0
-	var f3: float = 108.5
+	# Exact integer cycle counts over 2.0s for a seamless loop without clicks
+	var f1: float = clamp_nyquist_hz(54.0, MIX_RATE)
+	var f2: float = clamp_nyquist_hz(81.0, MIX_RATE)
+	var f3: float = clamp_nyquist_hz(108.5, MIX_RATE)
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
@@ -266,145 +846,337 @@ func _build_ambient_drone_wav(duration_sec: float) -> AudioStreamWAV:
 			+ sin(TAU * f2 * t) * 0.24
 			+ sin(TAU * f3 * t) * 0.10
 		) * 0.22 * lfo
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	var wav: AudioStreamWAV = AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = MIX_RATE
-	wav.stereo = false
-	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	wav.loop_begin = 0
-	wav.loop_end = sample_count
-	wav.data = pcm
-	return wav
+	return pcm
 
 
-func _get_book_thud_stream(thickness_factor: float) -> AudioStreamWAV:
-	var bucket: float = roundf(clampf(thickness_factor, 0.5, 3.0) * 10.0) / 10.0
-	if not _thud_streams.has(bucket):
-		_thud_streams[bucket] = _build_book_thud_wav(bucket)
-	return _thud_streams[bucket] as AudioStreamWAV
+static func _synthesize_rain_loop_pcm(duration_sec: float) -> PackedByteArray:
+	var safe_dur: float = maxf(duration_sec, 0.5)
+	var sample_count: int = maxi(int(round(safe_dur * float(MIX_RATE))), 1)
+	var crossfade_samples: int = mini(int(round(0.04 * float(MIX_RATE))), sample_count / 4)
+	var raw_samples: PackedFloat32Array = PackedFloat32Array()
+	raw_samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 6421
+	var lp_a: float = 0.0
+	var lp_b: float = 0.0
+	var hp_prev: float = 0.0
+	var drop_lp: float = 0.0
+	var drop_env: float = 0.0
+
+	var alpha_lp_a: float = compute_one_pole_alpha(920.0, MIX_RATE)
+	var alpha_lp_b: float = compute_one_pole_alpha(640.0, MIX_RATE)
+	var alpha_hp: float = compute_one_pole_alpha(140.0, MIX_RATE)
+	var alpha_drop: float = compute_one_pole_alpha(1150.0, MIX_RATE)
+
+	for idx: int in range(sample_count):
+		var progress: float = float(idx) / float(sample_count)
+		var white: float = rng.randf_range(-1.0, 1.0)
+		lp_a = lerpf(lp_a, white, alpha_lp_a)
+		lp_b = lerpf(lp_b, lp_a, alpha_lp_b)
+		hp_prev = lerpf(hp_prev, lp_b, alpha_hp)
+		var body_rain: float = lp_b - hp_prev
+
+		# Occasional muffled distant droplets
+		if rng.randf() < 0.0018:
+			drop_env = maxf(drop_env, rng.randf_range(0.18, 0.42))
+		drop_env *= 0.9962
+		drop_lp = lerpf(drop_lp, white * drop_env, alpha_drop)
+
+		# Slow periodic breath (exactly 1 cycle across loop duration)
+		var breath: float = 0.78 + 0.22 * sin(TAU * progress)
+		var sample: float = clampf((body_rain * 0.74 + drop_lp * 0.42) * breath, -0.85, 0.85)
+		raw_samples[idx] = sample
+
+	# Crossfade tail into head for click-free forward looping
+	for cf_idx: int in range(crossfade_samples):
+		var weight: float = float(cf_idx) / float(maxi(crossfade_samples, 1))
+		var tail_idx: int = sample_count - crossfade_samples + cf_idx
+		raw_samples[tail_idx] = lerpf(raw_samples[tail_idx], raw_samples[cf_idx], weight)
+
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+	for idx: int in range(sample_count):
+		pcm.encode_s16(idx * 2, _encode_safe_s16(raw_samples[idx]))
+	return pcm
 
 
-func _build_book_thud_wav(thickness_factor: float) -> AudioStreamWAV:
-	var profile: Dictionary = ProceduralAtmosphereProfile.compute_book_thud_profile(
-		thickness_factor
+static func _synthesize_book_thud_pcm(
+	thickness_factor: float,
+	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+) -> PackedByteArray:
+	var profile: Dictionary = ProceduralAtmosphereProfile.compute_book_thud_material_profile(
+		thickness_factor,
+		material_style
 	)
-	var decay_sec: float = float(profile["decay_sec"])
-	var base_freq_hz: float = float(profile["base_freq_hz"])
-	var lowpass_hz: float = float(profile["lowpass_hz"])
+	var style: String = str(profile["material_style"])
+	var decay_sec: float = maxf(float(profile["decay_sec"]), 0.02)
+	var base_freq_hz: float = clamp_nyquist_hz(float(profile["base_freq_hz"]), MIX_RATE)
+	var lowpass_hz: float = clamp_nyquist_hz(float(profile["lowpass_hz"]), MIX_RATE)
+	var friction_hz: float = clamp_nyquist_hz(float(profile["friction_hz"]), MIX_RATE)
 	var gain_scale: float = float(profile["gain_scale"])
+	var body_mix: float = float(profile["body_mix"])
+	var noise_mix: float = float(profile["noise_mix"])
+	var friction_mix: float = float(profile["friction_mix"])
+	var harmonic_ratio: float = float(profile["harmonic_ratio"])
+	var harmonic_mix: float = float(profile["harmonic_mix"])
+
 	var duration_sec: float = decay_sec * 3.2
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
+	var style_seed: int = 11
+	if style == ProceduralAtmosphereProfile.THUD_MATERIAL_LINEN:
+		style_seed = 29
+	elif style == ProceduralAtmosphereProfile.THUD_MATERIAL_MATTE_BOARD:
+		style_seed = 47
+
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 4041 + int(round(thickness_factor * 100.0))
+	rng.seed = 4041 + int(round(thickness_factor * 100.0)) + style_seed * 17
 	var phase: float = 0.0
+	var harmonic_phase: float = 0.0
 	var lowpass: float = 0.0
-	var lowpass_alpha: float = 1.0 - exp(-TAU * lowpass_hz / float(MIX_RATE))
+	var friction_lp: float = 0.0
+	var friction_hp: float = 0.0
+	var lowpass_alpha: float = compute_one_pole_alpha(lowpass_hz, MIX_RATE)
+	var friction_lp_alpha: float = compute_one_pole_alpha(friction_hz, MIX_RATE)
+	var friction_hp_alpha: float = compute_one_pole_alpha(friction_hz * 0.42, MIX_RATE)
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
-		var progress: float = t / maxf(decay_sec, 0.001)
+		var progress: float = t / decay_sec
 		var env: float = exp(-progress)
-		var freq: float = lerpf(
-			base_freq_hz,
-			base_freq_hz * 0.36,
-			clampf(progress * 0.72, 0.0, 1.0)
+		var freq: float = clamp_nyquist_hz(
+			lerpf(base_freq_hz, base_freq_hz * 0.36, clampf(progress * 0.72, 0.0, 1.0)),
+			MIX_RATE
 		)
+		var harmonic_freq: float = clamp_nyquist_hz(freq * harmonic_ratio, MIX_RATE)
 		phase += TAU * freq / float(MIX_RATE)
+		harmonic_phase += TAU * harmonic_freq / float(MIX_RATE)
 
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
 		lowpass = lerpf(lowpass, noise_raw, lowpass_alpha)
+		friction_lp = lerpf(friction_lp, noise_raw, friction_lp_alpha)
+		friction_hp = lerpf(friction_hp, friction_lp, friction_hp_alpha)
+		var friction_band: float = friction_lp - friction_hp
+
 		var burst_env: float = exp(-progress * 2.6)
+		var friction_env: float = exp(-progress * 3.8)
+		var body: float = (sin(phase) * body_mix + sin(harmonic_phase) * harmonic_mix) * env
+		var impact: float = lowpass * noise_mix * burst_env + friction_band * friction_mix * friction_env
+		var sample: float = clampf((body + impact) * gain_scale, -0.9, 0.9)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-		var sample: float = clampf(
-			(sin(phase) * 0.68 * env + lowpass * 0.42 * burst_env) * gain_scale,
-			-0.9,
-			0.9
-		)
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
-
-	return _finalize_oneshot_wav(pcm)
+	return pcm
 
 
-func _build_postit_foley_wav(action: String) -> AudioStreamWAV:
-	var profile: Dictionary = ProceduralAtmosphereProfile.compute_postit_foley_profile(action)
-	var duration_sec: float = float(profile["duration_sec"])
-	var band_center_hz: float = float(profile["band_center_hz"])
-	var gain_scale: float = float(profile["gain_scale"])
-	var pitch_sweep: float = float(profile["pitch_sweep"])
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+static func _synthesize_shelf_rumble_pcm(rising: bool) -> PackedByteArray:
+	var duration_sec: float = 0.72
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 7817 if action == "attach" else 9271
-	var lowpass: float = 0.0
-	var filter_alpha: float = 1.0 - exp(-TAU * band_center_hz / float(MIX_RATE))
+	rng.seed = 2311 if rising else 2377
+	var low_lp: float = 0.0
+	var scrape_lp: float = 0.0
+	var scrape_hp: float = 0.0
+	var alpha_low: float = compute_one_pole_alpha(185.0, MIX_RATE)
+	var alpha_scrape_lp: float = compute_one_pole_alpha(420.0, MIX_RATE)
+	var alpha_scrape_hp: float = compute_one_pole_alpha(190.0, MIX_RATE)
+	var phase: float = 0.0
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
-		var progress: float = t / maxf(duration_sec, 0.001)
+		var progress: float = t / duration_sec
+		var start_hz: float = 46.0 if rising else 64.0
+		var end_hz: float = 68.0 if rising else 40.0
+		var freq: float = clamp_nyquist_hz(lerpf(start_hz, end_hz, progress), MIX_RATE)
+		phase += TAU * freq / float(MIX_RATE)
+
+		var noise_raw: float = rng.randf_range(-1.0, 1.0)
+		low_lp = lerpf(low_lp, noise_raw, alpha_low)
+		scrape_lp = lerpf(scrape_lp, noise_raw, alpha_scrape_lp)
+		scrape_hp = lerpf(scrape_hp, scrape_lp, alpha_scrape_hp)
+		var scrape_band: float = scrape_lp - scrape_hp
+
+		var attack: float = smoothstep(0.0, 0.14, progress)
+		var release: float = 1.0 - smoothstep(0.68, 1.0, progress)
+		var env: float = attack * release
+		var rumble_lfo: float = 0.82 + 0.18 * sin(TAU * 7.5 * t)
+		var sample: float = (
+			sin(phase) * 0.34
+			+ low_lp * 0.56
+			+ scrape_band * 0.28
+		) * env * rumble_lfo * 0.72
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+
+	return pcm
+
+
+static func _synthesize_footstep_pcm(step_index: int) -> PackedByteArray:
+	var variant: int = posmod(step_index, FOOTSTEP_VARIANT_COUNT)
+	var base_freqs: Array[float] = [86.0, 96.0, 82.0, 92.0]
+	var cutoff_hzs: Array[float] = [520.0, 620.0, 480.0, 580.0]
+	var duration_sec: float = 0.145
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 6113 + variant * 101
+	var lp: float = 0.0
+	var alpha_lp: float = compute_one_pole_alpha(cutoff_hzs[variant], MIX_RATE)
+	var base_hz: float = clamp_nyquist_hz(base_freqs[variant], MIX_RATE)
+	var phase: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) / float(MIX_RATE)
+		var progress: float = t / duration_sec
+		var freq: float = clamp_nyquist_hz(lerpf(base_hz, base_hz * 0.52, progress), MIX_RATE)
+		phase += TAU * freq / float(MIX_RATE)
+
+		var noise_raw: float = rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise_raw, alpha_lp)
+
+		var heel_env: float = exp(-progress * 11.5)
+		var toe_t: float = maxf(progress - 0.34, 0.0)
+		var toe_env: float = exp(-toe_t * 14.0) * smoothstep(0.28, 0.40, progress) * 0.45
+		var wood_env: float = heel_env + toe_env
+		var sample: float = (sin(phase) * 0.48 + lp * 0.62) * wood_env * 0.55
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+
+	return pcm
+
+
+static func _synthesize_page_turn_pcm(direction: int) -> PackedByteArray:
+	var forward: bool = direction >= 0
+	var duration_sec: float = 0.26
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 8317 if forward else 8387
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var lp_hz: float = 3800.0 if forward else 3250.0
+	var hp_hz: float = 680.0 if forward else 820.0
+	var alpha_lp: float = compute_one_pole_alpha(lp_hz, MIX_RATE)
+	var alpha_hp: float = compute_one_pole_alpha(hp_hz, MIX_RATE)
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) / float(MIX_RATE)
+		var progress: float = t / duration_sec
+		var noise_raw: float = rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise_raw, alpha_lp)
+		hp = lerpf(hp, lp, alpha_hp)
+		var band: float = lp - hp
+
+		# Organic two-lobe rustle: lift off + settle down
+		var lobe_a: float = exp(-pow((progress - (0.30 if forward else 0.36)) / 0.19, 2.0))
+		var lobe_b: float = exp(-pow((progress - (0.72 if forward else 0.66)) / 0.17, 2.0)) * 0.62
+		var sweep_mod: float = 0.85 + 0.15 * sin(TAU * (3.5 if forward else 2.8) * t)
+		var env: float = (lobe_a + lobe_b) * smoothstep(0.0, 0.06, progress) * (1.0 - smoothstep(0.90, 1.0, progress))
+		var sample: float = band * env * sweep_mod * 0.78
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+
+	return pcm
+
+
+static func _synthesize_postit_foley_pcm(action: String) -> PackedByteArray:
+	var profile: Dictionary = ProceduralAtmosphereProfile.compute_postit_foley_profile(action)
+	var duration_sec: float = maxf(float(profile["duration_sec"]), 0.01)
+	var band_center_hz: float = clamp_nyquist_hz(float(profile["band_center_hz"]), MIX_RATE)
+	var gain_scale: float = float(profile["gain_scale"])
+	var pitch_sweep: float = float(profile["pitch_sweep"])
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7817 if action == ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH else 9271
+	var lowpass: float = 0.0
+	var filter_alpha: float = compute_one_pole_alpha(band_center_hz, MIX_RATE)
+	var phase: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) / float(MIX_RATE)
+		var progress: float = t / duration_sec
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
 		lowpass = lerpf(lowpass, noise_raw, filter_alpha)
 		var band_noise: float = noise_raw - lowpass
-		var freq: float = band_center_hz * (1.0 + pitch_sweep * progress)
+		var freq: float = clamp_nyquist_hz(band_center_hz * (1.0 + pitch_sweep * progress), MIX_RATE)
+		phase += TAU * freq / float(MIX_RATE)
 		var envelope: float = pow(maxf(sin(PI * progress), 0.0), 0.7)
-		var paper_scrape: float = band_noise * 0.58 + sin(TAU * freq * t) * 0.18
+		var paper_scrape: float = band_noise * 0.58 + sin(phase) * 0.18
 		var sample: float = clampf(paper_scrape * envelope * gain_scale, -0.9, 0.9)
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	return _finalize_oneshot_wav(pcm)
+	return pcm
 
 
-func _build_dry_click_wav(duration_sec: float) -> AudioStreamWAV:
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+static func _synthesize_dry_click_pcm(duration_sec: float) -> PackedByteArray:
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 8821
+	var f1: float = clamp_nyquist_hz(620.0, MIX_RATE)
+	var f2: float = clamp_nyquist_hz(1340.0, MIX_RATE)
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
 		var progress: float = t / maxf(duration_sec, 0.001)
 		var env: float = exp(-progress * 18.0)
-		var tone: float = sin(TAU * 620.0 * t) * 0.35 + sin(TAU * 1340.0 * t) * 0.20
+		var tone: float = sin(TAU * f1 * t) * 0.35 + sin(TAU * f2 * t) * 0.20
 		var knock: float = rng.randf_range(-1.0, 1.0) * 0.25 * exp(-progress * 32.0)
 		var sample: float = (tone + knock) * env * 0.65
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	return _finalize_oneshot_wav(pcm)
+	return pcm
 
 
-func _build_watcher_retreat_wav(duration_sec: float) -> AudioStreamWAV:
-	var sample_count: int = int(round(duration_sec * float(MIX_RATE)))
+static func _synthesize_watcher_retreat_pcm(duration_sec: float) -> PackedByteArray:
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var pcm: PackedByteArray = PackedByteArray()
 	pcm.resize(sample_count * 2)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9099
 	var lowpass: float = 0.0
+	var lp_alpha: float = compute_one_pole_alpha(450.0, MIX_RATE)
+	var phase: float = 0.0
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) / float(MIX_RATE)
 		var progress: float = t / maxf(duration_sec, 0.001)
 		var env: float = sin(PI * progress) * (1.0 - progress * 0.35)
 		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, 0.12)
-		var hum: float = sin(TAU * lerpf(92.0, 56.0, progress) * t) * 0.22
+		lowpass = lerpf(lowpass, noise_raw, lp_alpha)
+		var freq: float = clamp_nyquist_hz(lerpf(92.0, 56.0, progress), MIX_RATE)
+		phase += TAU * freq / float(MIX_RATE)
+		var hum: float = sin(phase) * 0.22
 		var sample: float = (lowpass * 0.45 + hum) * env * 0.55
-		var s16: int = clampi(int(round(sample * 32767.0)), -32768, 32767)
-		pcm.encode_s16(idx * 2, s16)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
-	return _finalize_oneshot_wav(pcm)
+	return pcm
+
+
+func _finalize_loop_wav(pcm: PackedByteArray) -> AudioStreamWAV:
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = MIX_RATE
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = int(pcm.size() / 2)
+	wav.data = pcm
+	return wav
 
 
 func _finalize_oneshot_wav(pcm: PackedByteArray) -> AudioStreamWAV:
