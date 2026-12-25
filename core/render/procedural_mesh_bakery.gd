@@ -10,7 +10,7 @@ const LAMP_MIN_SEGMENTS: int = 10
 const LAMP_MAX_SEGMENTS: int = 20
 
 const BOOK_MAX_RIBS: int = 5
-const BOOK_SPINE_SEGMENTS: int = 4
+const BOOK_SPINE_SEGMENTS: int = 6
 const BOOK_FORE_EDGE_SEGMENTS: int = 4
 const OPEN_BOOK_MIN_SEGMENTS: int = 4
 const OPEN_BOOK_MAX_SEGMENTS: int = 14
@@ -525,7 +525,10 @@ static func build_closed_book_mesh(
 	var board_d: float = maxf(z_hinge_front - (-hz), 0.012)
 	var board_z_center: float = -hz + board_d * 0.5
 
-	var cover_uv_off: Vector2 = _make_uv_offset(0, 31, seed_val)
+	var board_jitter_u: float = (_hash_unit(0, 31, seed_val) - 0.5) * 0.08
+	var board_jitter_v: float = (_hash_unit(1, 31, seed_val) - 0.5) * 0.08
+	var left_board_uv_off: Vector2 = Vector2(0.50 + board_jitter_u, 0.50 + board_jitter_v)
+	var right_board_uv_off: Vector2 = Vector2(0.50 - board_jitter_u, 0.50 - board_jitter_v)
 
 	# --- SUPERFÍCIE 0: CAPA + LOMBADA CURVA + DOBRADIÇAS + NERVURAS ---
 	var st_cover: SurfaceTool = SurfaceTool.new()
@@ -558,32 +561,63 @@ static func build_closed_book_mesh(
 		Vector3(-hx + board_t * 0.5, 0.0, board_z_center),
 		Vector3(board_t, safe_h, board_d),
 		board_bevel,
-		1,
+		0,
 		left_board_ao,
-		cover_uv_off
+		left_board_uv_off
 	)
 	_add_beveled_box(
 		st_cover,
 		Vector3(hx - board_t * 0.5, 0.0, board_z_center),
 		Vector3(board_t, safe_h, board_d),
 		board_bevel,
-		1,
+		0,
 		right_board_ao,
-		cover_uv_off + Vector2(0.37, 0.19)
+		right_board_uv_off
 	)
+
+	# Pré-cálculo do arco curvo da lombada e comprimento de arco cumulativo (UV.x contínuo)
+	var spine_segs: int = BOOK_SPINE_SEGMENTS
+	var z_spine_inner: float = z_spine_base - 0.0005
+	var spine_xs: PackedFloat32Array = PackedFloat32Array()
+	var spine_zs: PackedFloat32Array = PackedFloat32Array()
+	var spine_arc_u: PackedFloat32Array = PackedFloat32Array()
+	spine_xs.resize(spine_segs + 1)
+	spine_zs.resize(spine_segs + 1)
+	spine_arc_u.resize(spine_segs + 1)
+
+	for k: int in range(spine_segs + 1):
+		var t: float = float(k) / float(spine_segs)
+		var angle: float = -PI * 0.5 + t * PI
+		spine_xs[k] = sin(angle) * hx
+		spine_zs[k] = z_spine_base + cos(angle) * spine_arc_d
+
+	var total_arc_len: float = 0.0
+	spine_arc_u[0] = 0.0
+	for k: int in range(1, spine_segs + 1):
+		var dx_arc: float = spine_xs[k] - spine_xs[k - 1]
+		var dz_arc: float = spine_zs[k] - spine_zs[k - 1]
+		total_arc_len += sqrt(dx_arc * dx_arc + dz_arc * dz_arc)
+		spine_arc_u[k] = total_arc_len
+
+	var inv_arc_len: float = 1.0 / maxf(total_arc_len, 0.0001)
+	for k: int in range(spine_segs + 1):
+		spine_arc_u[k] = clampf(spine_arc_u[k] * inv_arc_len, 0.0, 1.0)
 
 	# 2. Sulcos de dobradiça (hinge groove) marcando o encontro capas <-> lombada
 	var z_hinge_mid: float = (z_hinge_front + z_spine_base) * 0.5
 	var c_hinge_outer: Color = _gray(0.84)
 	var c_hinge_deep: Color = _gray(0.38)
 	var c_hinge_cap: Color = _gray(0.56)
-	var uv_scale_book: float = 3.2
+	var hinge_u_span: float = clampf(hinge_w / maxf(total_arc_len, 0.001), 0.03, 0.065)
 
 	for side_sign: float in [-1.0, 1.0]:
 		var x_outer: float = side_sign * hx
 		var x_groove: float = side_sign * (hx - hinge_depth)
 		var x_inner: float = side_sign * (hx - board_t)
 		var side_n: Vector3 = Vector3(side_sign, 0.0, 0.0)
+		var u_front: float = -hinge_u_span if side_sign < 0.0 else (1.0 + hinge_u_span)
+		var u_mid: float = -hinge_u_span * 0.5 if side_sign < 0.0 else (1.0 + hinge_u_span * 0.5)
+		var u_back: float = 0.0 if side_sign < 0.0 else 1.0
 
 		# Parede frontal do sulco (descendo para dentro) e traseira (subindo para a lombada)
 		var g_n1: Vector3 = Vector3(side_sign * hinge_w * 0.5, 0.0, hinge_depth).normalized()
@@ -594,10 +628,10 @@ static func build_closed_book_mesh(
 			Vector3(x_outer, hy, z_hinge_front),
 			Vector3(x_groove, hy, z_hinge_mid),
 			Vector3(x_groove, -hy, z_hinge_mid),
-			Vector2(z_hinge_front * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_hinge_front * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_hinge_mid * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_hinge_mid * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			Vector2(u_front, 0.0),
+			Vector2(u_front, 1.0),
+			Vector2(u_mid, 1.0),
+			Vector2(u_mid, 0.0),
 			c_hinge_outer, c_hinge_outer, c_hinge_deep, c_hinge_deep,
 			g_n1 if g_n1.dot(side_n) > 0.0 else side_n,
 			-1
@@ -608,10 +642,10 @@ static func build_closed_book_mesh(
 			Vector3(x_groove, hy, z_hinge_mid),
 			Vector3(x_outer, hy, z_spine_base),
 			Vector3(x_outer, -hy, z_spine_base),
-			Vector2(z_hinge_mid * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_hinge_mid * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_spine_base * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
-			Vector2(z_spine_base * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			Vector2(u_mid, 0.0),
+			Vector2(u_mid, 1.0),
+			Vector2(u_back, 1.0),
+			Vector2(u_back, 0.0),
 			c_hinge_deep, c_hinge_deep, c_hinge_outer, c_hinge_outer,
 			g_n2 if g_n2.dot(side_n) > 0.0 else side_n,
 			-1
@@ -623,10 +657,10 @@ static func build_closed_book_mesh(
 			Vector3(x_outer, hy, z_hinge_front),
 			Vector3(x_outer, hy, z_spine_base),
 			Vector3(x_inner, hy, z_spine_base),
-			Vector2(x_inner * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
-			Vector2(x_outer * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
-			Vector2(x_outer * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
-			Vector2(x_inner * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
+			Vector2(0.45, 0.45),
+			Vector2(0.55, 0.45),
+			Vector2(0.55, 0.55),
+			Vector2(0.45, 0.55),
 			c_hinge_deep, c_hinge_cap, c_hinge_cap, c_hinge_deep,
 			Vector3.UP,
 			-1
@@ -637,29 +671,16 @@ static func build_closed_book_mesh(
 			Vector3(x_outer, -hy, z_spine_base),
 			Vector3(x_outer, -hy, z_hinge_front),
 			Vector3(x_inner, -hy, z_hinge_front),
-			Vector2(x_inner * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
-			Vector2(x_outer * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
-			Vector2(x_outer * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
-			Vector2(x_inner * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
+			Vector2(0.45, 0.45),
+			Vector2(0.55, 0.45),
+			Vector2(0.55, 0.55),
+			Vector2(0.45, 0.55),
 			c_hinge_deep, c_hinge_cap, c_hinge_cap, c_hinge_deep,
 			Vector3.DOWN,
 			-1
 		)
 
-	# 3. Lombada suavemente curvada em +Z (4 segmentos radiais, smooth group 1)
-	var spine_segs: int = BOOK_SPINE_SEGMENTS
-	var z_spine_inner: float = z_spine_base - 0.0005
-	var spine_xs: PackedFloat32Array = PackedFloat32Array()
-	var spine_zs: PackedFloat32Array = PackedFloat32Array()
-	spine_xs.resize(spine_segs + 1)
-	spine_zs.resize(spine_segs + 1)
-
-	for k: int in range(spine_segs + 1):
-		var t: float = float(k) / float(spine_segs)
-		var angle: float = -PI * 0.5 + t * PI
-		spine_xs[k] = sin(angle) * hx
-		spine_zs[k] = z_spine_base + cos(angle) * spine_arc_d
-
+	# 3. Lombada suavemente curvada em +Z (segmentos radiais, smooth group 1)
 	for s: int in range(spine_segs):
 		var t0: float = float(s) / float(spine_segs)
 		var t1: float = float(s + 1) / float(spine_segs)
@@ -675,10 +696,10 @@ static func build_closed_book_mesh(
 		var c0: Color = _gray(ao0)
 		var c1: Color = _gray(ao1)
 
-		var u0: float = t0 * (safe_w * uv_scale_book) + cover_uv_off.x
-		var u1: float = t1 * (safe_w * uv_scale_book) + cover_uv_off.x
-		var v_bot: float = -hy * uv_scale_book + cover_uv_off.y
-		var v_top: float = hy * uv_scale_book + cover_uv_off.y
+		var u0: float = spine_arc_u[s]
+		var u1: float = spine_arc_u[s + 1]
+		var v_bot: float = 0.0
+		var v_top: float = 1.0
 
 		_emit_quad(
 			st_cover,
@@ -694,13 +715,15 @@ static func build_closed_book_mesh(
 
 		# Tampas superior (+Y) e inferior (-Y) fechando a espessura da lombada
 		var c_cap_in: Color = _gray(0.46)
+		var cap_u0: float = lerpf(0.25, 0.75, u0)
+		var cap_u1: float = lerpf(0.25, 0.75, u1)
 		_emit_quad(
 			st_cover,
 			Vector3(x0, hy, z_spine_inner),
 			Vector3(x0, hy, z0),
 			Vector3(x1, hy, z1),
 			Vector3(x1, hy, z_spine_inner),
-			Vector2(u0, 0.0), Vector2(u0, 0.12), Vector2(u1, 0.12), Vector2(u1, 0.0),
+			Vector2(cap_u0, 0.46), Vector2(cap_u0, 0.54), Vector2(cap_u1, 0.54), Vector2(cap_u1, 0.46),
 			c_cap_in, c0, c1, c_cap_in,
 			Vector3.UP,
 			-1
@@ -711,7 +734,7 @@ static func build_closed_book_mesh(
 			Vector3(x0, -hy, z_spine_inner),
 			Vector3(x1, -hy, z_spine_inner),
 			Vector3(x1, -hy, z1),
-			Vector2(u0, 0.12), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.12),
+			Vector2(cap_u0, 0.54), Vector2(cap_u0, 0.46), Vector2(cap_u1, 0.46), Vector2(cap_u1, 0.54),
 			c0, c_cap_in, c_cap_in, c1,
 			Vector3.DOWN,
 			-1
@@ -724,7 +747,7 @@ static func build_closed_book_mesh(
 		Vector3(hx - board_t, -hy, z_spine_inner),
 		Vector3(hx - board_t, hy, z_spine_inner),
 		Vector3(-hx + board_t, hy, z_spine_inner),
-		Vector2(0.0, 0.0), Vector2(0.2, 0.0), Vector2(0.2, 0.8), Vector2(0.0, 0.8),
+		Vector2(0.25, 0.25), Vector2(0.75, 0.25), Vector2(0.75, 0.75), Vector2(0.25, 0.75),
 		_gray(0.40), _gray(0.40), _gray(0.40), _gray(0.40),
 		Vector3(0.0, 0.0, -1.0),
 		-1
@@ -736,10 +759,20 @@ static func build_closed_book_mesh(
 		var rib_crest_y: float = rib_half_y * 0.45
 		var usable_span_y: float = safe_h * 0.72
 		var base_lift: float = minf(0.00025, rib_h * 0.25)
+		var inv_safe_h: float = 1.0 / safe_h
 
 		for r_idx: int in range(safe_ribs):
 			var frac_y: float = 0.5 if safe_ribs == 1 else float(r_idx) / float(safe_ribs - 1)
 			var y_rib: float = lerpf(-usable_span_y * 0.5, usable_span_y * 0.5, frac_y)
+			var y_bot_root: float = y_rib - rib_half_y
+			var y_bot_crest: float = y_rib - rib_crest_y
+			var y_top_crest: float = y_rib + rib_crest_y
+			var y_top_root: float = y_rib + rib_half_y
+
+			var v_bot_root: float = clampf((y_bot_root + hy) * inv_safe_h, 0.0, 1.0)
+			var v_bot_crest: float = clampf((y_bot_crest + hy) * inv_safe_h, 0.0, 1.0)
+			var v_top_crest: float = clampf((y_top_crest + hy) * inv_safe_h, 0.0, 1.0)
+			var v_top_root: float = clampf((y_top_root + hy) * inv_safe_h, 0.0, 1.0)
 
 			for s: int in range(spine_segs):
 				var t0: float = float(s) / float(spine_segs)
@@ -759,9 +792,8 @@ static func build_closed_book_mesh(
 				var top_flank_n: Vector3 = (crest_n + Vector3.UP * 0.85).normalized()
 				var bot_flank_n: Vector3 = (crest_n + Vector3.DOWN * 0.85).normalized()
 
-				var u0: float = t0 * (safe_w * uv_scale_book) + cover_uv_off.x
-				var u1: float = t1 * (safe_w * uv_scale_book) + cover_uv_off.x
-				var v_c: float = y_rib * uv_scale_book + cover_uv_off.y
+				var u0: float = spine_arc_u[s]
+				var u1: float = spine_arc_u[s + 1]
 
 				var c_root: Color = _gray(0.68)
 				var c_crest: Color = _gray(1.0)
@@ -769,11 +801,11 @@ static func build_closed_book_mesh(
 				# Flanco inferior da nervura
 				_emit_quad(
 					st_cover,
-					Vector3(sx0, y_rib - rib_half_y, sz0),
-					Vector3(sx0, y_rib - rib_crest_y, rz0),
-					Vector3(sx1, y_rib - rib_crest_y, rz1),
-					Vector3(sx1, y_rib - rib_half_y, sz1),
-					Vector2(u0, v_c - 0.02), Vector2(u0, v_c - 0.01), Vector2(u1, v_c - 0.01), Vector2(u1, v_c - 0.02),
+					Vector3(sx0, y_bot_root, sz0),
+					Vector3(sx0, y_bot_crest, rz0),
+					Vector3(sx1, y_bot_crest, rz1),
+					Vector3(sx1, y_bot_root, sz1),
+					Vector2(u0, v_bot_root), Vector2(u0, v_bot_crest), Vector2(u1, v_bot_crest), Vector2(u1, v_bot_root),
 					c_root, c_crest, c_crest, c_root,
 					bot_flank_n,
 					-1
@@ -781,11 +813,11 @@ static func build_closed_book_mesh(
 				# Crista central da nervura
 				_emit_quad(
 					st_cover,
-					Vector3(sx0, y_rib - rib_crest_y, rz0),
-					Vector3(sx0, y_rib + rib_crest_y, rz0),
-					Vector3(sx1, y_rib + rib_crest_y, rz1),
-					Vector3(sx1, y_rib - rib_crest_y, rz1),
-					Vector2(u0, v_c - 0.01), Vector2(u0, v_c + 0.01), Vector2(u1, v_c + 0.01), Vector2(u1, v_c - 0.01),
+					Vector3(sx0, y_bot_crest, rz0),
+					Vector3(sx0, y_top_crest, rz0),
+					Vector3(sx1, y_top_crest, rz1),
+					Vector3(sx1, y_bot_crest, rz1),
+					Vector2(u0, v_bot_crest), Vector2(u0, v_top_crest), Vector2(u1, v_top_crest), Vector2(u1, v_bot_crest),
 					c_crest, c_crest, c_crest, c_crest,
 					crest_n,
 					2 + r_idx
@@ -793,11 +825,11 @@ static func build_closed_book_mesh(
 				# Flanco superior da nervura
 				_emit_quad(
 					st_cover,
-					Vector3(sx0, y_rib + rib_crest_y, rz0),
-					Vector3(sx0, y_rib + rib_half_y, sz0),
-					Vector3(sx1, y_rib + rib_half_y, sz1),
-					Vector3(sx1, y_rib + rib_crest_y, rz1),
-					Vector2(u0, v_c + 0.01), Vector2(u0, v_c + 0.02), Vector2(u1, v_c + 0.02), Vector2(u1, v_c + 0.01),
+					Vector3(sx0, y_top_crest, rz0),
+					Vector3(sx0, y_top_root, sz0),
+					Vector3(sx1, y_top_root, sz1),
+					Vector3(sx1, y_top_crest, rz1),
+					Vector2(u0, v_top_crest), Vector2(u0, v_top_root), Vector2(u1, v_top_root), Vector2(u1, v_top_crest),
 					c_crest, c_root, c_root, c_crest,
 					top_flank_n,
 					-1
