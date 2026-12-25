@@ -495,7 +495,7 @@ static func bake_book_cover_maps(
 	var inv_size: float = 1.0 / float(safe_size)
 	var thread_cycles: float = float(clampi(safe_size / 4, 8, 56))
 	var cell_px: int = maxi(1, safe_size / 32)
-	var aged_gold: Color = Color(0.56, 0.44, 0.22, 1.0)
+	var aged_gold: Color = Color(0.34, 0.26, 0.12, 1.0)
 
 	for y: int in range(safe_size):
 		var v: float = (float(y) + 0.5) * inv_size
@@ -560,12 +560,12 @@ static func bake_book_cover_maps(
 						clampf(aged_gold.b * patina, 0.0, 1.0),
 						1.0
 					)
-					final_col = final_col.lerp(gold_col, fillet_mask * 0.88)
-					var gold_rough: float = lerpf(0.22, 0.28, 1.0 - n_macro)
+					final_col = final_col.lerp(gold_col, fillet_mask * 0.32)
+					var gold_rough: float = lerpf(0.28, 0.38, 1.0 - n_macro)
 					rough_val = lerpf(rough_val, gold_rough, fillet_mask)
 					# Micro-relevo gravado (debossing sutil) ao longo dos filetes
 					height_val = clampf(height_val - fillet_mask * 0.24, 0.0, 1.0)
-				var metal_val: float = clampf(fillet_mask * 0.82, 0.0, 0.85)
+				var metal_val: float = clampf(fillet_mask * 0.55, 0.0, 0.55)
 				_write_gray_rgba8(metallic_bytes, idx, metal_val)
 
 			heights[idx] = height_val
@@ -595,8 +595,8 @@ static func _sample_gold_fillet_mask(
 	seed_val: int
 ) -> float:
 	var inv_size: float = 1.0 / float(tex_size)
-	var line_half: float = maxf(0.012, 0.90 * inv_size)
-	var inner_half: float = maxf(0.007, 0.65 * inv_size)
+	var line_half: float = maxf(0.004, 1.2 * inv_size)
+	var inner_half: float = maxf(0.004, 1.2 * inv_size)
 	var band_a: float = 0.13 + float(posmod(seed_val, 5) - 2) * 0.008
 	var band_b: float = 1.0 - band_a
 	var sub_off: float = 0.036
@@ -610,7 +610,7 @@ static func _sample_gold_fillet_mask(
 	)
 
 	if not is_leather:
-		var thin_half: float = maxf(0.009, 0.85 * inv_size)
+		var thin_half: float = maxf(0.004, 1.2 * inv_size)
 		var h_linen: float = maxf(
 			1.0 - smoothstep(thin_half * 0.35, thin_half, dv_top),
 			1.0 - smoothstep(thin_half * 0.35, thin_half, dv_bot)
