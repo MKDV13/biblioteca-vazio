@@ -7,6 +7,7 @@ const TMP_CSV_SEMI_PATH: String = "user://test_lote3_semi.csv"
 const TMP_MD_PATH: String = "user://test_lote3_note.md"
 const TMP_JSON_VALID_PATH: String = "user://test_lote3_valid.json"
 const TMP_JSON_INVALID_PATH: String = "user://test_lote3_invalid.json"
+const TMP_JSON_POSTITS_PATH: String = "user://test_lote19_postits_merge.json"
 const TMP_ZIP_PATH: String = "user://test_lote3_notion.zip"
 const TMP_ZIP_BROKEN_PATH: String = "user://test_lote3_broken.zip"
 const TMP_LEGACY_DOC_PATH: String = "user://test_lote3_legacy.doc"
@@ -18,6 +19,9 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_csv_adapter_comma_and_semicolon", "callable": Callable(self, "test_csv_adapter_comma_and_semicolon")},
 		{"name": "test_markdown_adapter_properties_and_tags", "callable": Callable(self, "test_markdown_adapter_properties_and_tags")},
 		{"name": "test_catalog_json_merge_and_reject_invalid", "callable": Callable(self, "test_catalog_json_merge_and_reject_invalid")},
+		{"name": "test_catalog_json_merge_preserves_postits_and_idempotent", "callable": Callable(self, "test_catalog_json_merge_preserves_postits_and_idempotent")},
+		{"name": "test_windows_unc_and_case_insensitive_paths", "callable": Callable(self, "test_windows_unc_and_case_insensitive_paths")},
+		{"name": "test_csv_escaped_quotes_in_header_and_multiline", "callable": Callable(self, "test_csv_escaped_quotes_in_header_and_multiline")},
 		{"name": "test_notion_zip_adapter_via_zippacker", "callable": Callable(self, "test_notion_zip_adapter_via_zippacker")},
 		{"name": "test_catalog_importer_rejects_legacy_doc", "callable": Callable(self, "test_catalog_importer_rejects_legacy_doc")},
 	]
@@ -113,10 +117,8 @@ func test_csv_adapter_comma_and_semicolon() -> bool:
 
 	var csv_comma: String = "\uFEFFid,Título,Data,Tags,Nota,Lucidez\n"
 	csv_comma += "d01,\"Torre, chuva e metal\",2026-01-10,\"#Mecha, chuva\",\"Escala imensa, silêncio\",3\n"
-	var csv_semi: String = "Nome;Data;Etiquetas;Resumo;Local\n"
-	csv_semi += "Ponte quebrada;2026-02-14;#Arquitetura; neblina;Vento frio;Vazio\n"
 	# Campo entre aspas com ';' interno para validar delimitador ';'
-	csv_semi = "Nome;Data;Etiquetas;Resumo;Local\n"
+	var csv_semi: String = "Nome;Data;Etiquetas;Resumo;Local\n"
 	csv_semi += "Ponte quebrada;2026-02-14;\"#Arquitetura; neblina\";\"Vento frio, névoa\";Vazio\n"
 
 	var passed: bool = true
@@ -358,3 +360,164 @@ func test_catalog_importer_rejects_legacy_doc() -> bool:
 		passed = false
 
 	return passed
+
+
+func test_catalog_json_merge_preserves_postits_and_idempotent() -> bool:
+	var base: CatalogSnapshot = _load_sample()
+	if base == null:
+		return false
+
+	# Adiciona um post-it existente em page:99 para garantir que não bloqueia a âncora real de page:99
+	var p_existing: AnchorMutationResult = CatalogEditor.create_postit(
+		base,
+		"src_caderno_2017_01",
+		"page:99",
+		"Post-it prévio",
+		["nota"],
+		"yellow",
+		0.1,
+		0.1
+	)
+	if not p_existing.ok or p_existing.snapshot == null:
+		return false
+
+	var sample_src: SourceRecord = base.get_source("src_caderno_2017_01")
+	var merge_payload: String = JSON.stringify({
+		"schema_version": "1.0.0",
+		"library_id": "merge-postits",
+		"updated_at": "2026-12-25T00:00:00Z",
+		"sources": [sample_src.to_dict()],
+		"anchors": [
+			{
+				"id": "anc_real_99",
+				"source_id": "src_caderno_2017_01",
+				"locator": "page:99",
+				"title": "Página 99 real",
+				"date": "2026-12-25",
+				"note": "",
+				"tags": ["pagina"],
+				"meta": {"page": 99}
+			},
+			{
+				"id": "anc_postit_ext_1",
+				"source_id": "src_caderno_2017_01",
+				"locator": "page:12",
+				"title": "Lembrete externo 1",
+				"date": "2026-12-25",
+				"note": "Post-it importado A",
+				"tags": ["externo"],
+				"meta": {
+					"kind": "postit",
+					"postit_color": "pink",
+					"postit_pos": [0.25, 0.35],
+					"postit_edge": "none"
+				}
+			},
+			{
+				"id": "anc_postit_ext_2",
+				"source_id": "src_caderno_2017_01",
+				"locator": "page:12",
+				"title": "Lembrete externo 2",
+				"date": "2026-12-25",
+				"note": "Post-it importado B",
+				"tags": ["externo"],
+				"meta": {
+					"kind": "postit",
+					"postit_color": "blue",
+					"postit_pos": [0.85, 0.15],
+					"postit_edge": "right"
+				}
+			}
+		]
+	}, "  ")
+
+	var passed: bool = true
+	if not _write_text(TMP_JSON_POSTITS_PATH, merge_payload):
+		return false
+
+	var first: ImportResult = TextCsvAdapter.import_catalog_json(p_existing.snapshot, TMP_JSON_POSTITS_PATH)
+	if not first.ok or first.added_sources != 0 or first.added_anchors != 3:
+		printerr("  1º merge com post-its falhou: ok=%s src=%d anc=%d msg=%s" % [str(first.ok), first.added_sources, first.added_anchors, first.error_message])
+		passed = false
+	else:
+		var postits_p12: Array[AnchorRecord] = PostitQuery.get_postits_for_page(first.snapshot, "src_caderno_2017_01", "page:12")
+		if postits_p12.size() != 2:
+			printerr("  Esperado 2 post-its preservados em page:12, obtido %d." % postits_p12.size())
+			passed = false
+		else:
+			var second: ImportResult = TextCsvAdapter.import_catalog_json(first.snapshot, TMP_JSON_POSTITS_PATH)
+			if not second.ok or second.added_sources != 0 or second.added_anchors != 0 or second.skipped_items < 4:
+				printerr("  2º merge com post-its não foi idempotente: src=%d anc=%d skip=%d" % [second.added_sources, second.added_anchors, second.skipped_items])
+				passed = false
+
+	if not _remove_file(TMP_JSON_POSTITS_PATH):
+		printerr("  Falha ao remover fixture temporária de post-its.")
+		passed = false
+
+	return passed
+
+
+func test_windows_unc_and_case_insensitive_paths() -> bool:
+	var unc_norm: String = AdapterUtils.normalize_slashes("\\\\servidor\\pasta\\\\sub\\arq.pdf")
+	if unc_norm != "//servidor/pasta/sub/arq.pdf":
+		printerr("  UNC normalizado incorretamente: '%s'" % unc_norm)
+		return false
+
+	var win_src: SourceRecord = SourceRecord.new(
+		"src_win",
+		"Doc Win",
+		"pdf_doc",
+		2026,
+		"2026-12-25",
+		"C:\\Docs\\Acervo\\Livro.pdf",
+		10,
+		"page",
+		"#556677",
+		""
+	)
+	var unc_src: SourceRecord = SourceRecord.new(
+		"src_unc",
+		"Doc UNC",
+		"pdf_doc",
+		2026,
+		"2026-12-25",
+		"\\\\Servidor\\Share\\Manual.pdf",
+		5,
+		"page",
+		"#776655",
+		""
+	)
+	var snap: CatalogSnapshot = CatalogSnapshot.new("1.0.0", "win-paths", "2026-12-25T00:00:00Z", [win_src, unc_src], [])
+
+	if AdapterUtils.find_source_by_path(snap, "c:/docs/acervo/livro.pdf") != win_src:
+		printerr("  Busca case-insensitive Windows drive falhou.")
+		return false
+	if AdapterUtils.find_source_by_path(snap, "//servidor/share/manual.pdf") != unc_src:
+		printerr("  Busca case-insensitive UNC falhou.")
+		return false
+	return true
+
+
+func test_csv_escaped_quotes_in_header_and_multiline() -> bool:
+	var csv_text: String = "\"Col \"\"A;B\"\"\";\"Nota\";\"Tags\"\n"
+	csv_text += "\"Linha 1\nLinha 2\";\"Texto com \"\"aspas\"\" e ; ponto\";\"#Mecha; vazio\"\n"
+
+	var detected: String = AdapterUtils.detect_csv_delimiter(csv_text.get_slice("\n", 0))
+	if detected != ";":
+		printerr("  Esperado delimitador ';', obtido '%s'." % detected)
+		return false
+
+	var rows: Array[PackedStringArray] = AdapterUtils.parse_csv_text(csv_text)
+	if rows.size() != 2:
+		printerr("  Esperado 2 linhas CSV, obtido %d." % rows.size())
+		return false
+	if rows[0][0] != "Col \"A;B\"":
+		printerr("  Cabeçalho com aspas escapadas incorreto: '%s'" % rows[0][0])
+		return false
+	if rows[1][0] != "Linha 1\nLinha 2":
+		printerr("  Campo multilinha incorreto: '%s'" % rows[1][0])
+		return false
+	if rows[1][1] != "Texto com \"aspas\" e ; ponto":
+		printerr("  Campo com aspas escapadas incorreto: '%s'" % rows[1][1])
+		return false
+	return true

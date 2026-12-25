@@ -91,7 +91,7 @@ static func import_text_file(
 			updated_sources = 1
 
 	var locator: String = "file:" + file_name
-	if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, locator):
+	if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, locator, true):
 		skipped_items += 1
 	else:
 		var date_text: String = ""
@@ -262,10 +262,14 @@ static func import_csv_text(
 		if source_changed:
 			updated_sources = 1
 
+	var locator_set: Dictionary = AdapterUtils.build_anchor_locator_set(next_snapshot, true)
+	var id_cursor: Dictionary = {}
+
 	for row_idx: int in range(valid_rows.size()):
 		var mapped: Dictionary = AdapterUtils.map_csv_row_to_fields(headers, valid_rows[row_idx], row_idx + 1)
 		var locator: String = "row:" + str(mapped.get("row_key", str(row_idx + 1)))
-		if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, locator):
+		var loc_key: String = AdapterUtils.make_anchor_locator_key(target_source.id, locator)
+		if locator_set.has(loc_key):
 			skipped_items += 1
 			continue
 
@@ -279,8 +283,9 @@ static func import_csv_text(
 		if raw_meta is Dictionary:
 			row_meta = (raw_meta as Dictionary).duplicate(true)
 
-		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
+		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp", id_cursor)
 		anchor_ids[new_anchor_id] = true
+		locator_set[loc_key] = true
 		next_snapshot.anchors.append(AnchorRecord.new(
 			new_anchor_id,
 			target_source.id,
@@ -326,6 +331,14 @@ static func import_catalog_json(
 	var next_snapshot: CatalogSnapshot = CatalogEditor.clone_snapshot(snapshot)
 	var source_ids: Dictionary = AdapterUtils.collect_source_ids(next_snapshot)
 	var anchor_ids: Dictionary = AdapterUtils.collect_anchor_ids(next_snapshot)
+	var source_by_path_key: Dictionary = {}
+	for existing_src: SourceRecord in next_snapshot.sources:
+		if existing_src == null:
+			continue
+		var existing_key: String = AdapterUtils.normalize_path_key(existing_src.path)
+		if not existing_key.is_empty() and not source_by_path_key.has(existing_key):
+			source_by_path_key[existing_key] = existing_src
+
 	var source_id_map: Dictionary = {}
 	var warnings: Array[String] = []
 
@@ -338,8 +351,9 @@ static func import_catalog_json(
 		if src == null:
 			continue
 		var norm_src_path: String = AdapterUtils.normalize_slashes(src.path)
-		var existing_by_path: SourceRecord = AdapterUtils.find_source_by_path(next_snapshot, norm_src_path)
-		if existing_by_path != null:
+		var path_key: String = AdapterUtils.normalize_path_key(norm_src_path)
+		if source_by_path_key.has(path_key):
+			var existing_by_path: SourceRecord = source_by_path_key[path_key] as SourceRecord
 			source_id_map[src.id] = existing_by_path.id
 			skipped_items += 1
 			continue
@@ -350,7 +364,7 @@ static func import_catalog_json(
 		source_ids[target_id] = true
 		source_id_map[src.id] = target_id
 
-		next_snapshot.sources.append(SourceRecord.new(
+		var new_src: SourceRecord = SourceRecord.new(
 			target_id,
 			src.title,
 			src.type,
@@ -361,10 +375,21 @@ static func import_catalog_json(
 			src.locator_kind,
 			src.dominant_color,
 			src.description
-		))
+		)
+		next_snapshot.sources.append(new_src)
+		if not path_key.is_empty():
+			source_by_path_key[path_key] = new_src
 		added_sources += 1
 
 	next_snapshot.rebuild_index()
+
+	var normal_locator_set: Dictionary = AdapterUtils.build_anchor_locator_set(next_snapshot, true)
+	var postit_sig_set: Dictionary = AdapterUtils.build_postit_signature_set(next_snapshot)
+	var existing_postit_ids: Dictionary = {}
+	for existing_anc: AnchorRecord in next_snapshot.anchors:
+		if existing_anc != null and PostitQuery.is_postit(existing_anc) and not existing_anc.id.is_empty():
+			existing_postit_ids[existing_anc.id] = true
+	var id_cursor: Dictionary = {}
 
 	for anc: AnchorRecord in incoming.anchors:
 		if anc == null:
@@ -375,14 +400,42 @@ static func import_catalog_json(
 			continue
 
 		var mapped_source_id: String = str(source_id_map[anc.source_id])
-		if AdapterUtils.has_anchor_locator(next_snapshot, mapped_source_id, anc.locator):
+		if PostitQuery.is_postit(anc):
+			var sig: String = AdapterUtils.make_postit_signature(mapped_source_id, anc)
+			if (not anc.id.is_empty() and existing_postit_ids.has(anc.id)) or postit_sig_set.has(sig):
+				skipped_items += 1
+				continue
+
+			var postit_id: String = anc.id
+			if postit_id.is_empty() or anchor_ids.has(postit_id):
+				postit_id = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_postit", id_cursor)
+			anchor_ids[postit_id] = true
+			existing_postit_ids[postit_id] = true
+			postit_sig_set[sig] = true
+
+			next_snapshot.anchors.append(AnchorRecord.new(
+				postit_id,
+				mapped_source_id,
+				anc.locator,
+				anc.title,
+				anc.date,
+				anc.note,
+				CatalogRepository.normalize_tags(anc.tags),
+				anc.meta
+			))
+			added_anchors += 1
+			continue
+
+		var loc_key: String = AdapterUtils.make_anchor_locator_key(mapped_source_id, anc.locator)
+		if normal_locator_set.has(loc_key):
 			skipped_items += 1
 			continue
 
 		var target_anchor_id: String = anc.id
 		if target_anchor_id.is_empty() or anchor_ids.has(target_anchor_id):
-			target_anchor_id = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
+			target_anchor_id = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp", id_cursor)
 		anchor_ids[target_anchor_id] = true
+		normal_locator_set[loc_key] = true
 
 		next_snapshot.anchors.append(AnchorRecord.new(
 			target_anchor_id,

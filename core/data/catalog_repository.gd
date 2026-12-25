@@ -4,6 +4,13 @@ extends RefCounted
 const SUPPORTED_SCHEMA_VERSION: String = "1.0.0"
 const SAMPLE_CATALOG_PATH: String = "res://data/sample_library.json"
 const USER_CATALOG_PATH: String = "user://library.json"
+const COMPACT_JSON_ANCHOR_THRESHOLD: int = 1000
+const BACKUP_SUFFIX: String = ".bak"
+const TEMP_SUFFIX: String = ".tmp"
+
+var last_recovered_from_backup: bool = false
+var last_recovery_source_path: String = ""
+var last_recovery_error_code: String = ""
 
 
 static func normalize_tag(raw_tag: String) -> String:
@@ -28,17 +35,36 @@ static func normalize_tags(raw_tags: Array) -> Array[String]:
 
 
 func load_default() -> CatalogLoadResult:
+	last_recovered_from_backup = false
+	last_recovery_source_path = ""
+	last_recovery_error_code = ""
+
 	if FileAccess.file_exists(USER_CATALOG_PATH):
-		var user_result: CatalogLoadResult = load_from_path(USER_CATALOG_PATH)
+		var user_result: CatalogLoadResult = load_from_path(USER_CATALOG_PATH, true)
 		user_result.is_sample_fallback = false
 		return user_result
 
-	var sample_result: CatalogLoadResult = load_from_path(SAMPLE_CATALOG_PATH)
+	var backup_path: String = USER_CATALOG_PATH + BACKUP_SUFFIX
+	if FileAccess.file_exists(backup_path):
+		var bak_result: CatalogLoadResult = load_from_path(backup_path, false)
+		if bak_result.ok and bak_result.snapshot != null:
+			last_recovered_from_backup = true
+			last_recovery_source_path = backup_path
+			last_recovery_error_code = "FILE_NOT_FOUND"
+			bak_result.is_sample_fallback = false
+			return bak_result
+
+	var sample_result: CatalogLoadResult = load_from_path(SAMPLE_CATALOG_PATH, false)
 	sample_result.is_sample_fallback = true
 	return sample_result
 
 
-func load_from_path(path: String) -> CatalogLoadResult:
+func load_from_path(path: String, allow_backup_fallback: bool = true) -> CatalogLoadResult:
+	if allow_backup_fallback:
+		last_recovered_from_backup = false
+		last_recovery_source_path = ""
+		last_recovery_error_code = ""
+
 	if path.strip_edges().is_empty():
 		return CatalogLoadResult.failure("EMPTY_PATH", "Caminho do catálogo vazio.", path)
 
@@ -59,7 +85,19 @@ func load_from_path(path: String) -> CatalogLoadResult:
 
 	var raw_text: String = file.get_as_text()
 	file.close()
-	return parse_json_text(raw_text, path)
+	var result: CatalogLoadResult = parse_json_text(raw_text, path)
+
+	if not result.ok and allow_backup_fallback and (result.error_code == "EMPTY_CONTENT" or result.error_code == "INVALID_JSON"):
+		var backup_path: String = path + BACKUP_SUFFIX
+		if FileAccess.file_exists(backup_path):
+			var bak_result: CatalogLoadResult = load_from_path(backup_path, false)
+			if bak_result.ok and bak_result.snapshot != null:
+				last_recovered_from_backup = true
+				last_recovery_source_path = backup_path
+				last_recovery_error_code = result.error_code
+				return bak_result
+
+	return result
 
 
 func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadResult:
@@ -221,6 +259,95 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	return CatalogLoadResult.success(snapshot, origin_path, false)
 
 
+static func write_text_file_atomic(target_path: String, content: String, keep_backup: bool = true) -> int:
+	var clean_target: String = target_path.strip_edges()
+	if clean_target.is_empty():
+		return ERR_INVALID_PARAMETER
+
+	var abs_target: String = clean_target
+	if clean_target.begins_with("user://") or clean_target.begins_with("res://"):
+		abs_target = ProjectSettings.globalize_path(clean_target)
+
+	var parent_dir: String = abs_target.get_base_dir()
+	if not parent_dir.is_empty() and not DirAccess.dir_exists_absolute(parent_dir):
+		var mkdir_err: Error = DirAccess.make_dir_recursive_absolute(parent_dir)
+		if mkdir_err != OK:
+			return mkdir_err
+
+	var abs_tmp: String = abs_target + TEMP_SUFFIX
+	var abs_bak: String = abs_target + BACKUP_SUFFIX
+
+	var file: FileAccess = FileAccess.open(abs_tmp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+
+	var store_ok: bool = file.store_string(content)
+	file.flush()
+	var file_err: Error = file.get_error()
+	file.close()
+
+	if not store_ok or file_err != OK:
+		if FileAccess.file_exists(abs_tmp):
+			DirAccess.remove_absolute(abs_tmp)
+		return file_err if file_err != OK else ERR_FILE_CANT_WRITE
+
+	if FileAccess.file_exists(abs_target):
+		if keep_backup:
+			if FileAccess.file_exists(abs_bak):
+				var rm_bak_err: Error = DirAccess.remove_absolute(abs_bak)
+				if rm_bak_err != OK:
+					if FileAccess.file_exists(abs_tmp):
+						DirAccess.remove_absolute(abs_tmp)
+					return rm_bak_err
+
+			var to_bak_err: Error = DirAccess.rename_absolute(abs_target, abs_bak)
+			if to_bak_err != OK:
+				if FileAccess.file_exists(abs_tmp):
+					DirAccess.remove_absolute(abs_tmp)
+				return to_bak_err
+
+			var promote_err: Error = DirAccess.rename_absolute(abs_tmp, abs_target)
+			if promote_err != OK:
+				if FileAccess.file_exists(abs_bak) and not FileAccess.file_exists(abs_target):
+					DirAccess.rename_absolute(abs_bak, abs_target)
+				if FileAccess.file_exists(abs_tmp):
+					DirAccess.remove_absolute(abs_tmp)
+				return promote_err
+		else:
+			var abs_prev: String = abs_target + ".prev"
+			if FileAccess.file_exists(abs_prev):
+				var rm_prev_err: Error = DirAccess.remove_absolute(abs_prev)
+				if rm_prev_err != OK:
+					if FileAccess.file_exists(abs_tmp):
+						DirAccess.remove_absolute(abs_tmp)
+					return rm_prev_err
+
+			var to_prev_err: Error = DirAccess.rename_absolute(abs_target, abs_prev)
+			if to_prev_err != OK:
+				if FileAccess.file_exists(abs_tmp):
+					DirAccess.remove_absolute(abs_tmp)
+				return to_prev_err
+
+			var promote_err: Error = DirAccess.rename_absolute(abs_tmp, abs_target)
+			if promote_err != OK:
+				if FileAccess.file_exists(abs_prev) and not FileAccess.file_exists(abs_target):
+					DirAccess.rename_absolute(abs_prev, abs_target)
+				if FileAccess.file_exists(abs_tmp):
+					DirAccess.remove_absolute(abs_tmp)
+				return promote_err
+
+			if FileAccess.file_exists(abs_prev):
+				DirAccess.remove_absolute(abs_prev)
+	else:
+		var create_err: Error = DirAccess.rename_absolute(abs_tmp, abs_target)
+		if create_err != OK:
+			if FileAccess.file_exists(abs_tmp):
+				DirAccess.remove_absolute(abs_tmp)
+			return create_err
+
+	return OK
+
+
 func save_user_catalog(snapshot: CatalogSnapshot, path: String = USER_CATALOG_PATH) -> Error:
 	if snapshot == null:
 		return ERR_INVALID_PARAMETER
@@ -230,14 +357,12 @@ func save_user_catalog(snapshot: CatalogSnapshot, path: String = USER_CATALOG_PA
 		return ERR_INVALID_DATA
 
 	var payload: Dictionary = snapshot.to_dict()
-	var serialized: String = JSON.stringify(payload, "  ")
-	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return FileAccess.get_open_error()
-
-	file.store_string(serialized)
-	file.close()
-	return OK
+	var serialized: String = ""
+	if snapshot.anchors.size() >= COMPACT_JSON_ANCHOR_THRESHOLD:
+		serialized = JSON.stringify(payload)
+	else:
+		serialized = JSON.stringify(payload, "  ")
+	return write_text_file_atomic(path, serialized, true) as Error
 
 
 func _validate_source_dict(source_dict: Dictionary, idx: int) -> String:

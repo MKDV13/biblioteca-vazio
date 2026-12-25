@@ -82,6 +82,9 @@ func _initialize() -> void:
 	var page_composer_suite: TestProceduralPageComposer = TestProceduralPageComposer.new()
 	_run_suite("TestProceduralPageComposer", page_composer_suite.get_tests())
 
+	var lote19_suite: TestLote19DataFoundation = TestLote19DataFoundation.new()
+	_run_suite("TestLote19DataFoundation", lote19_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

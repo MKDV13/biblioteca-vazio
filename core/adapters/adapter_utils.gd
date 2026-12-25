@@ -25,6 +25,11 @@ static func normalize_slashes(path: String) -> String:
 	elif clean.begins_with("user://"):
 		prefix = "user://"
 		body = clean.substr(7)
+	elif clean.begins_with("//"):
+		prefix = "//"
+		body = clean.substr(2)
+		while body.begins_with("/"):
+			body = body.substr(1)
 
 	while body.contains("//"):
 		body = body.replace("//", "/")
@@ -39,6 +44,20 @@ static func normalize_slashes(path: String) -> String:
 	if body == "/":
 		return prefix
 	return prefix + body
+
+
+static func normalize_path_key(raw_path: String) -> String:
+	var norm: String = normalize_slashes(raw_path)
+	if norm.is_empty():
+		return ""
+	var is_win_drive: bool = false
+	if norm.length() >= 2 and norm[1] == ":":
+		var code0: int = norm.unicode_at(0)
+		is_win_drive = (code0 >= 65 and code0 <= 90) or (code0 >= 97 and code0 <= 122)
+	var is_unc: bool = norm.begins_with("//")
+	if is_win_drive or is_unc or (OS.get_name() == "Windows" and not norm.begins_with("res://")):
+		return norm.to_lower()
+	return norm
 
 
 static func to_filesystem_path(path: String) -> String:
@@ -193,15 +212,20 @@ static func build_unique_source_id(existing_ids: Dictionary, base_label: String)
 	return candidate
 
 
-static func build_unique_anchor_id(existing_ids: Dictionary, prefix: String = "anc_imp") -> String:
+static func build_unique_anchor_id(
+	existing_ids: Dictionary,
+	prefix: String = "anc_imp",
+	cursor_state: Dictionary = {}
+) -> String:
 	var clean_prefix: String = prefix.strip_edges()
 	if clean_prefix.is_empty():
 		clean_prefix = "anc_imp"
 
-	var counter: int = 1
+	var counter: int = maxi(int(cursor_state.get(clean_prefix, 1)), 1)
 	while true:
 		var candidate: String = "%s_%03d" % [clean_prefix, counter]
 		if not existing_ids.has(candidate):
+			cursor_state[clean_prefix] = counter + 1
 			return candidate
 		counter += 1
 
@@ -231,20 +255,72 @@ static func collect_anchor_ids(snapshot: CatalogSnapshot) -> Dictionary:
 static func find_source_by_path(snapshot: CatalogSnapshot, normalized_path: String) -> SourceRecord:
 	if snapshot == null:
 		return null
-	var target: String = normalize_slashes(normalized_path)
-	if target.is_empty():
+	var target_key: String = normalize_path_key(normalized_path)
+	if target_key.is_empty():
 		return null
 	for source: SourceRecord in snapshot.sources:
-		if source != null and normalize_slashes(source.path) == target:
+		if source != null and normalize_path_key(source.path) == target_key:
 			return source
 	return null
 
 
-static func has_anchor_locator(snapshot: CatalogSnapshot, source_id: String, locator: String) -> bool:
+static func make_anchor_locator_key(source_id: String, locator: String) -> String:
+	return source_id.strip_edges() + "\u001F" + locator.strip_edges()
+
+
+static func build_anchor_locator_set(snapshot: CatalogSnapshot, ignore_postits: bool = false) -> Dictionary:
+	var keys: Dictionary = {}
+	if snapshot == null:
+		return keys
+	for anchor: AnchorRecord in snapshot.anchors:
+		if anchor == null:
+			continue
+		if ignore_postits and PostitQuery.is_postit(anchor):
+			continue
+		keys[make_anchor_locator_key(anchor.source_id, anchor.locator)] = true
+	return keys
+
+
+static func make_postit_signature(source_id: String, anchor: AnchorRecord) -> String:
+	if anchor == null:
+		return ""
+	var pos: Vector2 = PostitQuery.extract_pos(anchor)
+	var color_key: String = PostitQuery.extract_color(anchor)
+	var pos_str: String = "%.4f,%.4f" % [pos.x, pos.y]
+	return "\u001F".join([
+		source_id.strip_edges(),
+		anchor.locator.strip_edges(),
+		anchor.note.strip_edges(),
+		pos_str,
+		color_key,
+	])
+
+
+static func build_postit_signature_set(snapshot: CatalogSnapshot) -> Dictionary:
+	var sigs: Dictionary = {}
+	if snapshot == null:
+		return sigs
+	for anchor: AnchorRecord in snapshot.anchors:
+		if anchor == null or not PostitQuery.is_postit(anchor):
+			continue
+		sigs[make_postit_signature(anchor.source_id, anchor)] = true
+	return sigs
+
+
+static func has_anchor_locator(
+	snapshot: CatalogSnapshot,
+	source_id: String,
+	locator: String,
+	ignore_postits: bool = false
+) -> bool:
 	if snapshot == null or source_id.is_empty() or locator.is_empty():
 		return false
 	for anchor: AnchorRecord in snapshot.anchors:
-		if anchor != null and anchor.source_id == source_id and anchor.locator == locator:
+		if anchor == null:
+			continue
+		if ignore_postits and PostitQuery.is_postit(anchor):
+			continue
+		if anchor.source_id == source_id and anchor.locator == locator:
 			return true
 	return false
 
@@ -282,11 +358,13 @@ static func detect_csv_delimiter(header_line: String) -> String:
 	var semicolon_count: int = 0
 	var in_quotes: bool = false
 	var length: int = clean_line.length()
+	var idx: int = 0
 
-	for idx: int in range(length):
+	while idx < length:
 		var ch: String = clean_line[idx]
 		if ch == "\"":
 			if in_quotes and idx + 1 < length and clean_line[idx + 1] == "\"":
+				idx += 2
 				continue
 			in_quotes = not in_quotes
 		elif not in_quotes:
@@ -294,6 +372,7 @@ static func detect_csv_delimiter(header_line: String) -> String:
 				comma_count += 1
 			elif ch == ";":
 				semicolon_count += 1
+		idx += 1
 
 	if semicolon_count > comma_count:
 		return ";"
@@ -312,8 +391,10 @@ static func parse_csv_text(raw_text: String, delim: String = "") -> Array[Packed
 		separator = detect_csv_delimiter(first_line)
 
 	var current_row: PackedStringArray = PackedStringArray()
-	var current_field: String = ""
+	var field_chunks: PackedStringArray = PackedStringArray()
+	var has_chunks: bool = false
 	var in_quotes: bool = false
+	var span_start: int = 0
 	var idx: int = 0
 	var length: int = text.length()
 
@@ -322,37 +403,71 @@ static func parse_csv_text(raw_text: String, delim: String = "") -> Array[Packed
 		if in_quotes:
 			if ch == "\"":
 				if idx + 1 < length and text[idx + 1] == "\"":
-					current_field += "\""
+					if idx > span_start:
+						field_chunks.append(text.substr(span_start, idx - span_start))
+					field_chunks.append("\"")
+					has_chunks = true
 					idx += 2
+					span_start = idx
 					continue
+				if idx > span_start:
+					field_chunks.append(text.substr(span_start, idx - span_start))
+					has_chunks = true
 				in_quotes = false
-			else:
-				current_field += ch
+				idx += 1
+				span_start = idx
+				continue
 		else:
-			if ch == "\"" and current_field.is_empty():
+			if ch == "\"" and not has_chunks and idx == span_start:
 				in_quotes = true
+				idx += 1
+				span_start = idx
+				continue
 			elif ch == separator:
-				current_row.append(current_field)
-				current_field = ""
-			elif ch == "\r":
-				current_row.append(current_field)
+				var sep_field: String = ""
+				if has_chunks:
+					if idx > span_start:
+						field_chunks.append(text.substr(span_start, idx - span_start))
+					sep_field = "".join(field_chunks)
+					field_chunks.clear()
+					has_chunks = false
+				elif idx > span_start:
+					sep_field = text.substr(span_start, idx - span_start)
+				current_row.append(sep_field)
+				idx += 1
+				span_start = idx
+				continue
+			elif ch == "\r" or ch == "\n":
+				var eol_field: String = ""
+				if has_chunks:
+					if idx > span_start:
+						field_chunks.append(text.substr(span_start, idx - span_start))
+					eol_field = "".join(field_chunks)
+					field_chunks.clear()
+					has_chunks = false
+				elif idx > span_start:
+					eol_field = text.substr(span_start, idx - span_start)
+				current_row.append(eol_field)
 				rows.append(current_row)
 				current_row = PackedStringArray()
-				current_field = ""
-				if idx + 1 < length and text[idx + 1] == "\n":
+				if ch == "\r" and idx + 1 < length and text[idx + 1] == "\n":
 					idx += 2
-					continue
-			elif ch == "\n":
-				current_row.append(current_field)
-				rows.append(current_row)
-				current_row = PackedStringArray()
-				current_field = ""
-			else:
-				current_field += ch
+				else:
+					idx += 1
+				span_start = idx
+				continue
 		idx += 1
 
-	if not current_field.is_empty() or not current_row.is_empty():
-		current_row.append(current_field)
+	var tail_field: String = ""
+	if has_chunks:
+		if length > span_start:
+			field_chunks.append(text.substr(span_start, length - span_start))
+		tail_field = "".join(field_chunks)
+	elif length > span_start:
+		tail_field = text.substr(span_start, length - span_start)
+
+	if not tail_field.is_empty() or has_chunks or not current_row.is_empty():
+		current_row.append(tail_field)
 		rows.append(current_row)
 
 	return rows
@@ -521,14 +636,17 @@ static func touch_updated_at(snapshot: CatalogSnapshot) -> void:
 static func _extract_first_csv_line(text: String) -> String:
 	var in_quotes: bool = false
 	var length: int = text.length()
-	for idx: int in range(length):
+	var idx: int = 0
+	while idx < length:
 		var ch: String = text[idx]
 		if ch == "\"":
 			if in_quotes and idx + 1 < length and text[idx + 1] == "\"":
+				idx += 2
 				continue
 			in_quotes = not in_quotes
 		elif not in_quotes and (ch == "\n" or ch == "\r"):
 			return text.substr(0, idx)
+		idx += 1
 	return text
 
 
