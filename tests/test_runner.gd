@@ -73,6 +73,9 @@ func _initialize() -> void:
 	var mesh_bakery_suite: TestProceduralMeshBakery = TestProceduralMeshBakery.new()
 	_run_suite("TestProceduralMeshBakery", mesh_bakery_suite.get_tests())
 
+	var book_geom_suite: TestProceduralBookGeometry = TestProceduralBookGeometry.new()
+	_run_suite("TestProceduralBookGeometry", book_geom_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

@@ -9,6 +9,13 @@ const SHELF_MAX_BOARDS: int = 8
 const LAMP_MIN_SEGMENTS: int = 10
 const LAMP_MAX_SEGMENTS: int = 20
 
+const BOOK_MAX_RIBS: int = 5
+const BOOK_SPINE_SEGMENTS: int = 4
+const BOOK_FORE_EDGE_SEGMENTS: int = 4
+const OPEN_BOOK_MIN_SEGMENTS: int = 4
+const OPEN_BOOK_MAX_SEGMENTS: int = 14
+const OPEN_PAGE_ARCH_PEAK_U: float = 0.44
+
 
 static func get_triangle_count(mesh: ArrayMesh) -> int:
 	if mesh == null or mesh.get_surface_count() <= 0:
@@ -390,6 +397,750 @@ static func build_lamp_metal_mesh(
 
 	# 7. Teto interno da cúpula (normal -Y, interior livre para o nó emissivo do bulbo)
 	_add_lathe_strip(st, inner_top_r, y_inner_top, 0.42, 0.96, stem_r, y_inner_top, 0.40, 1.00, segs, -1.0, -1)
+
+	return _finalize_surface(st)
+
+
+static func build_closed_book_mesh(
+	size: Vector3 = Vector3(0.045, 0.24, 0.17),
+	rib_count: int = 4,
+	seed_val: int = 701
+) -> ArrayMesh:
+	var safe_w: float = maxf(size.x, 0.012)
+	var safe_h: float = maxf(size.y, 0.060)
+	var safe_d: float = maxf(size.z, 0.050)
+	var safe_ribs: int = clampi(rib_count, 0, BOOK_MAX_RIBS)
+
+	var hx: float = safe_w * 0.5
+	var hy: float = safe_h * 0.5
+	var hz: float = safe_d * 0.5
+
+	var overhang_y: float = clampf(0.0035, 0.001, safe_h * 0.06)
+	var overhang_z: float = clampf(0.0035, 0.001, safe_d * 0.05)
+	var board_t: float = clampf(safe_w * 0.11, 0.0022, minf(0.006, safe_w * 0.22))
+	var board_bevel: float = clampf(board_t * 0.24, 0.0004, 0.0014)
+
+	var rib_h: float = clampf(safe_w * 0.04, 0.0008, 0.0020) if safe_ribs > 0 else 0.0
+	var spine_arc_d: float = clampf(safe_w * 0.22, 0.003, minf(0.013, safe_d * 0.12))
+	var hinge_w: float = clampf(safe_d * 0.032, 0.003, 0.007)
+	var hinge_depth: float = clampf(board_t * 0.45, 0.0007, 0.0022)
+
+	var z_spine_apex: float = hz - rib_h
+	var z_spine_base: float = z_spine_apex - spine_arc_d
+	var z_hinge_front: float = z_spine_base - hinge_w
+	var board_d: float = maxf(z_hinge_front - (-hz), 0.012)
+	var board_z_center: float = -hz + board_d * 0.5
+
+	var cover_uv_off: Vector2 = _make_uv_offset(0, 31, seed_val)
+
+	# --- SUPERFÍCIE 0: CAPA + LOMBADA CURVA + DOBRADIÇAS + NERVURAS ---
+	var st_cover: SurfaceTool = SurfaceTool.new()
+	st_cover.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_cover.set_smooth_group(-1)
+
+	# 1. Capas esquerda (-X) e direita (+X) com overhang real e chanfro fino
+	var left_board_ao: Dictionary = {
+		"top": 0.90,
+		"bottom": 0.82,
+		"left": 0.94,
+		"right": 0.42,
+		"front": 0.90,
+		"back": 0.48,
+		"bevel_top": 0.92,
+		"bevel_bottom": 0.78,
+	}
+	var right_board_ao: Dictionary = {
+		"top": 0.90,
+		"bottom": 0.82,
+		"left": 0.42,
+		"right": 0.94,
+		"front": 0.90,
+		"back": 0.48,
+		"bevel_top": 0.92,
+		"bevel_bottom": 0.78,
+	}
+	_add_beveled_box(
+		st_cover,
+		Vector3(-hx + board_t * 0.5, 0.0, board_z_center),
+		Vector3(board_t, safe_h, board_d),
+		board_bevel,
+		1,
+		left_board_ao,
+		cover_uv_off
+	)
+	_add_beveled_box(
+		st_cover,
+		Vector3(hx - board_t * 0.5, 0.0, board_z_center),
+		Vector3(board_t, safe_h, board_d),
+		board_bevel,
+		1,
+		right_board_ao,
+		cover_uv_off + Vector2(0.37, 0.19)
+	)
+
+	# 2. Sulcos de dobradiça (hinge groove) marcando o encontro capas <-> lombada
+	var z_hinge_mid: float = (z_hinge_front + z_spine_base) * 0.5
+	var c_hinge_outer: Color = _gray(0.84)
+	var c_hinge_deep: Color = _gray(0.38)
+	var c_hinge_cap: Color = _gray(0.56)
+	var uv_scale_book: float = 3.2
+
+	for side_sign: float in [-1.0, 1.0]:
+		var x_outer: float = side_sign * hx
+		var x_groove: float = side_sign * (hx - hinge_depth)
+		var x_inner: float = side_sign * (hx - board_t)
+		var side_n: Vector3 = Vector3(side_sign, 0.0, 0.0)
+
+		# Parede frontal do sulco (descendo para dentro) e traseira (subindo para a lombada)
+		var g_n1: Vector3 = Vector3(side_sign * hinge_w * 0.5, 0.0, hinge_depth).normalized()
+		var g_n2: Vector3 = Vector3(side_sign * hinge_w * 0.5, 0.0, -hinge_depth).normalized()
+		_emit_quad(
+			st_cover,
+			Vector3(x_outer, -hy, z_hinge_front),
+			Vector3(x_outer, hy, z_hinge_front),
+			Vector3(x_groove, hy, z_hinge_mid),
+			Vector3(x_groove, -hy, z_hinge_mid),
+			Vector2(z_hinge_front * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_hinge_front * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_hinge_mid * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_hinge_mid * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			c_hinge_outer, c_hinge_outer, c_hinge_deep, c_hinge_deep,
+			g_n1 if g_n1.dot(side_n) > 0.0 else side_n,
+			-1
+		)
+		_emit_quad(
+			st_cover,
+			Vector3(x_groove, -hy, z_hinge_mid),
+			Vector3(x_groove, hy, z_hinge_mid),
+			Vector3(x_outer, hy, z_spine_base),
+			Vector3(x_outer, -hy, z_spine_base),
+			Vector2(z_hinge_mid * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_hinge_mid * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_spine_base * uv_scale_book, hy * uv_scale_book) + cover_uv_off,
+			Vector2(z_spine_base * uv_scale_book, -hy * uv_scale_book) + cover_uv_off,
+			c_hinge_deep, c_hinge_deep, c_hinge_outer, c_hinge_outer,
+			g_n2 if g_n2.dot(side_n) > 0.0 else side_n,
+			-1
+		)
+		# Tampas superior (+Y) e inferior (-Y) fechando a zona da dobradiça
+		_emit_quad(
+			st_cover,
+			Vector3(x_inner, hy, z_hinge_front),
+			Vector3(x_outer, hy, z_hinge_front),
+			Vector3(x_outer, hy, z_spine_base),
+			Vector3(x_inner, hy, z_spine_base),
+			Vector2(x_inner * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
+			Vector2(x_outer * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
+			Vector2(x_outer * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
+			Vector2(x_inner * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
+			c_hinge_deep, c_hinge_cap, c_hinge_cap, c_hinge_deep,
+			Vector3.UP,
+			-1
+		)
+		_emit_quad(
+			st_cover,
+			Vector3(x_inner, -hy, z_spine_base),
+			Vector3(x_outer, -hy, z_spine_base),
+			Vector3(x_outer, -hy, z_hinge_front),
+			Vector3(x_inner, -hy, z_hinge_front),
+			Vector2(x_inner * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
+			Vector2(x_outer * uv_scale_book, z_spine_base * uv_scale_book) + cover_uv_off,
+			Vector2(x_outer * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
+			Vector2(x_inner * uv_scale_book, z_hinge_front * uv_scale_book) + cover_uv_off,
+			c_hinge_deep, c_hinge_cap, c_hinge_cap, c_hinge_deep,
+			Vector3.DOWN,
+			-1
+		)
+
+	# 3. Lombada suavemente curvada em +Z (4 segmentos radiais, smooth group 1)
+	var spine_segs: int = BOOK_SPINE_SEGMENTS
+	var z_spine_inner: float = z_spine_base - 0.0005
+	var spine_xs: PackedFloat32Array = PackedFloat32Array()
+	var spine_zs: PackedFloat32Array = PackedFloat32Array()
+	spine_xs.resize(spine_segs + 1)
+	spine_zs.resize(spine_segs + 1)
+
+	for k: int in range(spine_segs + 1):
+		var t: float = float(k) / float(spine_segs)
+		var angle: float = -PI * 0.5 + t * PI
+		spine_xs[k] = sin(angle) * hx
+		spine_zs[k] = z_spine_base + cos(angle) * spine_arc_d
+
+	for s: int in range(spine_segs):
+		var t0: float = float(s) / float(spine_segs)
+		var t1: float = float(s + 1) / float(spine_segs)
+		var x0: float = spine_xs[s]
+		var z0: float = spine_zs[s]
+		var x1: float = spine_xs[s + 1]
+		var z1: float = spine_zs[s + 1]
+
+		var am: float = -PI * 0.5 + (t0 + t1) * 0.5 * PI
+		var spine_n: Vector3 = Vector3(sin(am) * spine_arc_d, 0.0, cos(am) * hx).normalized()
+		var ao0: float = lerpf(0.62, 0.98, sin(t0 * PI))
+		var ao1: float = lerpf(0.62, 0.98, sin(t1 * PI))
+		var c0: Color = _gray(ao0)
+		var c1: Color = _gray(ao1)
+
+		var u0: float = t0 * (safe_w * uv_scale_book) + cover_uv_off.x
+		var u1: float = t1 * (safe_w * uv_scale_book) + cover_uv_off.x
+		var v_bot: float = -hy * uv_scale_book + cover_uv_off.y
+		var v_top: float = hy * uv_scale_book + cover_uv_off.y
+
+		_emit_quad(
+			st_cover,
+			Vector3(x0, -hy, z0),
+			Vector3(x0, hy, z0),
+			Vector3(x1, hy, z1),
+			Vector3(x1, -hy, z1),
+			Vector2(u0, v_bot), Vector2(u0, v_top), Vector2(u1, v_top), Vector2(u1, v_bot),
+			c0, c0, c1, c1,
+			spine_n,
+			1
+		)
+
+		# Tampas superior (+Y) e inferior (-Y) fechando a espessura da lombada
+		var c_cap_in: Color = _gray(0.46)
+		_emit_quad(
+			st_cover,
+			Vector3(x0, hy, z_spine_inner),
+			Vector3(x0, hy, z0),
+			Vector3(x1, hy, z1),
+			Vector3(x1, hy, z_spine_inner),
+			Vector2(u0, 0.0), Vector2(u0, 0.12), Vector2(u1, 0.12), Vector2(u1, 0.0),
+			c_cap_in, c0, c1, c_cap_in,
+			Vector3.UP,
+			-1
+		)
+		_emit_quad(
+			st_cover,
+			Vector3(x0, -hy, z0),
+			Vector3(x0, -hy, z_spine_inner),
+			Vector3(x1, -hy, z_spine_inner),
+			Vector3(x1, -hy, z1),
+			Vector2(u0, 0.12), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.12),
+			c0, c_cap_in, c_cap_in, c1,
+			Vector3.DOWN,
+			-1
+		)
+
+	# Parede interna da lombada (fechamento estanque)
+	_emit_quad(
+		st_cover,
+		Vector3(-hx + board_t, -hy, z_spine_inner),
+		Vector3(hx - board_t, -hy, z_spine_inner),
+		Vector3(hx - board_t, hy, z_spine_inner),
+		Vector3(-hx + board_t, hy, z_spine_inner),
+		Vector2(0.0, 0.0), Vector2(0.2, 0.0), Vector2(0.2, 0.8), Vector2(0.0, 0.8),
+		_gray(0.40), _gray(0.40), _gray(0.40), _gray(0.40),
+		Vector3(0.0, 0.0, -1.0),
+		-1
+	)
+
+	# 4. Nervuras em relevo real cruzando a lombada (0..5)
+	if safe_ribs > 0:
+		var rib_half_y: float = clampf(safe_h * 0.011, 0.0014, 0.0034)
+		var rib_crest_y: float = rib_half_y * 0.45
+		var usable_span_y: float = safe_h * 0.72
+		var base_lift: float = minf(0.00025, rib_h * 0.25)
+
+		for r_idx: int in range(safe_ribs):
+			var frac_y: float = 0.5 if safe_ribs == 1 else float(r_idx) / float(safe_ribs - 1)
+			var y_rib: float = lerpf(-usable_span_y * 0.5, usable_span_y * 0.5, frac_y)
+
+			for s: int in range(spine_segs):
+				var t0: float = float(s) / float(spine_segs)
+				var t1: float = float(s + 1) / float(spine_segs)
+				var sx0: float = spine_xs[s]
+				var sz0: float = spine_zs[s]
+				var sx1: float = spine_xs[s + 1]
+				var sz1: float = spine_zs[s + 1]
+
+				var lift0: float = base_lift + sin(t0 * PI) * (rib_h - base_lift)
+				var lift1: float = base_lift + sin(t1 * PI) * (rib_h - base_lift)
+				var rz0: float = sz0 + lift0
+				var rz1: float = sz1 + lift1
+
+				var am: float = -PI * 0.5 + (t0 + t1) * 0.5 * PI
+				var crest_n: Vector3 = Vector3(sin(am) * spine_arc_d, 0.0, cos(am) * hx).normalized()
+				var top_flank_n: Vector3 = (crest_n + Vector3.UP * 0.85).normalized()
+				var bot_flank_n: Vector3 = (crest_n + Vector3.DOWN * 0.85).normalized()
+
+				var u0: float = t0 * (safe_w * uv_scale_book) + cover_uv_off.x
+				var u1: float = t1 * (safe_w * uv_scale_book) + cover_uv_off.x
+				var v_c: float = y_rib * uv_scale_book + cover_uv_off.y
+
+				var c_root: Color = _gray(0.68)
+				var c_crest: Color = _gray(1.0)
+
+				# Flanco inferior da nervura
+				_emit_quad(
+					st_cover,
+					Vector3(sx0, y_rib - rib_half_y, sz0),
+					Vector3(sx0, y_rib - rib_crest_y, rz0),
+					Vector3(sx1, y_rib - rib_crest_y, rz1),
+					Vector3(sx1, y_rib - rib_half_y, sz1),
+					Vector2(u0, v_c - 0.02), Vector2(u0, v_c - 0.01), Vector2(u1, v_c - 0.01), Vector2(u1, v_c - 0.02),
+					c_root, c_crest, c_crest, c_root,
+					bot_flank_n,
+					-1
+				)
+				# Crista central da nervura
+				_emit_quad(
+					st_cover,
+					Vector3(sx0, y_rib - rib_crest_y, rz0),
+					Vector3(sx0, y_rib + rib_crest_y, rz0),
+					Vector3(sx1, y_rib + rib_crest_y, rz1),
+					Vector3(sx1, y_rib - rib_crest_y, rz1),
+					Vector2(u0, v_c - 0.01), Vector2(u0, v_c + 0.01), Vector2(u1, v_c + 0.01), Vector2(u1, v_c - 0.01),
+					c_crest, c_crest, c_crest, c_crest,
+					crest_n,
+					2 + r_idx
+				)
+				# Flanco superior da nervura
+				_emit_quad(
+					st_cover,
+					Vector3(sx0, y_rib + rib_crest_y, rz0),
+					Vector3(sx0, y_rib + rib_half_y, sz0),
+					Vector3(sx1, y_rib + rib_half_y, sz1),
+					Vector3(sx1, y_rib + rib_crest_y, rz1),
+					Vector2(u0, v_c + 0.01), Vector2(u0, v_c + 0.02), Vector2(u1, v_c + 0.02), Vector2(u1, v_c + 0.01),
+					c_crest, c_root, c_root, c_crest,
+					top_flank_n,
+					-1
+				)
+
+	st_cover.generate_normals()
+	st_cover.generate_tangents()
+	st_cover.index()
+	var mesh: ArrayMesh = st_cover.commit()
+	mesh.surface_set_name(0, "cover")
+
+	# --- SUPERFÍCIE 1: BLOCO DE PÁGINAS RECUADO COM CORTE FRONTAL CÔNCAVO ---
+	var st_pages: SurfaceTool = SurfaceTool.new()
+	st_pages.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_pages.set_smooth_group(-1)
+
+	var page_hx: float = maxf(hx - board_t + 0.0003, 0.002)
+	var page_hy: float = maxf(hy - overhang_y, 0.010)
+	var page_z_front: float = -hz + overhang_z
+	var page_z_back: float = maxf(z_spine_base, page_z_front + 0.010)
+	var concave_d: float = clampf(safe_w * 0.075, 0.0008, minf(0.004, (page_z_back - page_z_front) * 0.14))
+	var fore_segs: int = BOOK_FORE_EDGE_SEGMENTS
+
+	var leaf_uv_scale: float = 18.0
+	var span_uv_scale: float = 4.0
+
+	var px: PackedFloat32Array = PackedFloat32Array()
+	var pz_front: PackedFloat32Array = PackedFloat32Array()
+	px.resize(fore_segs + 1)
+	pz_front.resize(fore_segs + 1)
+
+	for k: int in range(fore_segs + 1):
+		var t: float = float(k) / float(fore_segs)
+		px[k] = lerpf(-page_hx, page_hx, t)
+		pz_front[k] = page_z_front + sin(t * PI) * concave_d
+
+	for s: int in range(fore_segs):
+		var t0: float = float(s) / float(fore_segs)
+		var t1: float = float(s + 1) / float(fore_segs)
+		var x0: float = px[s]
+		var z0: float = pz_front[s]
+		var x1: float = px[s + 1]
+		var z1: float = pz_front[s + 1]
+
+		# AO escurecido junto às capas (±page_hx), claro no centro do miolo
+		var ao0: float = lerpf(0.44, 0.98, sin(t0 * PI))
+		var ao1: float = lerpf(0.44, 0.98, sin(t1 * PI))
+		var ao_back0: float = ao0 * 0.62
+		var ao_back1: float = ao1 * 0.62
+
+		var v_leaf0: float = (x0 + page_hx) * leaf_uv_scale
+		var v_leaf1: float = (x1 + page_hx) * leaf_uv_scale
+
+		# Corte frontal (-Z) levemente côncavo: V = X (estrias verticais paralelas às capas)
+		var dx: float = x1 - x0
+		var dz: float = z1 - z0
+		var fore_n: Vector3 = Vector3(dz, 0.0, -dx).normalized()
+		if fore_n.z > 0.0:
+			fore_n = -fore_n
+		_emit_quad(
+			st_pages,
+			Vector3(x0, -page_hy, z0),
+			Vector3(x0, page_hy, z0),
+			Vector3(x1, page_hy, z1),
+			Vector3(x1, -page_hy, z1),
+			Vector2(-page_hy * span_uv_scale, v_leaf0),
+			Vector2(page_hy * span_uv_scale, v_leaf0),
+			Vector2(page_hy * span_uv_scale, v_leaf1),
+			Vector2(-page_hy * span_uv_scale, v_leaf1),
+			_gray(ao0 * 0.88), _gray(ao0 * 0.88), _gray(ao1 * 0.88), _gray(ao1 * 0.88),
+			fore_n,
+			1
+		)
+
+		# Corte superior (+Y): V = X (estrias paralelas às capas)
+		_emit_quad(
+			st_pages,
+			Vector3(x0, page_hy, z0),
+			Vector3(x0, page_hy, page_z_back),
+			Vector3(x1, page_hy, page_z_back),
+			Vector3(x1, page_hy, z1),
+			Vector2(z0 * span_uv_scale, v_leaf0),
+			Vector2(page_z_back * span_uv_scale, v_leaf0),
+			Vector2(page_z_back * span_uv_scale, v_leaf1),
+			Vector2(z1 * span_uv_scale, v_leaf1),
+			_gray(ao0), _gray(ao_back0), _gray(ao_back1), _gray(ao1),
+			Vector3.UP,
+			-1
+		)
+
+		# Corte inferior (-Y): V = X (estrias paralelas às capas)
+		_emit_quad(
+			st_pages,
+			Vector3(x0, -page_hy, page_z_back),
+			Vector3(x0, -page_hy, z0),
+			Vector3(x1, -page_hy, z1),
+			Vector3(x1, -page_hy, page_z_back),
+			Vector2(page_z_back * span_uv_scale, v_leaf0),
+			Vector2(z0 * span_uv_scale, v_leaf0),
+			Vector2(z1 * span_uv_scale, v_leaf1),
+			Vector2(page_z_back * span_uv_scale, v_leaf1),
+			_gray(ao_back0 * 0.88), _gray(ao0 * 0.88), _gray(ao1 * 0.88), _gray(ao_back1 * 0.88),
+			Vector3.DOWN,
+			-1
+		)
+
+	# Faces laterais internas (±X) e traseira (+Z) para fechar o bloco do miolo
+	var c_hidden: Color = _gray(0.42)
+	_emit_quad(
+		st_pages,
+		Vector3(-page_hx, -page_hy, page_z_back),
+		Vector3(-page_hx, page_hy, page_z_back),
+		Vector3(-page_hx, page_hy, page_z_front),
+		Vector3(-page_hx, -page_hy, page_z_front),
+		Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
+		c_hidden, c_hidden, c_hidden, c_hidden,
+		Vector3.LEFT,
+		-1
+	)
+	_emit_quad(
+		st_pages,
+		Vector3(page_hx, -page_hy, page_z_front),
+		Vector3(page_hx, page_hy, page_z_front),
+		Vector3(page_hx, page_hy, page_z_back),
+		Vector3(page_hx, -page_hy, page_z_back),
+		Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
+		c_hidden, c_hidden, c_hidden, c_hidden,
+		Vector3.RIGHT,
+		-1
+	)
+	_emit_quad(
+		st_pages,
+		Vector3(-page_hx, -page_hy, page_z_back),
+		Vector3(page_hx, -page_hy, page_z_back),
+		Vector3(page_hx, page_hy, page_z_back),
+		Vector3(-page_hx, page_hy, page_z_back),
+		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0),
+		c_hidden, c_hidden, c_hidden, c_hidden,
+		Vector3(0.0, 0.0, 1.0),
+		-1
+	)
+
+	st_pages.generate_normals()
+	st_pages.generate_tangents()
+	st_pages.index()
+	st_pages.commit(mesh)
+	mesh.surface_set_name(1, "page_edges")
+
+	return mesh
+
+
+static func sample_open_page_arch_y(
+	u_from_gutter: float,
+	arch_height: float = 0.010
+) -> float:
+	var u: float = clampf(u_from_gutter, 0.0, 1.0)
+	var h: float = maxf(arch_height, 0.0)
+	if u <= 0.0 or h <= 0.0:
+		return 0.0
+
+	var k: float = 0.0
+	if u <= OPEN_PAGE_ARCH_PEAK_U:
+		var t: float = u / OPEN_PAGE_ARCH_PEAK_U
+		k = 1.0 - pow(1.0 - t, 2.2)
+	else:
+		var t: float = smoothstep(OPEN_PAGE_ARCH_PEAK_U, 1.0, u)
+		k = lerpf(1.0, 0.35, t)
+	return h * k
+
+
+static func build_open_book_block_mesh(
+	page_width: float = 0.21,
+	page_depth: float = 0.28,
+	block_thickness: float = 0.022,
+	is_right_side: bool = true,
+	arch_height: float = 0.010,
+	segments: int = 8
+) -> ArrayMesh:
+	var safe_w: float = maxf(page_width, 0.04)
+	var safe_d: float = maxf(page_depth, 0.05)
+	var safe_t: float = maxf(block_thickness, 0.004)
+	var safe_arch: float = clampf(arch_height, 0.0, 0.06)
+	var segs: int = clampi(segments, OPEN_BOOK_MIN_SEGMENTS, OPEN_BOOK_MAX_SEGMENTS)
+
+	var dir_x: float = 1.0 if is_right_side else -1.0
+	var hz: float = safe_d * 0.5
+
+	var xs: PackedFloat32Array = PackedFloat32Array()
+	var ys: PackedFloat32Array = PackedFloat32Array()
+	var us: PackedFloat32Array = PackedFloat32Array()
+	xs.resize(segs + 1)
+	ys.resize(segs + 1)
+	us.resize(segs + 1)
+
+	for k: int in range(segs + 1):
+		var u: float = float(k) / float(segs)
+		us[k] = u
+		xs[k] = dir_x * u * safe_w
+		ys[k] = safe_t + sample_open_page_arch_y(u, safe_arch)
+
+	# --- SUPERFÍCIE 0: FACE SUPERIOR DA PÁGINA (UV [0, 1] x [0, 1] + AO NO GUTTER) ---
+	var st_top: SurfaceTool = SurfaceTool.new()
+	st_top.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for s: int in range(segs):
+		var u0: float = us[s]
+		var u1: float = us[s + 1]
+		var x0: float = xs[s]
+		var x1: float = xs[s + 1]
+		var y0: float = ys[s]
+		var y1: float = ys[s + 1]
+
+		var uv_x0: float = u0 if is_right_side else (1.0 - u0)
+		var uv_x1: float = u1 if is_right_side else (1.0 - u1)
+
+		var ao0: float = lerpf(0.38, 1.0, smoothstep(0.0, 0.30, u0))
+		var ao1: float = lerpf(0.38, 1.0, smoothstep(0.0, 0.30, u1))
+		var c0: Color = _gray(ao0)
+		var c1: Color = _gray(ao1)
+
+		var dx: float = x1 - x0
+		var dy: float = y1 - y0
+		var exp_n: Vector3 = Vector3(-dy * dir_x, absf(dx), 0.0).normalized()
+		if exp_n.y < 0.0:
+			exp_n = -exp_n
+
+		_emit_quad(
+			st_top,
+			Vector3(x0, y0, -hz),
+			Vector3(x1, y1, -hz),
+			Vector3(x1, y1, hz),
+			Vector3(x0, y0, hz),
+			Vector2(uv_x0, 0.0), Vector2(uv_x1, 0.0), Vector2(uv_x1, 1.0), Vector2(uv_x0, 1.0),
+			c0, c1, c1, c0,
+			exp_n,
+			1
+		)
+
+	st_top.generate_normals()
+	st_top.generate_tangents()
+	st_top.index()
+	var mesh: ArrayMesh = st_top.commit()
+	mesh.surface_set_name(0, "page_top")
+
+	# --- SUPERFÍCIE 1: LATERAIS DO MAÇO DE PÁGINAS (PAGE EDGES) ---
+	var st_edges: SurfaceTool = SurfaceTool.new()
+	st_edges.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_edges.set_smooth_group(-1)
+
+	var leaf_uv_y_scale: float = 16.0
+	var edge_uv_u_scale: float = 3.8
+
+	for s: int in range(segs):
+		var u0: float = us[s]
+		var u1: float = us[s + 1]
+		var x0: float = xs[s]
+		var x1: float = xs[s + 1]
+		var y0: float = ys[s]
+		var y1: float = ys[s + 1]
+
+		var g0: float = lerpf(0.42, 0.96, smoothstep(0.0, 0.25, u0))
+		var g1: float = lerpf(0.42, 0.96, smoothstep(0.0, 0.25, u1))
+		var c_top0: Color = _gray(g0)
+		var c_top1: Color = _gray(g1)
+		var c_bot0: Color = _gray(g0 * 0.56)
+		var c_bot1: Color = _gray(g1 * 0.56)
+
+		var eu0: float = u0 * safe_w * edge_uv_u_scale
+		var eu1: float = u1 * safe_w * edge_uv_u_scale
+		var ev0: float = y0 * leaf_uv_y_scale
+		var ev1: float = y1 * leaf_uv_y_scale
+
+		# Borda superior em -Z (normal -Z)
+		_emit_quad(
+			st_edges,
+			Vector3(x0, 0.0, -hz),
+			Vector3(x0, y0, -hz),
+			Vector3(x1, y1, -hz),
+			Vector3(x1, 0.0, -hz),
+			Vector2(eu0, 0.0), Vector2(eu0, ev0), Vector2(eu1, ev1), Vector2(eu1, 0.0),
+			c_bot0, c_top0, c_top1, c_bot1,
+			Vector3(0.0, 0.0, -1.0),
+			-1
+		)
+		# Borda inferior em +Z (normal +Z)
+		_emit_quad(
+			st_edges,
+			Vector3(x1, 0.0, hz),
+			Vector3(x1, y1, hz),
+			Vector3(x0, y0, hz),
+			Vector3(x0, 0.0, hz),
+			Vector2(eu1, 0.0), Vector2(eu1, ev1), Vector2(eu0, ev0), Vector2(eu0, 0.0),
+			c_bot1, c_top1, c_top0, c_bot0,
+			Vector3(0.0, 0.0, 1.0),
+			-1
+		)
+
+	# Corte frontal externo (u = 1.0)
+	var x_outer: float = xs[segs]
+	var y_outer: float = ys[segs]
+	var ev_outer: float = y_outer * leaf_uv_y_scale
+	var outer_u_span: float = safe_d * edge_uv_u_scale
+	_emit_quad(
+		st_edges,
+		Vector3(x_outer, 0.0, -hz),
+		Vector3(x_outer, y_outer, -hz),
+		Vector3(x_outer, y_outer, hz),
+		Vector3(x_outer, 0.0, hz),
+		Vector2(0.0, 0.0), Vector2(0.0, ev_outer), Vector2(outer_u_span, ev_outer), Vector2(outer_u_span, 0.0),
+		_gray(0.56), _gray(0.96), _gray(0.96), _gray(0.56),
+		Vector3(dir_x, 0.0, 0.0),
+		-1
+	)
+
+	# Parede do gutter (u = 0.0)
+	var y_gutter: float = ys[0]
+	var ev_gutter: float = y_gutter * leaf_uv_y_scale
+	_emit_quad(
+		st_edges,
+		Vector3(0.0, 0.0, hz),
+		Vector3(0.0, y_gutter, hz),
+		Vector3(0.0, y_gutter, -hz),
+		Vector3(0.0, 0.0, -hz),
+		Vector2(0.0, 0.0), Vector2(0.0, ev_gutter), Vector2(outer_u_span, ev_gutter), Vector2(outer_u_span, 0.0),
+		_gray(0.38), _gray(0.44), _gray(0.44), _gray(0.38),
+		Vector3(-dir_x, 0.0, 0.0),
+		-1
+	)
+
+	# Base plana inferior (y = 0.0)
+	_emit_quad(
+		st_edges,
+		Vector3(0.0, 0.0, -hz),
+		Vector3(x_outer, 0.0, -hz),
+		Vector3(x_outer, 0.0, hz),
+		Vector3(0.0, 0.0, hz),
+		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0),
+		_gray(0.42), _gray(0.50), _gray(0.50), _gray(0.42),
+		Vector3.DOWN,
+		-1
+	)
+
+	st_edges.generate_normals()
+	st_edges.generate_tangents()
+	st_edges.index()
+	st_edges.commit(mesh)
+	mesh.surface_set_name(1, "page_edges")
+
+	return mesh
+
+
+static func build_open_book_cover_mesh(
+	page_width: float = 0.21,
+	page_depth: float = 0.28,
+	cover_thickness: float = 0.008,
+	spine_gap: float = 0.024,
+	overhang: float = 0.007
+) -> ArrayMesh:
+	var safe_w: float = maxf(page_width, 0.04)
+	var safe_d: float = maxf(page_depth, 0.05)
+	var safe_t: float = clampf(cover_thickness, 0.003, 0.025)
+	var safe_gap: float = clampf(spine_gap, 0.008, safe_w * 0.5)
+	var safe_over: float = clampf(overhang, 0.002, 0.030)
+
+	var total_d: float = safe_d + safe_over * 2.0
+	var board_w: float = safe_w + safe_over
+	var board_bevel: float = clampf(safe_t * 0.24, 0.0006, 0.0022)
+	var board_center_x: float = safe_gap * 0.5 + board_w * 0.5
+	var spine_t: float = maxf(safe_t * 0.68, 0.002)
+	var spine_bevel: float = clampf(spine_t * 0.22, 0.0005, 0.0016)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	# 1. Capa dura esquerda (-X)
+	var left_ao: Dictionary = {
+		"top": 0.92,
+		"bottom": 0.46,
+		"left": 0.94,
+		"right": 0.48,
+		"front": 0.92,
+		"back": 0.92,
+		"bevel_top": 0.96,
+		"bevel_bottom": 0.52,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(-board_center_x, safe_t * 0.5, 0.0),
+		Vector3(board_w, safe_t, total_d),
+		board_bevel,
+		2,
+		left_ao,
+		Vector2(0.0, 0.0)
+	)
+
+	# 2. Capa dura direita (+X)
+	var right_ao: Dictionary = {
+		"top": 0.92,
+		"bottom": 0.46,
+		"left": 0.48,
+		"right": 0.94,
+		"front": 0.92,
+		"back": 0.92,
+		"bevel_top": 0.96,
+		"bevel_bottom": 0.52,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(board_center_x, safe_t * 0.5, 0.0),
+		Vector3(board_w, safe_t, total_d),
+		board_bevel,
+		2,
+		right_ao,
+		Vector2(0.41, 0.23)
+	)
+
+	# 3. Lombada central rebaixada ligando as duas capas (AO escuro na calha da lombada)
+	var spine_ao: Dictionary = {
+		"top": 0.40,
+		"bottom": 0.44,
+		"left": 0.42,
+		"right": 0.42,
+		"front": 0.68,
+		"back": 0.68,
+		"bevel_top": 0.46,
+		"bevel_bottom": 0.48,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(0.0, spine_t * 0.5, 0.0),
+		Vector3(safe_gap + board_bevel * 1.5, spine_t, total_d - 0.002),
+		spine_bevel,
+		2,
+		spine_ao,
+		Vector2(0.19, 0.07)
+	)
 
 	return _finalize_surface(st)
 

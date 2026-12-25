@@ -125,10 +125,13 @@ func get_paper_material(
 	var maps: Dictionary = ProceduralTextureBakery.bake_paper_maps(resolved_kind, seed_val, safe_size)
 	var mat: StandardMaterial3D = _build_pbr_material(
 		maps,
-		0.44 if is_edges else 0.25,
+		0.48 if is_edges else 0.30,
 		0.0,
-		false
+		true
 	)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -205,13 +208,16 @@ func get_book_cover_material(
 		safe_size
 	)
 
-	var normal_scale: float = 0.32
+	var normal_scale: float = 0.36
 	if style == ProceduralTextureBakery.COVER_STYLE_LEATHER:
-		normal_scale = 0.48
+		normal_scale = 0.52
 	elif style == ProceduralTextureBakery.COVER_STYLE_LINEN:
-		normal_scale = 0.40
+		normal_scale = 0.46
 
-	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, false)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, true)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
 	_material_cache[cache_key] = mat
 	return mat
 

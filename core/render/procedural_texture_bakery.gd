@@ -16,6 +16,7 @@ const COVER_STYLE_LINEN: String = "linen"
 const COVER_STYLE_MATTE_BOARD: String = "matte_board"
 
 const PAPER_KIND_OPEN_PAGE: String = "open_page"
+const PAPER_KIND_PAPER_PAGE: String = "paper_page"
 const PAPER_KIND_PAGE_EDGES: String = "page_edges"
 
 const FLOOR_PLANK_ROWS: int = 8
@@ -399,16 +400,26 @@ static func bake_book_cover_maps(
 		0.032,
 		3
 	)
-	var detail_noise: PackedFloat32Array = _sample_seamless_noise(
+	var detail_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		safe_size,
 		safe_size,
 		seed_val + 53,
 		FastNoiseLite.TYPE_CELLULAR if resolved_style == COVER_STYLE_LEATHER else FastNoiseLite.TYPE_PERLIN,
-		0.14 if resolved_style == COVER_STYLE_LEATHER else 0.11,
-		1 if resolved_style == COVER_STYLE_LEATHER else 3
+		0.175 if resolved_style == COVER_STYLE_LEATHER else 0.125,
+		1 if resolved_style == COVER_STYLE_LEATHER else 3,
+		FastNoiseLite.RETURN_DISTANCE2_SUB
+	)
+	var micro_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		seed_val + 109,
+		FastNoiseLite.TYPE_PERLIN,
+		0.22,
+		2
 	)
 
 	var inv_size: float = 1.0 / float(safe_size)
-	var thread_cycles: float = float(maxi(8, safe_size / 8))
+	var thread_cycles: float = float(clampi(safe_size / 4, 8, 56))
+	var cell_px: int = maxi(1, safe_size / 32)
 
 	for y: int in range(safe_size):
 		var v: float = float(y) * inv_size
@@ -418,30 +429,43 @@ static func bake_book_cover_maps(
 			var u: float = float(x) * inv_size
 			var n_macro: float = macro_noise[idx]
 			var n_det: float = detail_noise[idx]
+			var n_micro: float = micro_noise[idx]
 
 			var height_val: float = 0.5
 			var shade_mul: float = 1.0
 			var rough_val: float = 0.85
 
 			if resolved_style == COVER_STYLE_LEATHER:
-				var pebble: float = clampf(1.0 - n_det, 0.0, 1.0)
-				height_val = clampf(pebble * 0.72 + n_macro * 0.28, 0.0, 1.0)
-				var wear: float = smoothstep(0.60, 0.92, n_macro)
-				shade_mul = 0.80 + height_val * 0.30 + wear * 0.08
-				rough_val = clampf(lerpf(0.84, 0.46, pebble * 0.7 + wear * 0.3), 0.35, 0.94)
+				# RETURN_DISTANCE2_SUB: 0 nos vincos/poros entre células, alto no centro polido dos grãos
+				var pebble: float = smoothstep(0.06, 0.72, n_det)
+				var crease: float = 1.0 - smoothstep(0.0, 0.24, n_det)
+				var wear: float = smoothstep(0.56, 0.90, n_macro)
+				height_val = clampf(pebble * 0.74 + n_micro * 0.14 + n_macro * 0.12 - crease * 0.22, 0.0, 1.0)
+				shade_mul = 0.76 + pebble * 0.26 + wear * 0.12 - crease * 0.14
+				var body_rough: float = lerpf(0.84, 0.42, clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0))
+				rough_val = clampf(lerpf(body_rough, 0.90, crease * 0.75), 0.36, 0.94)
 			elif resolved_style == COVER_STYLE_LINEN:
-				var warp: float = sin(u * thread_cycles * TAU) * 0.5 + 0.5
-				var weft: float = sin(v * thread_cycles * TAU) * 0.5 + 0.5
-				var checker: float = 1.0 if ((x / 2 + y / 2) % 2 == 0) else 0.0
-				var weave: float = lerpf(warp, weft, checker) * 0.65 + (warp * weft) * 0.35
-				height_val = clampf(weave * 0.72 + n_det * 0.18 + n_macro * 0.10, 0.0, 1.0)
-				shade_mul = 0.84 + height_val * 0.26
-				rough_val = clampf(lerpf(0.95, 0.74, height_val * 0.65 + n_macro * 0.35), 0.65, 0.98)
+				# Trama entrelaçada horizontal (trama) + vertical (urdidura) com variação orgânica por fio
+				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
+				var weft_profile: float = sin((v * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
+				var warp_ridge: float = smoothstep(0.12, 0.88, warp_profile)
+				var weft_ridge: float = smoothstep(0.12, 0.88, weft_profile)
+				var over_warp: bool = ((x / cell_px) + (y / cell_px)) % 2 == 0
+				var strand_top: float = warp_ridge if over_warp else weft_ridge
+				var strand_under: float = weft_ridge if over_warp else warp_ridge
+				var weave: float = strand_top * 0.72 + strand_under * 0.18 + (warp_ridge * weft_ridge) * 0.10
+				height_val = clampf(weave * 0.78 + n_micro * 0.14 + n_macro * 0.08, 0.0, 1.0)
+				shade_mul = 0.80 + weave * 0.28 + (n_macro - 0.5) * 0.10
+				rough_val = clampf(lerpf(0.96, 0.70, weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
 			else:
-				var fiber_streak: float = sin((u * 14.0 + v * 6.0 + n_det * 2.2) * TAU) * 0.5 + 0.5
-				height_val = clampf(n_det * 0.55 + n_macro * 0.30 + fiber_streak * 0.15, 0.0, 1.0)
-				shade_mul = 0.86 + height_val * 0.22
-				rough_val = clampf(lerpf(0.96, 0.80, height_val), 0.75, 0.98)
+				# Papelão/cartonagem envelhecida com fibras curtas e manchas sutis
+				var fiber_a: float = sin((u * 16.0 + v * 5.0 + n_det * 2.4) * TAU) * 0.5 + 0.5
+				var fiber_b: float = sin((u * 6.0 - v * 14.0 + n_micro * 2.1) * TAU) * 0.5 + 0.5
+				var fibers: float = fiber_a * 0.55 + fiber_b * 0.45
+				height_val = clampf(n_det * 0.44 + fibers * 0.34 + n_micro * 0.22, 0.0, 1.0)
+				var age_patch: float = (n_macro - 0.5) * 0.16
+				shade_mul = 0.84 + height_val * 0.24 + age_patch
+				rough_val = clampf(lerpf(0.97, 0.78, height_val * 0.68 + n_macro * 0.32), 0.76, 0.98)
 
 			heights[idx] = height_val
 			var final_col: Color = Color(
@@ -453,7 +477,7 @@ static func bake_book_cover_maps(
 			_write_rgba8(albedo_bytes, idx, final_col)
 			_write_gray_rgba8(rough_bytes, idx, rough_val)
 
-	var normal_strength: float = 2.6 if resolved_style == COVER_STYLE_LEATHER else (2.1 if resolved_style == COVER_STYLE_LINEN else 1.4)
+	var normal_strength: float = 3.0 if resolved_style == COVER_STYLE_LEATHER else (2.6 if resolved_style == COVER_STYLE_LINEN else 1.7)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
@@ -486,29 +510,37 @@ static func bake_paper_maps(
 		safe_size,
 		seed_val,
 		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
-		0.035,
+		0.032,
 		3
 	)
 	var grain_noise: PackedFloat32Array = _sample_seamless_noise(
 		safe_size,
 		seed_val + 71,
 		FastNoiseLite.TYPE_PERLIN,
-		0.14,
+		0.16,
 		3
 	)
 
-	var paper_warm: Color = Color(0.84, 0.78, 0.65, 1.0)
-	var paper_aged: Color = Color(0.67, 0.59, 0.45, 1.0)
-	var edge_light: Color = Color(0.80, 0.74, 0.60, 1.0)
-	var edge_crevice: Color = Color(0.50, 0.44, 0.34, 1.0)
+	var paper_ivory: Color = Color(0.86, 0.81, 0.70, 1.0)
+	var paper_warm: Color = Color(0.75, 0.68, 0.56, 1.0)
+	var edge_light: Color = Color(0.82, 0.76, 0.62, 1.0)
+	var edge_crevice: Color = Color(0.46, 0.40, 0.30, 1.0)
 
 	var inv_size: float = 1.0 / float(safe_size)
-	var leaf_stripes: float = float(maxi(12, safe_size / 4))
+	var leaf_stripes: float = float(clampi(safe_size / 3, 14, 64))
+	var sig_count: float = 7.0
 
 	for y: int in range(safe_size):
 		var v: float = float(y) * inv_size
 		var row_offset: int = y * safe_size
-		var row_leaf_jitter: float = macro_noise[row_offset] * 0.25
+		var row_leaf_jitter: float = macro_noise[row_offset] * 0.18
+
+		var sig_coord: float = v * sig_count
+		var sig_idx: int = int(floor(sig_coord))
+		var sig_local: float = sig_coord - floor(sig_coord)
+		var sig_dist: float = minf(sig_local, 1.0 - sig_local)
+		var sig_groove: float = 1.0 - smoothstep(0.0, 0.14, sig_dist)
+		var sig_tint: float = 0.93 + float((sig_idx * 13 + seed_val) % 5) * 0.03
 
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
@@ -517,30 +549,39 @@ static func bake_paper_maps(
 			var n_grain: float = grain_noise[idx]
 
 			if is_edges:
+				# Estrias densas de folhas agrupadas em cadernos (signatures) com micro-sombras reais
 				var stripe_primary: float = sin((v * leaf_stripes + row_leaf_jitter) * TAU) * 0.5 + 0.5
-				var stripe_secondary: float = sin((v * leaf_stripes * 2.0 + n_macro * 0.4) * TAU) * 0.5 + 0.5
-				var height_val: float = clampf(stripe_primary * 0.62 + stripe_secondary * 0.20 + n_grain * 0.18, 0.0, 1.0)
+				var stripe_secondary: float = sin((v * leaf_stripes * 2.0 + n_macro * 0.35) * TAU) * 0.5 + 0.5
+				var leaf_h: float = clampf(stripe_primary * 0.60 + stripe_secondary * 0.22 + n_grain * 0.18, 0.0, 1.0)
+				var height_val: float = clampf(leaf_h * (1.0 - sig_groove * 0.58), 0.0, 1.0)
 				heights[idx] = height_val
 
-				var col: Color = edge_crevice.lerp(edge_light, clampf(height_val * 0.85 + n_macro * 0.15, 0.0, 1.0))
+				var base_edge: Color = edge_crevice.lerp(edge_light, clampf(height_val * 0.85 + n_macro * 0.15, 0.0, 1.0))
+				var col: Color = Color(
+					clampf(base_edge.r * sig_tint * (1.0 - sig_groove * 0.32), 0.0, 1.0),
+					clampf(base_edge.g * sig_tint * (1.0 - sig_groove * 0.34), 0.0, 1.0),
+					clampf(base_edge.b * sig_tint * (1.0 - sig_groove * 0.36), 0.0, 1.0),
+					1.0
+				)
 				_write_rgba8(albedo_bytes, idx, col)
-				var rough_val: float = clampf(lerpf(0.96, 0.76, height_val), 0.70, 0.98)
+				var rough_val: float = clampf(lerpf(0.96, 0.78, leaf_h) + sig_groove * 0.08, 0.74, 0.99)
 				_write_gray_rgba8(rough_bytes, idx, rough_val)
 			else:
+				# Papel algodão quente/marfim de grão fino sem ruído exagerado
 				var edge_dist: float = minf(minf(u, 1.0 - u), minf(v, 1.0 - v))
-				var border_age: float = 1.0 - smoothstep(0.0, 0.16, edge_dist)
-				var stain: float = clampf(border_age * 0.65 + (1.0 - n_macro) * 0.25 + (1.0 - n_grain) * 0.10, 0.0, 1.0)
-				var height_val: float = clampf(n_grain * 0.68 + n_macro * 0.32, 0.0, 1.0)
-				heights[idx] = height_val
+				var border_age: float = 1.0 - smoothstep(0.0, 0.14, edge_dist)
+				var cotton_grain: float = clampf(n_grain * 0.62 + n_macro * 0.38, 0.0, 1.0)
+				var stain: float = clampf(border_age * 0.58 + (1.0 - n_macro) * 0.24 + (1.0 - n_grain) * 0.18, 0.0, 1.0)
+				heights[idx] = clampf(0.50 + (cotton_grain - 0.5) * 0.55, 0.0, 1.0)
 
-				var col: Color = paper_warm.lerp(paper_aged, stain * 0.72)
+				var col: Color = paper_ivory.lerp(paper_warm, stain * 0.56)
 				_write_rgba8(albedo_bytes, idx, col)
-				var rough_val: float = clampf(lerpf(0.80, 0.96, 0.45 + (1.0 - n_grain) * 0.35 + border_age * 0.20), 0.74, 0.98)
+				var rough_val: float = clampf(lerpf(0.80, 0.96, 0.42 + (1.0 - cotton_grain) * 0.38 + border_age * 0.20), 0.76, 0.98)
 				_write_gray_rgba8(rough_bytes, idx, rough_val)
 
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
-	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.3 if is_edges else 1.2, is_edges)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, 2.8 if is_edges else 1.25, is_edges)
 
 	return {
 		"albedo": albedo_img,
@@ -677,7 +718,15 @@ static func _sample_seamless_noise(
 	frequency: float,
 	octaves: int
 ) -> PackedFloat32Array:
-	return _sample_seamless_noise_rect(size, size, seed_val, noise_type, frequency, octaves)
+	return _sample_seamless_noise_rect(
+		size,
+		size,
+		seed_val,
+		noise_type,
+		frequency,
+		octaves,
+		FastNoiseLite.RETURN_DISTANCE
+	)
 
 
 static func _sample_seamless_noise_rect(
@@ -686,7 +735,8 @@ static func _sample_seamless_noise_rect(
 	seed_val: int,
 	noise_type: FastNoiseLite.NoiseType,
 	frequency: float,
-	octaves: int
+	octaves: int,
+	cellular_return: FastNoiseLite.CellularReturnType = FastNoiseLite.RETURN_DISTANCE
 ) -> PackedFloat32Array:
 	var safe_w: int = maxi(width, 2)
 	var safe_h: int = maxi(height, 2)
@@ -700,7 +750,7 @@ static func _sample_seamless_noise_rect(
 	else:
 		noise.fractal_type = FastNoiseLite.FRACTAL_NONE
 	if noise_type == FastNoiseLite.TYPE_CELLULAR:
-		noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+		noise.cellular_return_type = cellular_return
 
 	var total_pixels: int = safe_w * safe_h
 	var out: PackedFloat32Array = PackedFloat32Array()
