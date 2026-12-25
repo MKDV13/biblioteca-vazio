@@ -34,10 +34,6 @@ const RAYCAST_MAX_DISTANCE: float = 60.0
 const WATCHER_CONE_ANGLE_DEG: float = 25.0
 const WATCHER_CONE_DISTANCE: float = 26.0
 
-const HAND_BOOK_BASE_WIDTH: float = 0.082
-const HAND_BOOK_MIN_WIDTH: float = 0.052
-const HAND_BOOK_MAX_WIDTH: float = 0.145
-
 const COLLISION_LAYER_POSTIT_PAD: int = 16
 const DESK_SURFACE_Y: float = 0.82
 const POSTIT_PAD_SIZE: Vector3 = Vector3(0.062, 0.016, 0.062)
@@ -77,9 +73,15 @@ var _carried_slot_index: int = -1
 var _carried_book_group: ShelfBookGroup = null
 var _carried_item: ShelfItem = null
 var _carried_projection: ShelfProjection = null
+var _carried_book_size: Vector3 = Vector3(
+	ShelfBlock.BOOK_BASE_WIDTH,
+	ShelfBlock.BOOK_BASE_HEIGHT,
+	ShelfBlock.BOOK_BASE_DEPTH
+)
+var _carried_book_rib_count: int = 4
 var _hand_book_pivot: Node3D = null
 var _hand_book_mesh_node: MeshInstance3D = null
-var _hand_book_material: StandardMaterial3D = null
+var _hand_page_edges_material: StandardMaterial3D = null
 var _material_factory: ProceduralMaterialFactory = null
 var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
@@ -909,16 +911,25 @@ func _build_player_and_camera() -> void:
 	_hand_book_pivot.visible = false
 	_camera.add_child(_hand_book_pivot)
 
-	_hand_book_material = StandardMaterial3D.new()
-	_hand_book_material.albedo_color = SourceRecord.DEFAULT_SPINE_COLOR
-	_hand_book_material.roughness = 0.86
-
 	_hand_book_mesh_node = MeshInstance3D.new()
 	_hand_book_mesh_node.name = "HandBookMesh"
-	var hand_box: BoxMesh = BoxMesh.new()
-	hand_box.size = Vector3(HAND_BOOK_BASE_WIDTH, 0.28, 0.22)
-	_hand_book_mesh_node.mesh = hand_box
-	_hand_book_mesh_node.material_override = _hand_book_material
+	_hand_book_mesh_node.mesh = ShelfBlock.get_closed_book_mesh(
+		ShelfBlock.CLOSED_BOOK_MESH_BASE_SIZE,
+		_carried_book_rib_count
+	)
+	_hand_book_mesh_node.scale = ShelfBlock.get_closed_book_mesh_scale(
+		ShelfBlock.CLOSED_BOOK_MESH_BASE_SIZE
+	)
+	_hand_book_mesh_node.rotation.y = deg_to_rad(55.0)
+	_hand_page_edges_material = _material_factory.get_paper_material(
+		"page_edges",
+		MATERIAL_TEX_SIZE
+	)
+	_hand_book_mesh_node.set_surface_override_material(
+		0,
+		_material_factory.get_book_cover_material("default", MATERIAL_TEX_SIZE)
+	)
+	_hand_book_mesh_node.set_surface_override_material(1, _hand_page_edges_material)
 	_hand_book_pivot.add_child(_hand_book_mesh_node)
 
 
@@ -1250,7 +1261,8 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	var start_global: Transform3D = shelf.global_transform
 	var book_node: StaticBody3D = shelf.get_book_node(book_index)
 	if book_node != null and is_instance_valid(book_node):
-		start_global = book_node.global_transform
+		var book_mesh_node: MeshInstance3D = book_node.get_node_or_null("SpineMesh") as MeshInstance3D
+		start_global = book_mesh_node.global_transform if book_mesh_node != null else book_node.global_transform
 
 	if _book_anim_state.has_active_book():
 		_cancel_book_interaction(true)
@@ -1268,8 +1280,12 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	_carried_book_group = group
 	_carried_projection = book_projection
 	_carried_item = book_projection.items[0]
+	_carried_book_size = shelf.get_book_size(book_index)
+	_carried_book_rib_count = shelf.get_book_rib_count(book_index)
+	_configure_book_in_hand_mesh(group)
 	if _desk_book_rig != null:
 		_desk_book_rig.set_book_key(group.source_id)
+		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
 
 	shelf.set_book_carried(book_index, true)
 	_clear_hover_highlight(true)
@@ -1278,12 +1294,10 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 
-	var mood_color: Color = _mood_book_color(group.spine_color)
-	if _desk_book_rig != null and _hand_book_pivot != null:
+	if _desk_book_rig != null and _hand_book_mesh_node != null:
 		_desk_book_rig.play_pickup_arc(
 			start_global,
-			_hand_book_pivot,
-			mood_color,
+			_hand_book_mesh_node,
 			group.page_count,
 			Callable(self, "_on_pickup_arc_finished")
 		)
@@ -1297,14 +1311,26 @@ func _on_pickup_arc_finished() -> void:
 	_apply_book_in_hand_visuals(_carried_book_group)
 
 
+func _configure_book_in_hand_mesh(group: ShelfBookGroup) -> void:
+	if _hand_book_mesh_node != null:
+		var source_size: Vector3 = _carried_book_size
+		var hand_scale: float = 0.28 / maxf(source_size.y, 0.060)
+		var hand_size: Vector3 = source_size * hand_scale
+		var cover_material: StandardMaterial3D = _material_factory.get_book_cover_material(
+			group.source_id,
+			MATERIAL_TEX_SIZE
+		)
+		_hand_book_mesh_node.mesh = ShelfBlock.get_closed_book_mesh(
+			source_size,
+			_carried_book_rib_count
+		)
+		_hand_book_mesh_node.scale = ShelfBlock.get_closed_book_mesh_scale(hand_size)
+		_hand_book_mesh_node.set_surface_override_material(0, cover_material)
+		_hand_book_mesh_node.set_surface_override_material(1, _hand_page_edges_material)
+
+
 func _apply_book_in_hand_visuals(group: ShelfBookGroup) -> void:
-	var mood_color: Color = _mood_book_color(group.spine_color)
-	if _hand_book_material != null:
-		_hand_book_material.albedo_color = mood_color
-	if _hand_book_mesh_node != null and _hand_book_mesh_node.mesh is BoxMesh:
-		var factor: float = ShelfBookGroup.compute_thickness_factor(group.page_count)
-		var hand_w: float = clampf(HAND_BOOK_BASE_WIDTH * factor, HAND_BOOK_MIN_WIDTH, HAND_BOOK_MAX_WIDTH)
-		(_hand_book_mesh_node.mesh as BoxMesh).size = Vector3(hand_w, 0.28, 0.22)
+	_configure_book_in_hand_mesh(group)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = true
 
@@ -1331,10 +1357,11 @@ func _begin_deposit_carried_book() -> void:
 	if not _book_anim_state.begin_deposit():
 		return
 
-	var start_global: Transform3D = _hand_book_pivot.global_transform if _hand_book_pivot != null else _desk_book_rig.get_desk_closed_global_transform()
-	var cover_src_color: Color = _carried_book_group.spine_color if _carried_book_group != null else _carried_item.spine_color
-	var mood_color: Color = _mood_book_color(cover_src_color)
-
+	var start_global: Transform3D = (
+		_hand_book_mesh_node.global_transform
+		if _hand_book_mesh_node != null
+		else (_hand_book_pivot.global_transform if _hand_book_pivot != null else _desk_book_rig.get_desk_closed_global_transform())
+	)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _hud != null:
@@ -1344,7 +1371,6 @@ func _begin_deposit_carried_book() -> void:
 
 	_desk_book_rig.play_deposit_arc(
 		start_global,
-		mood_color,
 		_get_carried_page_count(),
 		Callable(self, "_on_deposit_arc_finished")
 	)
@@ -1453,15 +1479,12 @@ func _open_current_book_in_reader_2d() -> void:
 		return
 
 	var target_index: int = clampi(_book_anim_state.item_index, 0, maxi(_carried_projection.items.size() - 1, 0))
-	var cover_src_color: Color = _carried_book_group.spine_color if _carried_book_group != null else SourceRecord.DEFAULT_SPINE_COLOR
-	var cover_color: Color = _mood_book_color(cover_src_color)
-
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _desk_book_rig != null:
 		if _carried_book_group != null:
 			_desk_book_rig.set_book_key(_carried_book_group.source_id)
-		_desk_book_rig.set_open_static(cover_color, _get_carried_page_count())
+		_desk_book_rig.set_open_static(_get_carried_page_count())
 		_refresh_desk_postits()
 	if _hud != null:
 		_hud.set_carried_book("")
@@ -1525,6 +1548,12 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	_carried_book_group = null
 	_carried_item = null
 	_carried_projection = null
+	_carried_book_size = Vector3(
+		ShelfBlock.BOOK_BASE_WIDTH,
+		ShelfBlock.BOOK_BASE_HEIGHT,
+		ShelfBlock.BOOK_BASE_DEPTH
+	)
+	_carried_book_rib_count = 4
 	pending_postit_color = ""
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
@@ -1533,11 +1562,6 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	if _hud != null:
 		_hud.set_carried_book("")
 		_hud.set_desk_book_mode(false)
-
-
-func _mood_book_color(raw_color: Color) -> Color:
-	var muted: Color = raw_color.lerp(Color(0.13, 0.125, 0.12, 1.0), 0.34)
-	return muted.darkened(0.22)
 
 
 func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:

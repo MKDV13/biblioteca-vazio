@@ -19,6 +19,8 @@ const BOOK_COMPACT_MIN_WIDTH: float = 0.032
 const BOOK_MAX_WIDTH: float = 0.205
 const BOOK_BASE_HEIGHT: float = 0.36
 const BOOK_BASE_DEPTH: float = 0.28
+const CLOSED_BOOK_MESH_BASE_SIZE: Vector3 = Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)
+const BOOK_RIB_VARIANTS: Array[int] = [0, 3, 4, 5]
 const BOOK_GAP_X: float = 0.024
 const BOOK_TILT_CLEARANCE: float = 0.018
 const BOOK_HOVER_PULL_Z: float = 0.055
@@ -44,6 +46,7 @@ const MAX_BOOK_POSTIT_TABS: int = PostitQuery.DEFAULT_MAX_SHELF_TABS
 static var _postit_tab_mesh: BoxMesh = null
 static var _postit_materials: Dictionary = {}
 static var _fallback_material_factory: ProceduralMaterialFactory = null
+static var _closed_book_meshes: Dictionary = {}
 
 var projection: ShelfProjection = null
 var _material_factory: ProceduralMaterialFactory = null
@@ -125,6 +128,31 @@ static func get_postit_tab_mesh() -> BoxMesh:
 	return _postit_tab_mesh
 
 
+static func get_closed_book_mesh(_size: Vector3, rib_count: int) -> ArrayMesh:
+	var safe_ribs: int = clampi(rib_count, 0, ProceduralMeshBakery.BOOK_MAX_RIBS)
+	var cache_key: String = str(safe_ribs)
+	if not _closed_book_meshes.has(cache_key):
+		_closed_book_meshes[cache_key] = ProceduralMeshBakery.build_closed_book_mesh(
+			CLOSED_BOOK_MESH_BASE_SIZE,
+			safe_ribs,
+			701
+		)
+	return _closed_book_meshes[cache_key] as ArrayMesh
+
+
+static func get_closed_book_mesh_scale(size: Vector3) -> Vector3:
+	return Vector3(
+		size.x / CLOSED_BOOK_MESH_BASE_SIZE.x,
+		size.y / CLOSED_BOOK_MESH_BASE_SIZE.y,
+		size.z / CLOSED_BOOK_MESH_BASE_SIZE.z
+	)
+
+
+static func resolve_book_rib_count(book_key: String) -> int:
+	var stable_hash: int = book_key.strip_edges().hash()
+	return BOOK_RIB_VARIANTS[posmod(stable_hash, BOOK_RIB_VARIANTS.size())]
+
+
 func refresh_book_postit_tabs(book_index: int, tabs: Array[Dictionary]) -> void:
 	if book_index < 0 or book_index >= _book_entries.size():
 		return
@@ -202,6 +230,21 @@ func get_book_node(book_index: int) -> StaticBody3D:
 	if body_variant is StaticBody3D and is_instance_valid(body_variant):
 		return body_variant as StaticBody3D
 	return null
+
+
+func get_book_size(book_index: int) -> Vector3:
+	if book_index < 0 or book_index >= _book_entries.size():
+		return Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)
+	return _book_entries[book_index].get(
+		"size",
+		Vector3(BOOK_BASE_WIDTH, BOOK_BASE_HEIGHT, BOOK_BASE_DEPTH)
+	) as Vector3
+
+
+func get_book_rib_count(book_index: int) -> int:
+	if book_index < 0 or book_index >= _book_entries.size():
+		return resolve_book_rib_count("")
+	return int(_book_entries[book_index].get("rib_count", resolve_book_rib_count("")))
 
 
 func is_book_fallen(book_index: int) -> bool:
@@ -555,9 +598,9 @@ func _set_book_material_highlight(entry: Dictionary, enabled: bool) -> void:
 			hover_material.emission = entry.get("hover_color", base_color) as Color
 			hover_material.emission_energy_multiplier = 0.22
 			entry["hover_material"] = hover_material
-		mesh_node.material_override = hover_material
+		mesh_node.set_surface_override_material(0, hover_material)
 	else:
-		mesh_node.material_override = shared_material
+		mesh_node.set_surface_override_material(0, null)
 		entry["hover_material"] = null
 
 
@@ -799,17 +842,23 @@ func _spawn_book_node(
 	var base_color: Color = _mood_darken_spine_color(group.spine_color)
 	var hover_color: Color = base_color.lightened(0.24)
 	var book_key: String = group.source_id
+	var rib_count: int = resolve_book_rib_count(book_key)
 	var book_mat: StandardMaterial3D = _material_factory.get_book_cover_material(
 		book_key,
+		MATERIAL_TEX_SIZE
+	)
+	var page_edges_mat: StandardMaterial3D = _material_factory.get_paper_material(
+		"page_edges",
 		MATERIAL_TEX_SIZE
 	)
 
 	var mesh_node: MeshInstance3D = MeshInstance3D.new()
 	mesh_node.name = "SpineMesh"
-	var box_mesh: BoxMesh = BoxMesh.new()
-	box_mesh.size = book_size
-	mesh_node.mesh = box_mesh
-	mesh_node.material_override = book_mat
+	mesh_node.mesh = get_closed_book_mesh(book_size, rib_count)
+	mesh_node.scale = get_closed_book_mesh_scale(book_size)
+	mesh_node.rotation.y = PI
+	mesh_node.set_surface_override_material(0, book_mat)
+	mesh_node.set_surface_override_material(1, page_edges_mat)
 	book_body.add_child(mesh_node)
 
 	var trim_node: MeshInstance3D = MeshInstance3D.new()
@@ -818,7 +867,7 @@ func _spawn_book_node(
 	trim_mesh.size = Vector3(book_size.x + 0.004, 0.012, 0.006)
 	trim_node.mesh = trim_mesh
 	trim_node.material_override = _trim_material
-	trim_node.position = Vector3(0.0, book_size.y * 0.30, -book_size.z * 0.5 - 0.001)
+	trim_node.position = Vector3(0.0, book_size.y * 0.30, -book_size.z * 0.5 + 0.002)
 	book_body.add_child(trim_node)
 
 	var shape_node: CollisionShape3D = CollisionShape3D.new()
@@ -840,6 +889,7 @@ func _spawn_book_node(
 		"item_index": idx,
 		"level": level,
 		"size": book_size,
+		"rib_count": rib_count,
 		"base_pos": base_pos,
 		"base_rotation": Vector3(0.0, 0.0, tilt_rad),
 		"fallen_pos": base_pos,
