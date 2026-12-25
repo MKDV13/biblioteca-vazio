@@ -1048,7 +1048,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_out, hy, z_hinge_front), Vector3(x_out, -hy, z_hinge_front),
 			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
 			c_cov_outer, c_cov_outer, c_cov_outer, c_cov_outer,
-			out_n, -1
+			out_n, -1, true
 		)
 		# Face interna visível no overhang
 		_emit_quad(
@@ -1057,7 +1057,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_in, hy, -hz), Vector3(x_in, -hy, -hz),
 			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 0.0),
 			c_cov_in, c_cov_in, c_cov_in, c_cov_in,
-			in_n, -1
+			in_n, -1, true
 		)
 		# Borda frontal (-Z)
 		_emit_quad(
@@ -1066,7 +1066,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_out, hy, -hz), Vector3(x_in, hy, -hz),
 			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
 			c_cov_front, c_cov_front, c_cov_front, c_cov_front,
-			Vector3(0.0, 0.0, -1.0), -1
+			Vector3(0.0, 0.0, -1.0), -1, true
 		)
 		# Borda superior (+Y)
 		_emit_quad(
@@ -1075,7 +1075,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_out, hy, z_hinge_front), Vector3(x_in, hy, z_hinge_front),
 			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
 			c_cov_top, c_cov_top, c_cov_top, c_cov_top,
-			Vector3.UP, -1
+			Vector3.UP, -1, true
 		)
 		# Borda inferior (-Y)
 		_emit_quad(
@@ -1084,7 +1084,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_out, -hy, -hz), Vector3(x_in, -hy, -hz),
 			Vector2(0.0, 0.0), Vector2(0.1, 0.0), Vector2(0.1, 1.0), Vector2(0.0, 1.0),
 			c_cov_bot, c_cov_bot, c_cov_bot, c_cov_bot,
-			Vector3.DOWN, -1
+			Vector3.DOWN, -1, true
 		)
 
 	# 2. Sulcos de dobradiça (1 quad lateral + tampas topo/fundo cada = 12 tris)
@@ -1102,7 +1102,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_outer, hy, z_spine_base), Vector3(x_outer, -hy, z_spine_base),
 			Vector2(0.0, 0.0), Vector2(0.0, 1.0), Vector2(0.1, 1.0), Vector2(0.1, 0.0),
 			c_hinge_deep, c_hinge_deep, c_hinge_edge, c_hinge_edge,
-			side_n, -1
+			side_n, -1, true
 		)
 		_emit_quad(
 			st,
@@ -1110,7 +1110,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_outer, hy, z_spine_base), Vector3(x_inner, hy, z_spine_base),
 			Vector2(0.45, 0.45), Vector2(0.55, 0.45), Vector2(0.55, 0.55), Vector2(0.45, 0.55),
 			c_hinge_deep, c_hinge_edge, c_hinge_edge, c_hinge_deep,
-			Vector3.UP, -1
+			Vector3.UP, -1, true
 		)
 		_emit_quad(
 			st,
@@ -1118,7 +1118,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x_outer, -hy, z_hinge_front), Vector3(x_inner, -hy, z_hinge_front),
 			Vector2(0.45, 0.45), Vector2(0.55, 0.45), Vector2(0.55, 0.55), Vector2(0.45, 0.55),
 			c_hinge_deep, c_hinge_edge, c_hinge_edge, c_hinge_deep,
-			Vector3.DOWN, -1
+			Vector3.DOWN, -1, true
 		)
 
 	# 3. Lombada curva em +Z (6 segmentos: 12 tris externos com COLOR.b=1.0 + 24 tris de tampas com COLOR.b=0.0)
@@ -1176,7 +1176,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x1, hy, z1), Vector3(x1, -hy, z1),
 			Vector2(u0, 1.0), Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0),
 			c0_spine, c0_spine, c1_spine, c1_spine,
-			spine_n, 1
+			spine_n, 1, true
 		)
 
 		var cap_u0: float = lerpf(0.25, 0.75, u0)
@@ -1187,7 +1187,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x1, hy, z1), Vector3(x1, hy, z_spine_inner),
 			Vector2(cap_u0, 0.46), Vector2(cap_u0, 0.54), Vector2(cap_u1, 0.54), Vector2(cap_u1, 0.46),
 			c_cap_in, c0_cap, c1_cap, c_cap_in,
-			Vector3.UP, -1
+			Vector3.UP, -1, true
 		)
 		_emit_quad(
 			st,
@@ -1195,7 +1195,7 @@ static func build_shelf_book_lod_mesh(
 			Vector3(x1, -hy, z_spine_inner), Vector3(x1, -hy, z1),
 			Vector2(cap_u0, 0.54), Vector2(cap_u0, 0.46), Vector2(cap_u1, 0.46), Vector2(cap_u1, 0.54),
 			c0_cap, c_cap_in, c_cap_in, c1_cap,
-			Vector3.DOWN, -1
+			Vector3.DOWN, -1, true
 		)
 
 	# 4. Bloco de páginas — apenas as 3 faces visíveis (COLOR.g = 1.0, COLOR.b = 0.0, 24 tris)
@@ -1251,7 +1251,7 @@ static func build_shelf_book_lod_mesh(
 			Vector2(-page_hy * span_uv_scale, v_leaf0), Vector2(page_hy * span_uv_scale, v_leaf0),
 			Vector2(page_hy * span_uv_scale, v_leaf1), Vector2(-page_hy * span_uv_scale, v_leaf1),
 			c_pf0, c_pf0, c_pf1, c_pf1,
-			fore_n, 2
+			fore_n, 2, true
 		)
 		_emit_quad(
 			st,
@@ -1260,7 +1260,7 @@ static func build_shelf_book_lod_mesh(
 			Vector2(z0 * span_uv_scale, v_leaf0), Vector2(page_z_back * span_uv_scale, v_leaf0),
 			Vector2(page_z_back * span_uv_scale, v_leaf1), Vector2(z1 * span_uv_scale, v_leaf1),
 			c_p0, c_pb0, c_pb1, c_p1,
-			Vector3.UP, -1
+			Vector3.UP, -1, true
 		)
 		_emit_quad(
 			st,
@@ -1269,7 +1269,7 @@ static func build_shelf_book_lod_mesh(
 			Vector2(page_z_back * span_uv_scale, v_leaf0), Vector2(z0 * span_uv_scale, v_leaf0),
 			Vector2(z1 * span_uv_scale, v_leaf1), Vector2(page_z_back * span_uv_scale, v_leaf1),
 			c_pbd0, c_pf0, c_pf1, c_pbd1,
-			Vector3.DOWN, -1
+			Vector3.DOWN, -1, true
 		)
 
 	var mesh: ArrayMesh = _finalize_surface(st)
@@ -1881,26 +1881,27 @@ static func _emit_quad(
 	c2: Color,
 	c3: Color,
 	expected_normal: Vector3,
-	smooth_group: int = -1
+	smooth_group: int = -1,
+	encode_uv2_from_color: bool = false
 ) -> void:
 	# Godot 4 usa winding horário (CW) para front-face: normal = (v2 - v0).cross(v1 - v0)
 	var tri_n: Vector3 = (v2 - v0).cross(v1 - v0)
 	if tri_n.dot(expected_normal) >= 0.0:
-		_push_vert(st, v0, uv0, c0, smooth_group)
-		_push_vert(st, v1, uv1, c1, smooth_group)
-		_push_vert(st, v2, uv2, c2, smooth_group)
+		_push_vert(st, v0, uv0, c0, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v1, uv1, c1, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v2, uv2, c2, smooth_group, encode_uv2_from_color)
 
-		_push_vert(st, v0, uv0, c0, smooth_group)
-		_push_vert(st, v2, uv2, c2, smooth_group)
-		_push_vert(st, v3, uv3, c3, smooth_group)
+		_push_vert(st, v0, uv0, c0, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v2, uv2, c2, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v3, uv3, c3, smooth_group, encode_uv2_from_color)
 	else:
-		_push_vert(st, v0, uv0, c0, smooth_group)
-		_push_vert(st, v3, uv3, c3, smooth_group)
-		_push_vert(st, v2, uv2, c2, smooth_group)
+		_push_vert(st, v0, uv0, c0, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v3, uv3, c3, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v2, uv2, c2, smooth_group, encode_uv2_from_color)
 
-		_push_vert(st, v0, uv0, c0, smooth_group)
-		_push_vert(st, v2, uv2, c2, smooth_group)
-		_push_vert(st, v1, uv1, c1, smooth_group)
+		_push_vert(st, v0, uv0, c0, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v2, uv2, c2, smooth_group, encode_uv2_from_color)
+		_push_vert(st, v1, uv1, c1, smooth_group, encode_uv2_from_color)
 
 
 static func _emit_tri(
@@ -1933,11 +1934,15 @@ static func _push_vert(
 	pos: Vector3,
 	uv: Vector2,
 	col: Color,
-	smooth_group: int
+	smooth_group: int,
+	encode_uv2_from_color: bool = false
 ) -> void:
 	st.set_smooth_group(smooth_group)
 	st.set_color(col)
 	st.set_uv(uv)
+	if encode_uv2_from_color:
+		var mask_id: float = 2.0 if col.g > 0.5 else (1.0 if col.b > 0.5 else 0.0)
+		st.set_uv2(Vector2(col.r, mask_id))
 	st.add_vertex(pos)
 
 

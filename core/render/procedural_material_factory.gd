@@ -7,6 +7,7 @@ const FLOOR_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SI
 const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
 const DEFAULT_CONTACT_SHADOW_SIZE: int = ProceduralTextureBakery.DEFAULT_CONTACT_SHADOW_SIZE
 const BOOK_VARIANT_COUNT: int = 8
+const COVER_NEUTRAL_ALBEDO_GAIN: float = 1.18
 
 const SEED_DESK_WOOD: int = 101
 const SEED_SHELF_WOOD: int = 131
@@ -103,10 +104,10 @@ render_mode cull_back;
 uniform sampler2DArray albedo_array : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray orm_array : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray normal_array : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D spine_atlas : source_color, filter_linear, repeat_disable;
+uniform sampler2D spine_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform bool has_spine_atlas = false;
-uniform vec2 atlas_grid_size = vec2(32.0, 8.0);
-uniform vec3 default_cover_tint : source_color = vec3(0.24, 0.16, 0.12);
+uniform vec2 atlas_grid_size = vec2(32.0, 4.0);
+uniform vec3 default_cover_tint : source_color = vec3(0.42, 0.27, 0.17);
 uniform vec3 highlight_color : source_color = vec3(0.95, 0.78, 0.38);
 
 varying vec2 v_atlas_tile;
@@ -123,26 +124,39 @@ void vertex() {
 }
 
 void fragment() {
-	float ao = clamp(COLOR.r, 0.0, 1.0);
-	float is_pages = step(0.5, COLOR.g);
-	float is_spine = step(0.5, COLOR.b) * (1.0 - is_pages);
+	// Em OpenGL 3.3 (gl_compatibility), MultiMesh com use_colors = false entrega COLOR = (0,0,0) no fragment().
+	// UV2.x carrega AO assado e UV2.y carrega a máscara (0.0 = capa, 1.0 = lombada, 2.0 = page_edges).
+	float ao = clamp(UV2.x, 0.0, 1.0);
+	float is_pages = step(1.5, UV2.y);
+	float is_spine = step(0.5, UV2.y) * (1.0 - is_pages);
 	float layer = mix(v_style_index, 3.0, is_pages);
 
 	vec3 tex_albedo = texture(albedo_array, vec3(UV, layer)).rgb;
 	vec2 orm = texture(orm_array, vec3(UV, layer)).rg;
 	vec3 n_map = texture(normal_array, vec3(UV, layer)).rgb;
 
-	vec3 base_col = mix(tex_albedo * v_cover_tint, tex_albedo, is_pages) * ao;
+	vec3 cover_grain = clamp(tex_albedo * 1.18, vec3(0.0), vec3(1.18));
+	vec3 cover_col = clamp(cover_grain * v_cover_tint, vec3(0.0), vec3(1.0));
+	float cover_ao = mix(0.72, 1.0, ao);
+	vec3 base_col = mix(cover_col * cover_ao, tex_albedo * ao, is_pages);
 	float rough_val = orm.r;
 	float metal_val = mix(orm.g, 0.0, is_pages);
+	vec3 label_emission = vec3(0.0);
 
 	if (has_spine_atlas && is_spine > 0.5) {
 		vec2 inv_grid = 1.0 / max(atlas_grid_size, vec2(1.0));
-		vec2 tile_min = v_atlas_tile * inv_grid + vec2(0.0005, 0.0005);
-		vec2 tile_max = (v_atlas_tile + vec2(1.0)) * inv_grid - vec2(0.0005, 0.0005);
+		vec2 tile_min = v_atlas_tile * inv_grid + vec2(0.0010, 0.0010);
+		vec2 tile_max = (v_atlas_tile + vec2(1.0)) * inv_grid - vec2(0.0010, 0.0010);
 		vec2 atlas_uv = clamp(mix(tile_min, tile_max, clamp(UV, vec2(0.0), vec2(1.0))), tile_min, tile_max);
 		vec4 label_sample = texture(spine_atlas, atlas_uv);
-		base_col = mix(base_col, label_sample.rgb * mix(0.75, 1.0, ao), label_sample.a);
+		float fiber_mod = mix(0.84, 1.08, dot(tex_albedo, vec3(0.333)));
+		base_col = mix(base_col, label_sample.rgb * fiber_mod * mix(0.84, 1.0, ao), label_sample.a);
+		label_emission = label_sample.rgb * (label_sample.a * 0.022);
+		if (v_style_index < 0.5) {
+			float gold_mask = label_sample.a * smoothstep(0.25, 0.55, dot(label_sample.rgb, vec3(0.333)));
+			rough_val = mix(rough_val, 0.38, gold_mask * 0.75);
+			metal_val = mix(metal_val, 0.45, gold_mask * 0.7);
+		}
 	}
 
 	ALBEDO = base_col;
@@ -150,7 +164,7 @@ void fragment() {
 	METALLIC = clamp(metal_val, 0.0, 1.0);
 	NORMAL_MAP = n_map;
 	NORMAL_MAP_DEPTH = mix(0.46, 0.48, is_pages);
-	EMISSION = highlight_color * (v_highlight * 0.42);
+	EMISSION = highlight_color * (v_highlight * 0.42) + label_emission;
 }
 """
 
@@ -670,10 +684,12 @@ func get_shelf_books_multimesh_material(
 	var cache_key: String = "shelf_books_mm:%d" % safe_size
 	if _material_cache.has(cache_key):
 		var cached: ShaderMaterial = _material_cache[cache_key] as ShaderMaterial
-		var has_atlas: bool = spine_atlas_texture != null
-		cached.set_shader_parameter("has_spine_atlas", has_atlas)
-		if has_atlas:
+		cached.set_shader_parameter("atlas_grid_size", Vector2(float(SpineLabelAtlas.GRID_COLS), float(SpineLabelAtlas.GRID_ROWS)))
+		if spine_atlas_texture != null:
 			cached.set_shader_parameter("spine_atlas", spine_atlas_texture)
+			cached.set_shader_parameter("has_spine_atlas", true)
+		elif cached.get_shader_parameter("spine_atlas") == null:
+			cached.set_shader_parameter("has_spine_atlas", false)
 		return cached
 
 	var arrays_bundle: Dictionary = _get_or_build_shelf_book_texture_arrays(safe_size)
@@ -724,7 +740,7 @@ func _get_or_build_shelf_book_texture_arrays(safe_size: int) -> Dictionary:
 	]
 	for style: String in styles:
 		var maps: Dictionary = ProceduralTextureBakery.bake_neutral_book_cover_style_maps(style, safe_size)
-		_generate_maps_mipmaps(maps, false)
+		_generate_maps_mipmaps(maps)
 		albedo_images.append(maps["albedo"] as Image)
 		orm_images.append(maps["orm"] as Image)
 		normal_images.append(maps["normal"] as Image)
@@ -848,6 +864,57 @@ func get_book_cover_material(
 	return mat
 
 
+func get_neutral_book_cover_material(
+	style: String,
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> StandardMaterial3D:
+	var resolved_style: String = ProceduralTextureBakery.normalize_book_cover_style(style)
+	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
+	var cache_key: String = "neutral_book_cover:%s:%d" % [resolved_style, safe_size]
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var maps: Dictionary = ProceduralTextureBakery.bake_neutral_book_cover_style_maps(
+		resolved_style,
+		safe_size
+	)
+	_generate_maps_mipmaps(maps)
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 1.0
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.normal_enabled = true
+	mat.normal_scale = 0.46
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+
+	var albedo_img: Image = maps.get("albedo", null) as Image
+	if albedo_img != null and not albedo_img.is_empty():
+		mat.albedo_texture = ImageTexture.create_from_image(albedo_img)
+
+	var orm_img: Image = maps.get("orm", null) as Image
+	if orm_img != null and not orm_img.is_empty():
+		var orm_tex: ImageTexture = ImageTexture.create_from_image(orm_img)
+		mat.roughness_texture = orm_tex
+		if resolved_style == ProceduralTextureBakery.COVER_STYLE_LEATHER:
+			mat.metallic = 1.0
+			mat.metallic_texture = orm_tex
+			mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		else:
+			mat.metallic = 0.0
+	else:
+		mat.metallic = 0.0
+
+	var normal_img: Image = maps.get("normal", null) as Image
+	if normal_img != null and not normal_img.is_empty():
+		mat.normal_texture = ImageTexture.create_from_image(normal_img)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
 func _prewarm_worker_task(job: Dictionary) -> void:
 	# Executado em WorkerThreadPool: APENAS CPU (Image + generate_mipmaps), zero RenderingServer/ImageTexture
 	if _is_prewarm_cancelled():
@@ -875,7 +942,7 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 	if _is_prewarm_cancelled() or maps.is_empty():
 		return
 
-	_generate_maps_mipmaps(maps, true)
+	_generate_maps_mipmaps(maps)
 
 	if _is_prewarm_cancelled():
 		return
@@ -987,24 +1054,18 @@ static func _finalize_book_cover_material(
 	return mat
 
 
-static func _generate_maps_mipmaps(maps: Dictionary, compress_s3tc: bool = false) -> void:
+static func _generate_maps_mipmaps(maps: Dictionary) -> void:
 	var albedo_img: Image = maps.get("albedo", null) as Image
-	if albedo_img != null and not albedo_img.is_empty():
-		if not albedo_img.has_mipmaps():
-			albedo_img.generate_mipmaps(false)
-		if compress_s3tc:
-			_try_compress_s3tc_opaque(albedo_img)
+	if albedo_img != null and not albedo_img.is_empty() and not albedo_img.has_mipmaps():
+		albedo_img.generate_mipmaps(false)
 
 	var rough_img: Image = maps.get("roughness", null) as Image
 	if rough_img != null and not rough_img.is_empty() and not rough_img.has_mipmaps():
 		rough_img.generate_mipmaps(false)
 
 	var normal_img: Image = maps.get("normal", null) as Image
-	if normal_img != null and not normal_img.is_empty():
-		if not normal_img.has_mipmaps():
-			normal_img.generate_mipmaps(true)
-		if compress_s3tc:
-			_try_compress_s3tc_opaque(normal_img)
+	if normal_img != null and not normal_img.is_empty() and not normal_img.has_mipmaps():
+		normal_img.generate_mipmaps(true)
 
 	var metallic_img: Image = maps.get("metallic", null) as Image
 	if metallic_img != null and not metallic_img.is_empty() and not metallic_img.has_mipmaps():
@@ -1013,16 +1074,6 @@ static func _generate_maps_mipmaps(maps: Dictionary, compress_s3tc: bool = false
 	var orm_img: Image = maps.get("orm", null) as Image
 	if orm_img != null and not orm_img.is_empty() and not orm_img.has_mipmaps():
 		orm_img.generate_mipmaps(false)
-
-
-static func _try_compress_s3tc_opaque(img: Image) -> void:
-	if img == null or img.is_empty() or img.is_compressed():
-		return
-	var w: int = img.get_width()
-	var h: int = img.get_height()
-	if w < 4 or h < 4 or (w % 4) != 0 or (h % 4) != 0:
-		return
-	img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 
 
 static func _build_pbr_material(

@@ -97,6 +97,7 @@ var _hand_book_mesh_node: MeshInstance3D = null
 var _hand_postit_nodes: Array[MeshInstance3D] = []
 var _hand_page_edges_material: StandardMaterial3D = null
 var _material_factory: ProceduralMaterialFactory = null
+var _spine_label_atlas: SpineLabelAtlas = SpineLabelAtlas.new()
 var _media_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
 var _live_page_base_paper: Image = null
 var _live_page_material_cache: Dictionary = {}
@@ -181,7 +182,7 @@ func _ready() -> void:
 	_build_import_overlay()
 	_load_initial_catalog()
 	_material_factory.start_prewarm_library_assets(
-		512,
+		MATERIAL_TEX_SIZE,
 		MATERIAL_TEX_SIZE,
 		MATERIAL_TEX_SIZE
 	)
@@ -197,6 +198,8 @@ func _exit_tree() -> void:
 	_live_page_base_paper = null
 	if _media_loader != null:
 		_media_loader.clear_cache()
+	if _spine_label_atlas != null:
+		_spine_label_atlas.clear()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -467,7 +470,7 @@ func _update_temporal_events(delta: float) -> void:
 
 func _has_live_shelves() -> bool:
 	for shelf: ShelfBlock in _active_shelves:
-		if is_instance_valid(shelf):
+		if is_instance_valid(shelf) and not shelf.is_rising():
 			return true
 	return false
 
@@ -476,7 +479,7 @@ func _collect_nudge_candidates() -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	for shelf_index: int in range(_active_shelves.size()):
 		var shelf: ShelfBlock = _active_shelves[shelf_index]
-		if not is_instance_valid(shelf):
+		if not is_instance_valid(shelf) or shelf.is_rising():
 			continue
 		for candidate: Dictionary in shelf.get_nudge_candidates():
 			candidate["shelf_index"] = shelf_index
@@ -540,7 +543,7 @@ func _trigger_book_nudge_event() -> void:
 
 func _has_any_fall_candidate() -> bool:
 	for shelf: ShelfBlock in _active_shelves:
-		if is_instance_valid(shelf) and not shelf.get_fall_candidate_indices().is_empty():
+		if is_instance_valid(shelf) and not shelf.is_rising() and not shelf.get_fall_candidate_indices().is_empty():
 			return true
 	return false
 
@@ -548,7 +551,7 @@ func _has_any_fall_candidate() -> bool:
 func _trigger_book_fall_event() -> void:
 	var pool: Array[Dictionary] = []
 	for shelf: ShelfBlock in _active_shelves:
-		if not is_instance_valid(shelf):
+		if not is_instance_valid(shelf) or shelf.is_rising():
 			continue
 		var indices: Array[int] = shelf.get_fall_candidate_indices()
 		for idx: int in indices:
@@ -586,7 +589,7 @@ func _trigger_shelf_watcher_event() -> void:
 	var lowest_dot: float = 2.0
 
 	for shelf: ShelfBlock in _active_shelves:
-		if not is_instance_valid(shelf):
+		if not is_instance_valid(shelf) or shelf.is_rising():
 			continue
 		var shelf_mid: Vector3 = shelf.global_position + Vector3(0.0, shelf.get_watcher_peek_y(), 0.0)
 		var to_shelf: Vector3 = shelf_mid - cam_pos
@@ -1217,6 +1220,8 @@ func _load_initial_catalog() -> void:
 	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
 		_media_loader.clear_cache()
+	if _spine_label_atlas != null:
+		_spine_label_atlas.clear()
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_live_pages()
 	var result: CatalogLoadResult = _repository.load_default()
@@ -1378,6 +1383,8 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
 		_media_loader.clear_cache()
+	if _spine_label_atlas != null:
+		_spine_label_atlas.clear()
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_rebuild_active_view_after_mutation()
@@ -1423,11 +1430,7 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	if book_projection == null or book_projection.items.is_empty():
 		return
 
-	var start_global: Transform3D = shelf.global_transform
-	var book_node: StaticBody3D = shelf.get_book_node(book_index)
-	if book_node != null and is_instance_valid(book_node):
-		var book_mesh_node: MeshInstance3D = book_node.get_node_or_null("SpineMesh") as MeshInstance3D
-		start_global = book_mesh_node.global_transform if book_mesh_node != null else book_node.global_transform
+	var start_global: Transform3D = shelf.get_book_world_transform(book_index)
 
 	if _book_anim_state.has_active_book():
 		_cancel_book_interaction(true)
@@ -2148,6 +2151,7 @@ func _refresh_shelf_postit_tabs(shelf: ShelfBlock, context: Dictionary) -> void:
 		return
 	var postit_sources: Dictionary = context.get("postit_sources", {}) as Dictionary
 	var page_locators: Dictionary = context.get("page_locators", {}) as Dictionary
+	var tabs_by_index: Dictionary = {}
 	for book_idx: int in range(shelf.get_book_count()):
 		var tabs: Array[Dictionary] = []
 		var group: ShelfBookGroup = shelf.get_book_group(book_idx)
@@ -2160,7 +2164,8 @@ func _refresh_shelf_postit_tabs(shelf: ShelfBlock, context: Dictionary) -> void:
 					page_locators[source_key] as Array[String],
 					ShelfBlock.MAX_BOOK_POSTIT_TABS
 				)
-		shelf.refresh_book_postit_tabs(book_idx, tabs)
+		tabs_by_index[book_idx] = tabs
+	shelf.refresh_shelf_postit_tabs_batch(tabs_by_index)
 
 
 func _refresh_all_shelf_postit_tabs() -> void:
@@ -2209,45 +2214,85 @@ func _refresh_desk_postits(update_nodes: bool = true) -> Array[Dictionary]:
 
 
 func _pick_book_at(screen_pos: Vector2) -> Dictionary:
-	if _camera == null:
+	if _camera == null or _active_shelves.is_empty():
 		return {}
 	var world_3d: World3D = get_world_3d()
 	if world_3d == null:
 		return {}
 
 	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+
+	# 1. Livros caídos no chão podem ficar fora da ShelfHitbox.
+	var best_fallen_shelf: ShelfBlock = null
+	var best_fallen_index: int = -1
+	var best_fallen_dist: float = RAYCAST_MAX_DISTANCE + 1.0
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf) or shelf.is_rising():
+			continue
+		var fallen_hit: Dictionary = shelf.pick_fallen_book_world(
+			ray_origin,
+			ray_dir,
+			minf(RAYCAST_MAX_DISTANCE, best_fallen_dist)
+		)
+		if bool(fallen_hit.get("hit", false)):
+			var hit_dist: float = float(fallen_hit.get("distance", RAYCAST_MAX_DISTANCE + 1.0))
+			if hit_dist < best_fallen_dist:
+				best_fallen_dist = hit_dist
+				best_fallen_shelf = shelf
+				best_fallen_index = int(fallen_hit.get("item_index", -1))
+
+	# 2. Raycast de física apenas em COLLISION_LAYER_SHELF (oclusão correta entre estantes).
+	var ray_end: Vector3 = ray_origin + ray_dir * RAYCAST_MAX_DISTANCE
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
-	query.collision_mask = ShelfBlock.COLLISION_LAYER_BOOK
+	query.collision_mask = ShelfBlock.COLLISION_LAYER_SHELF
 
-	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
-	if hit.is_empty():
+	var shelf_hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
+	var hit_shelf: ShelfBlock = null
+	var shelf_hit_dist: float = RAYCAST_MAX_DISTANCE + 1.0
+	if not shelf_hit.is_empty():
+		var collider_variant: Variant = shelf_hit.get("collider", null)
+		if collider_variant is Node:
+			var parent_node: Node = (collider_variant as Node).get_parent()
+			if parent_node is ShelfBlock:
+				var candidate_shelf: ShelfBlock = parent_node as ShelfBlock
+				if is_instance_valid(candidate_shelf) and _active_shelves.has(candidate_shelf):
+					hit_shelf = candidate_shelf
+					var hit_pos: Vector3 = shelf_hit.get("position", ray_end) as Vector3
+					shelf_hit_dist = ray_origin.distance_to(hit_pos)
+
+	if best_fallen_shelf != null and best_fallen_dist <= shelf_hit_dist:
+		var fallen_group: ShelfBookGroup = best_fallen_shelf.get_book_group(best_fallen_index)
+		var fallen_item: ShelfItem = best_fallen_shelf.get_book_item(best_fallen_index)
+		if fallen_group != null and fallen_item != null:
+			return {
+				"shelf": best_fallen_shelf,
+				"item_index": best_fallen_index,
+				"item": fallen_item,
+				"group": fallen_group,
+			}
+
+	if hit_shelf == null:
 		return {}
 
-	var collider_variant: Variant = hit.get("collider", null)
-	if not (collider_variant is StaticBody3D):
-		return {}
-	var body: StaticBody3D = collider_variant as StaticBody3D
-	if not body.has_meta("shelf_block") or not body.has_meta("item_index"):
-		return {}
-
-	var shelf_variant: Variant = body.get_meta("shelf_block")
-	if not (shelf_variant is ShelfBlock):
-		return {}
-	var shelf: ShelfBlock = shelf_variant as ShelfBlock
-	if not is_instance_valid(shelf) or not _active_shelves.has(shelf):
+	var book_pick: Dictionary = hit_shelf.pick_book_world(
+		ray_origin,
+		ray_dir,
+		RAYCAST_MAX_DISTANCE
+	)
+	if not bool(book_pick.get("hit", false)):
 		return {}
 
-	var book_index: int = int(body.get_meta("item_index"))
-	var group: ShelfBookGroup = shelf.get_book_group(book_index)
-	var preview_item: ShelfItem = shelf.get_book_item(book_index)
+	var book_index: int = int(book_pick.get("item_index", -1))
+	var group: ShelfBookGroup = hit_shelf.get_book_group(book_index)
+	var preview_item: ShelfItem = hit_shelf.get_book_item(book_index)
 	if group == null or preview_item == null:
 		return {}
 
 	return {
-		"shelf": shelf,
+		"shelf": hit_shelf,
 		"item_index": book_index,
 		"item": preview_item,
 		"group": group,
@@ -2415,7 +2460,8 @@ func _spawn_next_shelf(token: int) -> void:
 	var projection: ShelfProjection = _shelf_cascade_projections[_shelf_cascade_next_index]
 	var slot: Transform3D = _shelf_cascade_slots[_shelf_cascade_next_index]
 	var shelf: ShelfBlock = ShelfBlock.new()
-	shelf.configure(projection, _material_factory)
+	shelf.set_spine_label_atlas(_spine_label_atlas)
+	shelf.configure(projection, _material_factory, _shelf_cascade_next_index + 1)
 	var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
 	shelf.transform = Transform3D(slot.basis, hidden_origin)
 	_shelves_root.add_child(shelf)

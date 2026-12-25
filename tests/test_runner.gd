@@ -91,6 +91,9 @@ func _initialize() -> void:
 	var lote21a_suite: TestLote21aRenderAndShelfCore = TestLote21aRenderAndShelfCore.new()
 	_run_suite("TestLote21aRenderAndShelfCore", lote21a_suite.get_tests())
 
+	var lote21b_suite: TestLote21bShelfBlockMultimesh = TestLote21bShelfBlockMultimesh.new()
+	_run_suite("TestLote21bShelfBlockMultimesh", lote21b_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

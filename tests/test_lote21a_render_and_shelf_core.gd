@@ -119,11 +119,17 @@ func test_shelf_book_lod_mesh_and_shelf_surface_alignment() -> bool:
 	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] as PackedColorArray
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array
+	var uv2_var: Variant = arrays[Mesh.ARRAY_TEX_UV2]
+	if not (uv2_var is PackedVector2Array) or (uv2_var as PackedVector2Array).size() != verts.size():
+		printerr("  [GL3.3] LOD de estante deveria expor ARRAY_TEX_UV2 com AO e máscara de superfície.")
+		return false
+	var uv2s: PackedVector2Array = uv2_var as PackedVector2Array
 
 	var cover_verts: int = 0
 	var page_verts: int = 0
 	var spine_verts: int = 0
 	var bad_spine_mask: int = 0
+	var bad_uv2_mask: int = 0
 	var min_ao: float = 1.0
 	var max_ao: float = 0.0
 	var saw_top_v0: bool = false
@@ -134,6 +140,10 @@ func test_shelf_book_lod_mesh_and_shelf_surface_alignment() -> bool:
 		var n: Vector3 = norms[i]
 		var c: Color = colors[i]
 		var uv: Vector2 = uvs[i]
+		var uv2: Vector2 = uv2s[i]
+		var expected_mask: float = 2.0 if c.g > 0.5 else (1.0 if c.b > 0.5 else 0.0)
+		if absf(uv2.x - c.r) > 0.005 or absf(uv2.y - expected_mask) > 0.005:
+			bad_uv2_mask += 1
 		min_ao = minf(min_ao, c.r)
 		max_ao = maxf(max_ao, c.r)
 		if c.g > 0.5:
@@ -152,8 +162,8 @@ func test_shelf_book_lod_mesh_and_shelf_surface_alignment() -> bool:
 				if absf(uv.y - 1.0) < 0.01 and v.y < 0.0:
 					saw_bot_v1 = true
 
-	if cover_verts == 0 or page_verts == 0 or spine_verts == 0 or bad_spine_mask > 0:
-		printerr("  Máscaras COLOR.g/b inválidas (cover=%d page=%d spine=%d bad=%d)." % [cover_verts, page_verts, spine_verts, bad_spine_mask])
+	if cover_verts == 0 or page_verts == 0 or spine_verts == 0 or bad_spine_mask > 0 or bad_uv2_mask > 0:
+		printerr("  Máscaras COLOR/UV2 inválidas (cover=%d page=%d spine=%d bad=%d bad_uv2=%d)." % [cover_verts, page_verts, spine_verts, bad_spine_mask, bad_uv2_mask])
 		return false
 	if min_ao >= 0.60 or max_ao <= 0.90:
 		printerr("  AO insuficiente no LOD: %.3f..%.3f." % [min_ao, max_ao])
@@ -266,10 +276,42 @@ func test_material_factory_planar_floor_mipmaps_sdf_and_multimesh() -> bool:
 	# OPT-02 + FEAT-01: MultiMesh materiais + pack_shelf_book_custom_data
 	var atlas: SpineLabelAtlas = SpineLabelAtlas.new()
 	atlas.allocate_tile("k1", "Sonhos", "leather", SpineLabelAtlas.BADGE_HAS_PROGRESS)
+	var mm_books_no_atlas: ShaderMaterial = factory.get_shelf_books_multimesh_material(null, 32)
 	var mm_books: ShaderMaterial = factory.get_shelf_books_multimesh_material(atlas.get_atlas_texture(), 32)
 	var mm_books_2: ShaderMaterial = factory.get_shelf_books_multimesh_material(atlas.get_atlas_texture(), 32)
-	if mm_books == null or mm_books != mm_books_2:
+	if mm_books == null or mm_books != mm_books_no_atlas or mm_books != mm_books_2:
 		printerr("  [OPT-02] cache de get_shelf_books_multimesh_material falhou.")
+		factory.clear_cache()
+		return false
+	if not bool(mm_books.get_shader_parameter("has_spine_atlas")) or mm_books.get_shader_parameter("spine_atlas") != atlas.get_atlas_texture():
+		printerr("  cache hit de get_shelf_books_multimesh_material não atualizou spine_atlas/has_spine_atlas.")
+		factory.clear_cache()
+		return false
+	if not mm_books.shader.code.contains("filter_linear_mipmap") or not mm_books.shader.code.contains("0.022"):
+		printerr("  shader MultiMesh deveria usar filter_linear_mipmap e micro-emissão 0.022 no rótulo.")
+		factory.clear_cache()
+		return false
+	if mm_books.get_shader_parameter("atlas_grid_size") != Vector2(32.0, 4.0):
+		printerr("  atlas_grid_size esperado (32, 4), obtido %s." % str(mm_books.get_shader_parameter("atlas_grid_size")))
+		factory.clear_cache()
+		return false
+	if not mm_books.shader.code.contains("UV2.x") or not mm_books.shader.code.contains("UV2.y") or mm_books.shader.code.contains("COLOR."):
+		printerr("  [GL3.3] shader MultiMesh deve ler AO e máscaras de UV2 (COLOR chega zerado em OpenGL 3.3 MultiMesh).")
+		factory.clear_cache()
+		return false
+
+	var neutral_l1: StandardMaterial3D = factory.get_neutral_book_cover_material("leather", 32)
+	var neutral_l2: StandardMaterial3D = factory.get_neutral_book_cover_material("leather", 32)
+	if neutral_l1 == null or neutral_l1 != neutral_l2:
+		printerr("  cache de get_neutral_book_cover_material falhou.")
+		factory.clear_cache()
+		return false
+	if neutral_l1.albedo_texture == null or neutral_l1.roughness_texture == null or neutral_l1.normal_texture == null or neutral_l1.metallic_texture == null:
+		printerr("  get_neutral_book_cover_material('leather') sem texturas PBR obrigatórias.")
+		factory.clear_cache()
+		return false
+	if not (neutral_l1.albedo_texture.has_mipmaps() or neutral_l1.albedo_texture.get_image().has_mipmaps()):
+		printerr("  get_neutral_book_cover_material('leather') sem mipmaps na albedo_texture.")
 		factory.clear_cache()
 		return false
 	var alb_arr: Variant = mm_books.get_shader_parameter("albedo_array")
@@ -309,13 +351,13 @@ func test_material_factory_planar_floor_mipmaps_sdf_and_multimesh() -> bool:
 
 func test_spine_label_atlas_allocation_ptbr_and_lazy_upload() -> bool:
 	var atlas: SpineLabelAtlas = SpineLabelAtlas.new()
-	if atlas.get_grid_size() != Vector2i(32, 8):
-		printerr("  Grid esperado 32x8, obtido %s." % str(atlas.get_grid_size()))
+	if atlas.get_grid_size() != Vector2i(32, 4):
+		printerr("  Grid esperado 32x4, obtido %s." % str(atlas.get_grid_size()))
 		return false
 
 	var img: Image = atlas.get_atlas_image()
-	if img == null or img.get_width() != 1024 or img.get_height() != 1024 or img.get_format() != Image.FORMAT_RGBA8:
-		printerr("  Atlas deve ser 1024x1024 FORMAT_RGBA8.")
+	if img == null or img.get_width() != 2048 or img.get_height() != 1024 or img.get_format() != Image.FORMAT_RGBA8:
+		printerr("  Atlas deve ser 2048x1024 FORMAT_RGBA8.")
 		return false
 
 	var tile_a: Vector2i = atlas.allocate_tile("book_a", "Documentação de Sonhos", "leather", SpineLabelAtlas.BADGE_HAS_PROGRESS | SpineLabelAtlas.BADGE_IS_FAVORITE)
@@ -328,6 +370,9 @@ func test_spine_label_atlas_allocation_ptbr_and_lazy_upload() -> bool:
 	if tex_1 == null or atlas.is_dirty() or atlas.get_upload_count() != 1:
 		printerr("  Upload inicial lazy falhou (dirty=%s uploads=%d)." % [str(atlas.is_dirty()), atlas.get_upload_count()])
 		return false
+	if not (tex_1.has_mipmaps() or atlas.get_atlas_image().has_mipmaps()):
+		printerr("  SpineLabelAtlas deveria gerar mipmaps antes de subir ImageTexture.")
+		return false
 
 	# Realocar com mesma assinatura não suja nem reenvia GPU
 	var tile_a_again: Vector2i = atlas.allocate_tile("book_a", "Documentação de Sonhos", "leather", SpineLabelAtlas.BADGE_HAS_PROGRESS | SpineLabelAtlas.BADGE_IS_FAVORITE)
@@ -336,34 +381,79 @@ func test_spine_label_atlas_allocation_ptbr_and_lazy_upload() -> bool:
 		printerr("  Cache determinístico do atlas não evitou re-upload.")
 		return false
 
-	# Verifica pixels não vazios no tile A e tile B
-	var non_empty_a: int = 0
-	var non_empty_b: int = 0
-	for y: int in range(SpineLabelAtlas.TILE_HEIGHT):
-		for x: int in range(SpineLabelAtlas.TILE_WIDTH):
-			if img.get_pixel(tile_a.x * 32 + x, tile_a.y * 128 + y).a > 0.1:
-				non_empty_a += 1
-			if img.get_pixel(tile_b.x * 32 + x, tile_b.y * 128 + y).a > 0.1:
-				non_empty_b += 1
-	if non_empty_a < 40 or non_empty_b < 500:
-		printerr("  Tiles do atlas com conteúdo insuficiente (a=%d b=%d)." % [non_empty_a, non_empty_b])
+	# Verifica fundo transparente nas margens, filetes minimalistas e tipografia centralizada nos dois estilos
+	var ox_a: int = tile_a.x * SpineLabelAtlas.TILE_WIDTH
+	var oy_a: int = tile_a.y * SpineLabelAtlas.TILE_HEIGHT
+	var ox_b: int = tile_b.x * SpineLabelAtlas.TILE_WIDTH
+	var oy_b: int = tile_b.y * SpineLabelAtlas.TILE_HEIGHT
+
+	for y: int in range(SpineLabelAtlas.TITLE_TOP_Y, SpineLabelAtlas.TITLE_BOTTOM_Y + 1):
+		for mx: int in range(2, 8):
+			if img.get_pixel(ox_a + mx, oy_a + y).a > 0.01 or img.get_pixel(ox_a + (SpineLabelAtlas.TILE_WIDTH - 1 - mx), oy_a + y).a > 0.01:
+				printerr("  Tile leather não manteve margens laterais transparentes (x=%d y=%d)." % [mx, y])
+				return false
+			if img.get_pixel(ox_b + mx, oy_b + y).a > 0.01 or img.get_pixel(ox_b + (SpineLabelAtlas.TILE_WIDTH - 1 - mx), oy_b + y).a > 0.01:
+				printerr("  Tile linen não manteve margens laterais transparentes (x=%d y=%d)." % [mx, y])
+				return false
+
+	for fy: int in [22, 26, 229, 233]:
+		var px_f: Color = img.get_pixel(ox_a + 32, oy_a + fy)
+		if px_f.a < 0.5 or px_f.r < 0.70 or px_f.g < 0.60:
+			printerr("  Tile leather sem filete dourado em y=%d (%s)." % [fy, str(px_f)])
+			return false
+	for fy_b: int in [26, 229]:
+		var px_fb: Color = img.get_pixel(ox_b + 32, oy_b + fy_b)
+		if px_fb.a < 0.3 or px_fb.r < 0.70:
+			printerr("  Tile linen sem linha creme sutil em y=%d (%s)." % [fy_b, str(px_fb)])
+			return false
+	if img.get_pixel(ox_b + 32, oy_b + 22).a > 0.01:
+		printerr("  Tile linen não deveria ter filete duplo em y=22.")
 		return false
 
-	# Alterar título força dirty e novo upload
-	atlas.allocate_tile("book_a", "Novo Título", "leather", SpineLabelAtlas.BADGE_NONE)
+	var gold_pixels_a: int = 0
+	var cream_pixels_b: int = 0
+	var min_ink_x_a: int = SpineLabelAtlas.TILE_WIDTH
+	var max_ink_x_a: int = -1
+	var min_ink_x_b: int = SpineLabelAtlas.TILE_WIDTH
+	var max_ink_x_b: int = -1
+
+	for y: int in range(SpineLabelAtlas.TITLE_TOP_Y, SpineLabelAtlas.TITLE_BOTTOM_Y + 1):
+		for x: int in range(SpineLabelAtlas.TILE_WIDTH):
+			var ca: Color = img.get_pixel(ox_a + x, oy_a + y)
+			if ca.a > 0.35 and ca.r > 0.75 and ca.g > 0.62 and ca.b < 0.60:
+				gold_pixels_a += 1
+				min_ink_x_a = mini(min_ink_x_a, x)
+				max_ink_x_a = maxi(max_ink_x_a, x)
+			var cb: Color = img.get_pixel(ox_b + x, oy_b + y)
+			if cb.a > 0.35 and cb.r > 0.75 and cb.g > 0.70 and cb.b > 0.62:
+				cream_pixels_b += 1
+				min_ink_x_b = mini(min_ink_x_b, x)
+				max_ink_x_b = maxi(max_ink_x_b, x)
+
+	var ink_span_x_a: int = (max_ink_x_a - min_ink_x_a + 1) if max_ink_x_a >= min_ink_x_a else 0
+	var ink_span_x_b: int = (max_ink_x_b - min_ink_x_b + 1) if max_ink_x_b >= min_ink_x_b else 0
+	if gold_pixels_a < 40 or ink_span_x_a < 6 or ink_span_x_a > 26:
+		printerr("  Tile de couro com tipografia fora da faixa (gold=%d span_x=%d)." % [gold_pixels_a, ink_span_x_a])
+		return false
+	if cream_pixels_b < 40 or ink_span_x_b < 6 or ink_span_x_b > 26:
+		printerr("  Tile de linho com tipografia fora da faixa (cream=%d span_x=%d)." % [cream_pixels_b, ink_span_x_b])
+		return false
+
+	# Alterar acentos PT-BR na assinatura deve marcar dirty = true
+	atlas.allocate_tile("book_a", "Documentacao de Sonhos", "leather", SpineLabelAtlas.BADGE_HAS_PROGRESS | SpineLabelAtlas.BADGE_IS_FAVORITE)
 	if not atlas.is_dirty():
-		printerr("  Alterar assinatura deveria marcar dirty = true.")
+		printerr("  Alterar acentuação PT-BR deveria marcar dirty = true.")
 		return false
 	atlas.get_atlas_texture()
 	if atlas.get_upload_count() != 2:
 		printerr("  Esperado upload_count == 2 após alteração, obtido %d." % atlas.get_upload_count())
 		return false
 
-	# Teste de reciclagem acima de 256 slots
-	for i: int in range(260):
+	# Teste de reciclagem acima de 128 slots
+	for i: int in range(132):
 		atlas.allocate_tile("rec_%d" % i, "Livro %d" % i, "matte_board", 0)
 	var overflow_tile: Vector2i = atlas.allocate_tile("rec_overflow", "Extra", "linen", 0)
-	if overflow_tile.x < 0 or overflow_tile.x >= 32 or overflow_tile.y < 0 or overflow_tile.y >= 8:
+	if overflow_tile.x < 0 or overflow_tile.x >= 32 or overflow_tile.y < 0 or overflow_tile.y >= 4:
 		printerr("  Reciclagem gerou coordenadas fora da grade: %s." % str(overflow_tile))
 		return false
 
