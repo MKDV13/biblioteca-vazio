@@ -371,7 +371,7 @@ func test_book_cover_gold_fillets_determinism_roughness_contrast_and_prewarm() -
 			rough_samples.append(rv)
 			if rv < 0.32:
 				fillet_low_rough_count += 1
-			if mv >= 0.50:
+			if mv >= 0.24:
 				metal_high_count += 1
 			elif mv <= 0.02:
 				metal_zero_count += 1

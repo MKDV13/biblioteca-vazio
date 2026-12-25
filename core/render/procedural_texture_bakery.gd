@@ -495,7 +495,7 @@ static func bake_book_cover_maps(
 	var inv_size: float = 1.0 / float(safe_size)
 	var thread_cycles: float = float(clampi(safe_size / 4, 8, 56))
 	var cell_px: int = maxi(1, safe_size / 32)
-	var aged_gold: Color = Color(0.36, 0.28, 0.14, 1.0)
+	var aged_gold: Color = Color(0.78, 0.62, 0.30, 1.0)
 
 	for y: int in range(safe_size):
 		var v: float = (float(y) + 0.5) * inv_size
@@ -553,19 +553,19 @@ static func bake_book_cover_maps(
 			if has_gold_fillets:
 				var fillet_mask: float = _sample_gold_fillet_mask(u, v, safe_size, is_leather, seed_val)
 				if fillet_mask > 0.001:
-					var patina: float = lerpf(0.86, 1.04, n_macro * 0.7 + n_micro * 0.3)
+					var patina: float = lerpf(0.88, 1.05, n_macro * 0.7 + n_micro * 0.3)
 					var gold_col: Color = Color(
 						clampf(aged_gold.r * patina, 0.0, 1.0),
 						clampf(aged_gold.g * patina, 0.0, 1.0),
 						clampf(aged_gold.b * patina, 0.0, 1.0),
 						1.0
 					)
-					final_col = final_col.lerp(gold_col, fillet_mask * 0.34)
-					var gold_rough: float = lerpf(0.26, 0.34, 1.0 - n_macro)
+					final_col = final_col.lerp(gold_col, fillet_mask * 0.72)
+					var gold_rough: float = lerpf(0.22, 0.28, 1.0 - n_macro)
 					rough_val = lerpf(rough_val, gold_rough, fillet_mask)
 					# Micro-relevo gravado (debossing sutil) ao longo dos filetes
-					height_val = clampf(height_val - fillet_mask * 0.14, 0.0, 1.0)
-				var metal_val: float = clampf(fillet_mask * 0.56, 0.0, 0.56)
+					height_val = clampf(height_val - fillet_mask * 0.16, 0.0, 1.0)
+				var metal_val: float = clampf(fillet_mask * 0.28, 0.0, 0.32)
 				_write_gray_rgba8(metallic_bytes, idx, metal_val)
 
 			heights[idx] = height_val
@@ -595,11 +595,11 @@ static func _sample_gold_fillet_mask(
 	seed_val: int
 ) -> float:
 	var inv_size: float = 1.0 / float(tex_size)
-	var line_half: float = maxf(0.0045, 1.15 * inv_size)
-	var inner_half: float = maxf(0.0038, 1.0 * inv_size)
-	var band_a: float = 0.075 + float(posmod(seed_val, 5) - 2) * 0.005
+	var line_half: float = maxf(0.0085, 1.9 * inv_size)
+	var inner_half: float = maxf(0.0060, 1.4 * inv_size)
+	var band_a: float = 0.115 + float(posmod(seed_val, 5) - 2) * 0.006
 	var band_b: float = 1.0 - band_a
-	var sub_off: float = 0.024
+	var sub_off: float = 0.032
 	var side_margin: float = 0.085
 
 	var dv_top: float = absf(v - band_a)
@@ -610,7 +610,7 @@ static func _sample_gold_fillet_mask(
 	)
 
 	if not is_leather:
-		var thin_half: float = maxf(0.0040, 1.05 * inv_size)
+		var thin_half: float = maxf(0.0070, 1.6 * inv_size)
 		var h_linen: float = maxf(
 			1.0 - smoothstep(thin_half * 0.45, thin_half, dv_top),
 			1.0 - smoothstep(thin_half * 0.45, thin_half, dv_bot)
