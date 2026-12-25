@@ -100,6 +100,9 @@ func _initialize() -> void:
 	var lote23_suite: TestLote23AudioMoodsMicrophysics = TestLote23AudioMoodsMicrophysics.new()
 	_run_suite("TestLote23AudioMoodsMicrophysics", lote23_suite.get_tests())
 
+	var lote24_suite: TestLote24ReaderManagerImport = TestLote24ReaderManagerImport.new()
+	_run_suite("TestLote24ReaderManagerImport", lote24_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

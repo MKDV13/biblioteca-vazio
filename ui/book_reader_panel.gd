@@ -15,12 +15,23 @@ signal postit_edit_requested(postit_id: String, note: String, raw_tags: Array, c
 signal postit_delete_requested(postit_id: String)
 signal page_changed(item_index: int)
 
-var _media_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
-var _projection: ShelfProjection = null
-var _snapshot: CatalogSnapshot = null
-var _current_item_index: int = -1
-var _current_texture: ImageTexture = null
-var _current_pdf_showing_image: bool = false
+const THEME_PAPER: String = "paper"
+const THEME_SEPIA: String = "sepia"
+const THEME_HIGH_CONTRAST: String = "high_contrast"
+const THEME_IDS: Array[String] = [THEME_PAPER, THEME_SEPIA, THEME_HIGH_CONTRAST]
+const THEME_LABELS: Dictionary = {
+	THEME_PAPER: "Papel",
+	THEME_SEPIA: "Sépia",
+	THEME_HIGH_CONTRAST: "Alto Contraste",
+}
+
+const MIN_FONT_SIZE: int = 13
+const MAX_FONT_SIZE: int = 24
+const DEFAULT_FONT_SIZE: int = 16
+const MIN_COLUMN_WIDTH: int = 560
+const MAX_COLUMN_WIDTH: int = 980
+const DEFAULT_COLUMN_WIDTH: int = 740
+const COLUMN_WIDTH_STEP: int = 60
 
 const ZOOM_MIN: float = 0.25
 const ZOOM_MAX: float = 3.0
@@ -35,7 +46,7 @@ const CARD_SWATCH_SIZE: Vector2 = Vector2(30.0, 30.0)
 const DRAG_THRESHOLD_PX: float = 5.0
 const CLICK_THRESHOLD_PX: float = 5.0
 const NOTE_PREVIEW_MAX_CHARS: int = 16
-const SELECTION_COLOR: Color = Color(0.20, 0.58, 1.0, 1.0)
+const SELECTION_COLOR: Color = Color(0.84, 0.56, 0.20, 1.0)
 const COLOR_LABELS: Dictionary = {
 	"yellow": "Amarelo",
 	"pink": "Rosa",
@@ -44,12 +55,103 @@ const COLOR_LABELS: Dictionary = {
 	"white": "Branco",
 }
 
+const THEME_PALETTES: Dictionary = {
+	THEME_PAPER: {
+		"backdrop": Color(0.035, 0.028, 0.022, 0.88),
+		"panel_bg": Color(0.125, 0.105, 0.088, 0.98),
+		"panel_border": Color(0.45, 0.36, 0.26, 1.0),
+		"stage_bg": Color(0.955, 0.928, 0.878, 1.0),
+		"stage_border": Color(0.68, 0.58, 0.45, 1.0),
+		"text_color": Color(0.15, 0.12, 0.09, 1.0),
+		"ui_text": Color(0.93, 0.88, 0.80, 1.0),
+		"ui_muted": Color(0.72, 0.65, 0.55, 1.0),
+		"notice_color": Color(0.93, 0.82, 0.60, 1.0),
+		"tree_bg": Color(0.090, 0.076, 0.064, 1.0),
+		"tree_border": Color(0.32, 0.26, 0.20, 1.0),
+		"tree_text": Color(0.88, 0.83, 0.75, 1.0),
+		"tree_selected": Color(1.0, 0.91, 0.72, 1.0),
+		"card_bg": Color(0.160, 0.135, 0.112, 1.0),
+		"card_border": Color(0.42, 0.34, 0.25, 1.0),
+		"input_bg": Color(0.20, 0.17, 0.14, 1.0),
+		"input_border": Color(0.55, 0.45, 0.34, 1.0),
+		"list_bg": Color(0.095, 0.080, 0.068, 1.0),
+		"fallback_bg": Color(0.94, 0.90, 0.82, 1.0),
+		"fallback_border": Color(0.62, 0.44, 0.26, 0.95),
+		"fallback_text": Color(0.20, 0.14, 0.09, 1.0),
+	},
+	THEME_SEPIA: {
+		"backdrop": Color(0.032, 0.024, 0.016, 0.90),
+		"panel_bg": Color(0.145, 0.112, 0.082, 0.98),
+		"panel_border": Color(0.52, 0.39, 0.25, 1.0),
+		"stage_bg": Color(0.910, 0.845, 0.735, 1.0),
+		"stage_border": Color(0.58, 0.44, 0.29, 1.0),
+		"text_color": Color(0.21, 0.14, 0.08, 1.0),
+		"ui_text": Color(0.95, 0.88, 0.76, 1.0),
+		"ui_muted": Color(0.75, 0.65, 0.50, 1.0),
+		"notice_color": Color(0.96, 0.83, 0.55, 1.0),
+		"tree_bg": Color(0.105, 0.082, 0.060, 1.0),
+		"tree_border": Color(0.36, 0.27, 0.19, 1.0),
+		"tree_text": Color(0.90, 0.83, 0.72, 1.0),
+		"tree_selected": Color(1.0, 0.90, 0.66, 1.0),
+		"card_bg": Color(0.180, 0.142, 0.105, 1.0),
+		"card_border": Color(0.48, 0.36, 0.24, 1.0),
+		"input_bg": Color(0.22, 0.175, 0.130, 1.0),
+		"input_border": Color(0.60, 0.46, 0.31, 1.0),
+		"list_bg": Color(0.112, 0.088, 0.064, 1.0),
+		"fallback_bg": Color(0.89, 0.82, 0.70, 1.0),
+		"fallback_border": Color(0.56, 0.38, 0.20, 0.95),
+		"fallback_text": Color(0.24, 0.16, 0.09, 1.0),
+	},
+	THEME_HIGH_CONTRAST: {
+		"backdrop": Color(0.0, 0.0, 0.0, 0.94),
+		"panel_bg": Color(0.04, 0.045, 0.055, 0.99),
+		"panel_border": Color(0.92, 0.88, 0.76, 1.0),
+		"stage_bg": Color(0.03, 0.035, 0.045, 1.0),
+		"stage_border": Color(0.88, 0.84, 0.72, 1.0),
+		"text_color": Color(0.98, 0.97, 0.93, 1.0),
+		"ui_text": Color(0.98, 0.97, 0.93, 1.0),
+		"ui_muted": Color(0.82, 0.80, 0.74, 1.0),
+		"notice_color": Color(1.0, 0.92, 0.45, 1.0),
+		"tree_bg": Color(0.02, 0.025, 0.032, 1.0),
+		"tree_border": Color(0.78, 0.76, 0.68, 1.0),
+		"tree_text": Color(0.96, 0.95, 0.90, 1.0),
+		"tree_selected": Color(1.0, 0.92, 0.38, 1.0),
+		"card_bg": Color(0.06, 0.068, 0.082, 1.0),
+		"card_border": Color(0.85, 0.82, 0.72, 1.0),
+		"input_bg": Color(0.02, 0.025, 0.035, 1.0),
+		"input_border": Color(0.92, 0.88, 0.76, 1.0),
+		"list_bg": Color(0.025, 0.03, 0.04, 1.0),
+		"fallback_bg": Color(0.05, 0.05, 0.06, 1.0),
+		"fallback_border": Color(1.0, 0.82, 0.32, 1.0),
+		"fallback_text": Color(0.98, 0.97, 0.92, 1.0),
+	},
+}
+
+var _media_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+var _projection: ShelfProjection = null
+var _snapshot: CatalogSnapshot = null
+var _current_item_index: int = -1
+var _current_texture: ImageTexture = null
+var _current_pdf_showing_image: bool = false
+
+var _reading_theme: String = THEME_PAPER
+var _font_size_px: int = DEFAULT_FONT_SIZE
+var _column_width_px: int = DEFAULT_COLUMN_WIDTH
+var _postit_scope_all_book: bool = false
+
 var _fit_mode: int = FIT_PAGE
 var _zoom: float = 1.0
 var _focus_mode: bool = false
 var _panning: bool = false
 var _pan_travel: float = 0.0
+
+var _backdrop: ColorRect = null
+var _main_panel: PanelContainer = null
+var _stage_panel: PanelContainer = null
 var _image_scroll: ScrollContainer = null
+var _text_stage: Control = null
+var _text_scroll: ScrollContainer = null
+var _text_column_margin: MarginContainer = null
 var _zoom_box: HBoxContainer = null
 var _zoom_label: Label = null
 var _focus_button: Button = null
@@ -57,7 +159,14 @@ var _left_col: VBoxContainer = null
 var _right_scroll: ScrollContainer = null
 
 var _header_title_label: Label = null
+var _theme_selector: OptionButton = null
+var _syncing_theme_selector: bool = false
+var _font_size_label: Label = null
+var _column_width_label: Label = null
+var _export_md_button: Button = null
+var _export_dialog: FileDialog = null
 var _close_button: Button = null
+var _left_title_label: Label = null
 var _chapter_tree: Tree = null
 var _tree_leaf_by_index: Dictionary = {}
 var _syncing_tree: bool = false
@@ -76,6 +185,7 @@ var _next_button: Button = null
 var _postit_layer: Control = null
 var _postit_nodes: Dictionary = {}
 var _page_postits: Array[AnchorRecord] = []
+var _displayed_postit_entries: Array[Dictionary] = []
 var _selected_postit_id: String = ""
 var _card_loaded_id: String = ""
 var _card_color: String = PostitQuery.DEFAULT_COLOR
@@ -91,23 +201,55 @@ var _ghost: Panel = null
 var _note_drag_id: String = ""
 var _note_drag_moved: bool = false
 var _note_drag_uv: Vector2 = Vector2.ZERO
+var _note_drag_origin_uv: Vector2 = Vector2.ZERO
 var _note_grab_offset: Vector2 = Vector2.ZERO
 var _note_press_global: Vector2 = Vector2.ZERO
 var _text_press_global: Vector2 = Vector2.ZERO
 
+var _tray_title_label: Label = null
+var _tray_hint_label: Label = null
+var _scope_page_button: Button = null
+var _scope_book_button: Button = null
+var _list_title_label: Label = null
 var _postit_list: ItemList = null
 var _postit_empty_label: Label = null
 var _card_panel: PanelContainer = null
+var _card_title_label: Label = null
+var _note_lbl: Label = null
+var _tags_lbl: Label = null
 var _tags_input: LineEdit = null
 var _note_input: TextEdit = null
 var _feedback_label: Label = null
+
+# Controle de carga assíncrona via WorkerThreadPool (apenas CPU/IO fora da main thread)
+var _media_load_mutex: Mutex = Mutex.new()
+var _media_load_generation: int = 0
+var _media_load_shutdown: bool = false
+var _pending_media_tasks: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	set_process(false)
 	_build_ui()
+
+
+func _process(_delta: float) -> void:
+	if not _pending_media_tasks.is_empty():
+		poll_async_media_load()
+	if _pending_media_tasks.is_empty():
+		set_process(false)
+
+
+func _exit_tree() -> void:
+	_shutdown_media_workers()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_shutdown_media_workers()
 
 
 func get_media_loader() -> OnDemandMediaLoader:
@@ -120,18 +262,201 @@ func set_media_loader(loader: OnDemandMediaLoader) -> void:
 	_media_loader = loader if loader != null else OnDemandMediaLoader.new()
 
 
+func set_reading_theme(theme_id: String) -> void:
+	_reading_theme = _normalize_theme_id(theme_id)
+	_sync_theme_selector()
+	_apply_reading_theme()
+
+
+func get_reading_theme() -> String:
+	return _reading_theme
+
+
+func set_font_size(size_px: int) -> void:
+	_font_size_px = clampi(size_px, MIN_FONT_SIZE, MAX_FONT_SIZE)
+	_apply_typography_settings()
+	_layout_postit_notes()
+
+
+func get_font_size() -> int:
+	return _font_size_px
+
+
+func set_column_width(width_px: int) -> void:
+	_column_width_px = clampi(width_px, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+	_update_text_column_layout()
+	_layout_postit_notes()
+
+
+func get_column_width() -> int:
+	return _column_width_px
+
+
+func set_postit_scope_all_book(all_book: bool) -> void:
+	_postit_scope_all_book = all_book
+	_update_scope_buttons()
+	_refresh_postit_list()
+
+
+func is_postit_scope_all_book() -> bool:
+	return _postit_scope_all_book
+
+
+func get_postit_list_count() -> int:
+	return _displayed_postit_entries.size()
+
+
+func activate_postit_list_index(index: int) -> void:
+	_on_postit_list_selected(index)
+
+
+func is_focus_mode() -> bool:
+	return _focus_mode
+
+
+func get_armed_color() -> String:
+	return _armed_color
+
+
+func get_current_item_index() -> int:
+	return _current_item_index
+
+
+func set_text_scroll_vertical(scroll_y: float) -> void:
+	if _text_scroll == null:
+		return
+	var content_h: float = _compute_text_content_height()
+	var view_h: float = _text_stage.size.y if (_text_stage != null and _text_stage.size.y > 0.0) else 400.0
+	var max_scroll: float = maxf(content_h - view_h, 0.0)
+	var target_y: float = clampf(scroll_y, 0.0, max_scroll)
+	var vbar: VScrollBar = _text_scroll.get_v_scroll_bar()
+	if vbar != null:
+		if vbar.max_value < content_h:
+			vbar.max_value = content_h
+		if vbar.page <= 0.0 or vbar.page > content_h:
+			vbar.page = minf(view_h, content_h)
+		vbar.value = target_y
+	_text_scroll.scroll_vertical = int(round(target_y))
+	_layout_postit_notes()
+
+
+func get_text_scroll_vertical() -> float:
+	return _get_text_scroll_offset()
+
+
+func get_postit_node_position(postit_id: String) -> Vector2:
+	if not _postit_nodes.has(postit_id):
+		return Vector2.ZERO
+	var note: Panel = _postit_nodes[postit_id] as Panel
+	return note.position if is_instance_valid(note) else Vector2.ZERO
+
+
+func export_current_postits_to_markdown(target_path: String) -> Dictionary:
+	var clean_path: String = target_path.strip_edges()
+	if clean_path.is_empty():
+		show_feedback("Informe um caminho válido para exportar .md.", true)
+		return {"ok": false, "error": "EMPTY_PATH", "path": "", "source_id": ""}
+	if _snapshot == null:
+		show_feedback("Catálogo não carregado para exportação.", true)
+		return {"ok": false, "error": "NULL_SNAPSHOT", "path": clean_path, "source_id": ""}
+
+	var item: ShelfItem = _get_current_item()
+	if item == null or item.source_id.strip_edges().is_empty():
+		show_feedback("Nenhum volume aberto para exportar post-its.", true)
+		return {"ok": false, "error": "NO_ACTIVE_SOURCE", "path": clean_path, "source_id": ""}
+
+	var export_err: int = MarkdownExporter.export_source_postits_to_file(
+		_snapshot,
+		item.source_id,
+		clean_path,
+		COLOR_LABELS
+	)
+	if export_err != OK:
+		var err_msg: String = "Falha ao exportar .md (%s, código %d)." % [clean_path, export_err]
+		show_feedback(err_msg, true)
+		return {"ok": false, "error": "EXPORT_FAILED_%d" % export_err, "path": clean_path, "source_id": item.source_id}
+
+	show_feedback("Post-its exportados para %s" % clean_path, false)
+	return {"ok": true, "error": "", "path": clean_path, "source_id": item.source_id}
+
+
+func poll_async_media_load() -> bool:
+	if _pending_media_tasks.is_empty():
+		return false
+
+	var current_gen: int = _get_media_load_generation()
+	var remaining: Array[Dictionary] = []
+	var applied_any: bool = false
+
+	for entry: Dictionary in _pending_media_tasks:
+		var task_id: int = int(entry.get("task_id", -1))
+		if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
+			WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: Dictionary = entry["job"] as Dictionary
+			var job_gen: int = int(job.get("generation", -1))
+			if visible and job_gen == current_gen and bool(job.get("done", false)):
+				var res: MediaLoadResult = job.get("result", null) as MediaLoadResult
+				var item: ShelfItem = job.get("item", null) as ShelfItem
+				if res != null and item != null:
+					_apply_loaded_media_result(item, res, _is_pdf_page_item(item))
+					_refresh_postit_overlay()
+					applied_any = true
+		elif task_id >= 0:
+			remaining.append(entry)
+
+	_pending_media_tasks = remaining
+	return applied_any
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
-	if not key_event.pressed or key_event.echo or key_event.keycode != KEY_ESCAPE:
+	if not key_event.pressed or key_event.echo:
 		return
-	if _armed_color.is_empty() and _tray_drag_color.is_empty() and _note_drag_id.is_empty():
+
+	if key_event.keycode == KEY_ESCAPE:
+		if _has_active_postit_interaction():
+			_cancel_active_postit_interaction()
+			_mark_input_handled()
+			return
+		close_reader()
+		_mark_input_handled()
 		return
-	_cancel_tray_drag()
-	_note_drag_id = ""
-	_set_armed_color("")
-	get_viewport().set_input_as_handled()
+
+	if _is_text_input_focused():
+		return
+
+	match key_event.keycode:
+		KEY_PAGEUP, KEY_LEFT:
+			_on_prev_pressed()
+			_mark_input_handled()
+			return
+		KEY_PAGEDOWN, KEY_RIGHT:
+			_on_next_pressed()
+			_mark_input_handled()
+			return
+		KEY_F:
+			_set_focus_mode(not _focus_mode)
+			_mark_input_handled()
+			return
+		KEY_PLUS, KEY_EQUAL, KEY_KP_ADD:
+			if _image_scroll != null and _image_scroll.visible:
+				_zoom_by(ZOOM_STEP)
+				_mark_input_handled()
+			return
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			if _image_scroll != null and _image_scroll.visible:
+				_zoom_by(1.0 / ZOOM_STEP)
+				_mark_input_handled()
+			return
+
+	if key_event.unicode == 43 and _image_scroll != null and _image_scroll.visible:
+		_zoom_by(ZOOM_STEP)
+		_mark_input_handled()
+	elif key_event.unicode == 45 and _image_scroll != null and _image_scroll.visible:
+		_zoom_by(1.0 / ZOOM_STEP)
+		_mark_input_handled()
 
 
 func open_projection(
@@ -169,12 +494,16 @@ func show_feedback(message: String, is_error: bool = false) -> void:
 		return
 	_feedback_label.text = message
 	if is_error:
-		_feedback_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.56, 1.0))
+		_feedback_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.52, 1.0))
 	else:
-		_feedback_label.add_theme_color_override("font_color", Color(0.68, 0.90, 0.72, 1.0))
+		_feedback_label.add_theme_color_override("font_color", Color(0.68, 0.90, 0.68, 1.0))
 
 
 func close_reader() -> void:
+	if _export_dialog != null and _export_dialog.visible:
+		_export_dialog.hide()
+	_bump_media_load_generation()
+	poll_async_media_load()
 	if not visible and _current_texture == null and _media_loader.get_cache_size() == 0:
 		return
 	visible = false
@@ -187,6 +516,47 @@ func close_reader() -> void:
 	_current_item_index = -1
 	_current_pdf_showing_image = false
 	closed.emit()
+
+
+func _has_active_postit_interaction() -> bool:
+	return (
+		not _armed_color.is_empty()
+		or not _tray_drag_color.is_empty()
+		or _tray_dragging
+		or not _note_drag_id.is_empty()
+	)
+
+
+func _cancel_active_postit_interaction() -> void:
+	_cancel_tray_drag()
+	if not _note_drag_id.is_empty():
+		if _postit_nodes.has(_note_drag_id):
+			var dragged_note: Panel = _postit_nodes[_note_drag_id] as Panel
+			if is_instance_valid(dragged_note):
+				dragged_note.set_meta("u", _note_drag_origin_uv.x)
+				dragged_note.set_meta("v", _note_drag_origin_uv.y)
+				dragged_note.set_meta("edge", PostitQuery.infer_edge(_note_drag_origin_uv.x, _note_drag_origin_uv.y))
+				_apply_note_style(dragged_note)
+		_note_drag_id = ""
+		_note_drag_moved = false
+		_layout_postit_notes()
+	_set_armed_color("")
+
+
+func _is_text_input_focused() -> bool:
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return false
+	var owner_control: Control = vp.gui_get_focus_owner()
+	if owner_control == null:
+		return false
+	return owner_control is LineEdit or owner_control is TextEdit
+
+
+func _mark_input_handled() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
 
 
 func _clear_loaded_texture() -> void:
@@ -205,11 +575,13 @@ func _clear_chapter_tree() -> void:
 func _refresh_projection_view(requested_index: int) -> void:
 	_clear_chapter_tree()
 	if _projection == null:
-		_header_title_label.text = "Leitor 2D"
+		if _header_title_label != null:
+			_header_title_label.text = "Leitor 2D"
 		_show_empty_shelf_state()
 		return
 
-	_header_title_label.text = "Estante: %s (%d)" % [_projection.title, _projection.items.size()]
+	if _header_title_label != null:
+		_header_title_label.text = "Estante: %s (%d)" % [_projection.title, _projection.items.size()]
 	if _projection.items.is_empty():
 		_show_empty_shelf_state()
 		return
@@ -253,9 +625,9 @@ func _append_tree_nodes(parent_item: TreeItem, nodes: Array) -> void:
 			tree_item.set_metadata(0, {"kind": BookChapterTree.KIND_GROUP})
 			tree_item.collapsed = true
 			if str(node.get("group_kind", "")) == BookChapterTree.GROUP_PDF_DOC:
-				tree_item.set_custom_color(0, Color(0.86, 0.78, 0.62, 1.0))
+				tree_item.set_custom_color(0, Color(0.92, 0.79, 0.56, 1.0))
 			else:
-				tree_item.set_custom_color(0, Color(0.88, 0.86, 0.80, 1.0))
+				tree_item.set_custom_color(0, Color(0.90, 0.85, 0.76, 1.0))
 			var children_var: Variant = node.get("children", [])
 			if children_var is Array:
 				_append_tree_nodes(tree_item, children_var as Array)
@@ -295,7 +667,7 @@ func _show_empty_shelf_state() -> void:
 	_selected_postit_id = ""
 	_clear_loaded_texture()
 	_set_image_visible(false)
-	_text_view.visible = false
+	_set_text_visible(false)
 	_fallback_panel.visible = true
 	_media_notice_label.visible = false
 	_media_notice_label.text = ""
@@ -323,6 +695,7 @@ func _select_item(index: int) -> void:
 	_current_item_index = index
 	_selected_postit_id = ""
 	_note_drag_id = ""
+	_reset_text_scroll()
 	_sync_tree_selection(index)
 
 	var item: ShelfItem = _projection.items[index]
@@ -334,7 +707,8 @@ func _select_item(index: int) -> void:
 
 	_reload_page_postits("", false)
 	_render_item_media(item, false, true)
-	_media_loader.preload_neighbors(_projection.items, index)
+	if not is_inside_tree() or DisplayServer.get_name() == "headless":
+		_media_loader.preload_neighbors(_projection.items, index)
 	if index != previous_index:
 		page_changed.emit(index)
 
@@ -369,20 +743,110 @@ func _load_and_show_media(
 	allow_auto_image_fallback: bool
 ) -> void:
 	var is_pdf_page: bool = _is_pdf_page_item(item)
-	var load_result: MediaLoadResult = _media_loader.load_item(
+	var generation: int = _bump_media_load_generation()
+
+	var cached: MediaLoadResult = _media_loader.peek_cached(
 		item.source,
 		item.locator,
 		prefer_image,
 		allow_auto_image_fallback
 	)
+	if cached != null:
+		_apply_loaded_media_result(item, cached, is_pdf_page)
+		return
 
-	if load_result.ok and load_result.kind == "image" and load_result.image != null:
+	# Fallback síncrono imediato fora da árvore ou em --headless (preserva testes existentes).
+	if not is_inside_tree() or DisplayServer.get_name() == "headless" or _is_media_shutdown():
+		var load_result: MediaLoadResult = _media_loader.load_item(
+			item.source,
+			item.locator,
+			prefer_image,
+			allow_auto_image_fallback
+		)
+		_apply_loaded_media_result(item, load_result, is_pdf_page)
+		return
+
+	# Carga assíncrona via WorkerThreadPool (somente CPU/IO; ImageTexture criada na main thread).
+	var src_copy: SourceRecord = null
+	if item.source != null:
+		src_copy = SourceRecord.new(
+			item.source.id,
+			item.source.title,
+			item.source.type,
+			item.source.year,
+			item.source.date,
+			item.source.path,
+			item.source.item_count,
+			item.source.locator_kind,
+			item.source.dominant_color,
+			item.source.description
+		)
+
+	_set_media_notice("Carregando página...")
+	var job: Dictionary = {
+		"generation": generation,
+		"source": src_copy,
+		"locator": item.locator,
+		"prefer_image": prefer_image,
+		"allow_auto_image_fallback": allow_auto_image_fallback,
+		"item": item,
+		"done": false,
+		"result": null,
+	}
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_media_load_worker_task").bind(job),
+		true,
+		"BookReaderMediaLoad"
+	)
+	if task_id >= 0:
+		_pending_media_tasks.append({
+			"task_id": task_id,
+			"job": job,
+		})
+		set_process(true)
+	else:
+		var sync_fallback: MediaLoadResult = _media_loader.load_item(
+			item.source,
+			item.locator,
+			prefer_image,
+			allow_auto_image_fallback
+		)
+		_apply_loaded_media_result(item, sync_fallback, is_pdf_page)
+
+
+func _media_load_worker_task(job: Dictionary) -> void:
+	var job_gen: int = int(job.get("generation", -1))
+	if _is_media_shutdown() or job_gen != _get_media_load_generation():
+		return
+
+	var worker_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var res: MediaLoadResult = worker_loader.load_item(
+		job.get("source", null) as SourceRecord,
+		str(job.get("locator", "")),
+		bool(job.get("prefer_image", false)),
+		bool(job.get("allow_auto_image_fallback", true))
+	)
+	worker_loader.clear_cache()
+
+	if _is_media_shutdown() or job_gen != _get_media_load_generation():
+		return
+
+	job["result"] = res
+	job["done"] = true
+
+
+func _apply_loaded_media_result(
+	item: ShelfItem,
+	load_result: MediaLoadResult,
+	is_pdf_page: bool
+) -> void:
+	if load_result != null and load_result.ok and load_result.kind == "image" and load_result.image != null:
 		_current_texture = ImageTexture.create_from_image(load_result.image)
 		_texture_rect.texture = _current_texture
 		_set_image_visible(true)
 		_fit_mode = FIT_WIDTH if _current_texture.get_height() > _current_texture.get_width() else FIT_PAGE
 		_apply_image_layout()
-		_text_view.visible = false
+		_set_text_visible(false)
 		_fallback_panel.visible = false
 		_current_pdf_showing_image = is_pdf_page
 		_set_media_notice(load_result.text_content)
@@ -392,26 +856,151 @@ func _load_and_show_media(
 	_clear_loaded_texture()
 	_current_pdf_showing_image = false
 
-	if load_result.ok and load_result.kind == "text":
+	if load_result != null and load_result.ok and load_result.kind == "text":
 		_set_image_visible(false)
 		_text_view.text = load_result.text_content
-		_text_view.visible = true
+		_set_text_visible(true)
+		_update_text_column_layout()
 		_fallback_panel.visible = false
 		_set_media_notice("")
 		_update_pdf_mode_button(is_pdf_page)
 		return
 
 	_set_image_visible(false)
-	_text_view.visible = false
+	_set_text_visible(false)
 	_fallback_panel.visible = true
 	_fallback_text.text = _format_fallback_details(item, load_result)
 	_set_media_notice("")
 	_update_pdf_mode_button(is_pdf_page)
 
 
+func _bump_media_load_generation() -> int:
+	_media_load_mutex.lock()
+	_media_load_generation += 1
+	var next_gen: int = _media_load_generation
+	_media_load_mutex.unlock()
+	return next_gen
+
+
+func _get_media_load_generation() -> int:
+	_media_load_mutex.lock()
+	var current_gen: int = _media_load_generation
+	_media_load_mutex.unlock()
+	return current_gen
+
+
+func _is_media_shutdown() -> bool:
+	_media_load_mutex.lock()
+	var shutting_down: bool = _media_load_shutdown
+	_media_load_mutex.unlock()
+	return shutting_down
+
+
+func _wait_all_pending_media_tasks() -> void:
+	if _pending_media_tasks.is_empty():
+		return
+	var tasks_to_wait: Array[Dictionary] = _pending_media_tasks.duplicate()
+	_pending_media_tasks.clear()
+	for entry: Dictionary in tasks_to_wait:
+		var task_id: int = int(entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+
+
+func _shutdown_media_workers() -> void:
+	_media_load_mutex.lock()
+	_media_load_shutdown = true
+	_media_load_generation += 1
+	_media_load_mutex.unlock()
+	_wait_all_pending_media_tasks()
+
+
 func _set_image_visible(show_image: bool) -> void:
-	_image_scroll.visible = show_image
-	_zoom_box.visible = show_image
+	if _image_scroll != null:
+		_image_scroll.visible = show_image
+	if _zoom_box != null:
+		_zoom_box.visible = show_image
+
+
+func _set_text_visible(show_text: bool) -> void:
+	if _text_stage != null:
+		_text_stage.visible = show_text
+
+
+func _reset_text_scroll() -> void:
+	if _text_scroll != null:
+		_text_scroll.scroll_vertical = 0
+		var vbar: VScrollBar = _text_scroll.get_v_scroll_bar()
+		if vbar != null:
+			vbar.value = 0.0
+	if _fallback_text != null:
+		var fb_vbar: VScrollBar = _fallback_text.get_v_scroll_bar()
+		if fb_vbar != null:
+			fb_vbar.value = 0.0
+
+
+func _get_text_scroll_offset() -> float:
+	if _text_scroll == null:
+		return 0.0
+	var vbar: VScrollBar = _text_scroll.get_v_scroll_bar()
+	if vbar != null:
+		return maxf(float(vbar.value), 0.0)
+	return maxf(float(_text_scroll.scroll_vertical), 0.0)
+
+
+func _get_fallback_scroll_offset() -> float:
+	if _fallback_text == null:
+		return 0.0
+	var vbar: VScrollBar = _fallback_text.get_v_scroll_bar()
+	if vbar != null:
+		return maxf(float(vbar.value), 0.0)
+	return 0.0
+
+
+func _compute_text_content_height() -> float:
+	var stage_h: float = _text_stage.size.y if (_text_stage != null and _text_stage.size.y > 0.0) else 260.0
+	var measured_h: float = stage_h
+
+	if _text_view != null:
+		measured_h = maxf(measured_h, float(_text_view.get_content_height()))
+		measured_h = maxf(measured_h, _text_view.size.y)
+		if not _text_view.text.is_empty():
+			var line_count: int = _text_view.text.count("\n") + 1
+			var est_line_h: float = float(_font_size_px) * 1.38
+			var est_h: float = float(line_count) * est_line_h + 24.0
+			measured_h = maxf(measured_h, est_h)
+
+	if _text_scroll != null:
+		var vbar: VScrollBar = _text_scroll.get_v_scroll_bar()
+		if vbar != null and vbar.max_value > measured_h:
+			measured_h = float(vbar.max_value)
+
+	return maxf(measured_h, stage_h)
+
+
+func _update_text_column_layout() -> void:
+	if _text_column_margin == null or _text_scroll == null:
+		return
+	var avail_w: float = _text_scroll.size.x
+	if avail_w <= 0.0:
+		avail_w = _text_stage.size.x if _text_stage != null else float(_column_width_px)
+	var target_w: float = float(_column_width_px)
+	var side_pad: int = maxi(int(floor((avail_w - target_w) * 0.5)), 8)
+	_text_column_margin.add_theme_constant_override("margin_left", side_pad)
+	_text_column_margin.add_theme_constant_override("margin_right", side_pad)
+	_text_column_margin.add_theme_constant_override("margin_top", 8)
+	_text_column_margin.add_theme_constant_override("margin_bottom", 16)
+	if _column_width_label != null:
+		_column_width_label.text = "%dpx" % _column_width_px
+
+
+func _on_text_stage_resized() -> void:
+	_update_text_column_layout()
+	_layout_postit_notes()
+
+
+func _on_text_scroll_changed(_value: float) -> void:
+	_layout_postit_notes()
 
 
 func _apply_image_layout() -> void:
@@ -447,7 +1036,9 @@ func _set_focus_mode(enabled: bool) -> void:
 	_focus_mode = enabled
 	if _left_col != null:
 		_left_col.visible = not enabled
+	if _right_scroll != null:
 		_right_scroll.visible = not enabled
+	if _focus_button != null:
 		_focus_button.text = "Sair do foco" if enabled else "Foco"
 
 
@@ -510,15 +1101,18 @@ func _update_pdf_mode_button(is_pdf_page: bool) -> void:
 func _format_fallback_details(item: ShelfItem, load_result: MediaLoadResult) -> String:
 	var source_title: String = item.source.title if item.source != null else "(fonte desconhecida)"
 	var source_path: String = item.source.path if item.source != null else "(sem caminho)"
+	var kind_str: String = load_result.kind if load_result != null else "missing"
+	var code_str: String = load_result.error_code if load_result != null else "UNKNOWN_ERROR"
+	var msg_str: String = load_result.error_message if load_result != null else "Resultado de mídia nulo."
 	var lines: PackedStringArray = PackedStringArray([
 		"Mídia indisponível para pré-visualização direta.",
 		"",
 		"Fonte: %s" % source_title,
 		"Caminho: %s" % source_path,
 		"Locator: %s" % item.locator,
-		"Tipo de retorno: %s" % load_result.kind,
-		"Código: %s" % load_result.error_code,
-		"Detalhe: %s" % load_result.error_message,
+		"Tipo de retorno: %s" % kind_str,
+		"Código: %s" % code_str,
+		"Detalhe: %s" % msg_str,
 	])
 
 	var active_anchor: AnchorRecord = item.anchor
@@ -551,7 +1145,160 @@ func _format_meta_value(value: Variant) -> String:
 
 
 # ---------------------------------------------------------------------------
-# Post-its: estado, sobreposição sobre a folha e interação
+# Temas quentes e tipografia
+# ---------------------------------------------------------------------------
+
+static func _normalize_theme_id(theme_id: String) -> String:
+	var clean: String = theme_id.strip_edges().to_lower()
+	if clean == "ivory_paper" or clean == THEME_PAPER:
+		return THEME_PAPER
+	if clean == "sepia_night" or clean == THEME_SEPIA:
+		return THEME_SEPIA
+	if clean == THEME_HIGH_CONTRAST:
+		return THEME_HIGH_CONTRAST
+	return THEME_PAPER
+
+
+func _sync_theme_selector() -> void:
+	if _theme_selector == null:
+		return
+	_syncing_theme_selector = true
+	var idx: int = THEME_IDS.find(_reading_theme)
+	_theme_selector.selected = maxi(idx, 0)
+	_syncing_theme_selector = false
+
+
+func _apply_typography_settings() -> void:
+	if _text_view != null:
+		_text_view.add_theme_font_size_override("normal_font_size", _font_size_px)
+		_text_view.add_theme_font_size_override("bold_font_size", _font_size_px)
+		_text_view.add_theme_font_size_override("italics_font_size", _font_size_px)
+		_text_view.add_theme_font_size_override("mono_font_size", maxi(_font_size_px - 1, MIN_FONT_SIZE))
+	if _fallback_text != null:
+		_fallback_text.add_theme_font_size_override("normal_font_size", maxi(_font_size_px - 1, MIN_FONT_SIZE))
+	if _font_size_label != null:
+		_font_size_label.text = "%dpx" % _font_size_px
+
+
+func _apply_reading_theme() -> void:
+	if _main_panel == null:
+		return
+	var pal: Dictionary = THEME_PALETTES.get(_reading_theme, THEME_PALETTES[THEME_PAPER]) as Dictionary
+
+	if _backdrop != null:
+		_backdrop.color = pal["backdrop"] as Color
+
+	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
+	panel_style.bg_color = pal["panel_bg"] as Color
+	panel_style.border_color = pal["panel_border"] as Color
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(8)
+	panel_style.content_margin_left = 16
+	panel_style.content_margin_right = 16
+	panel_style.content_margin_top = 14
+	panel_style.content_margin_bottom = 14
+	_main_panel.add_theme_stylebox_override("panel", panel_style)
+
+	if _stage_panel != null:
+		var stage_style: StyleBoxFlat = StyleBoxFlat.new()
+		stage_style.bg_color = pal["stage_bg"] as Color
+		stage_style.border_color = pal["stage_border"] as Color
+		stage_style.set_border_width_all(1)
+		stage_style.set_corner_radius_all(4)
+		stage_style.content_margin_left = 10
+		stage_style.content_margin_right = 10
+		stage_style.content_margin_top = 10
+		stage_style.content_margin_bottom = 10
+		_stage_panel.add_theme_stylebox_override("panel", stage_style)
+
+	if _text_view != null:
+		_text_view.add_theme_color_override("default_color", pal["text_color"] as Color)
+
+	if _fallback_panel != null:
+		var fb_style: StyleBoxFlat = StyleBoxFlat.new()
+		fb_style.bg_color = pal["fallback_bg"] as Color
+		fb_style.border_color = pal["fallback_border"] as Color
+		fb_style.set_border_width_all(1)
+		fb_style.set_corner_radius_all(4)
+		fb_style.content_margin_left = 12
+		fb_style.content_margin_right = 12
+		fb_style.content_margin_top = 12
+		fb_style.content_margin_bottom = 12
+		_fallback_panel.add_theme_stylebox_override("panel", fb_style)
+
+	if _fallback_text != null:
+		_fallback_text.add_theme_color_override("default_color", pal["fallback_text"] as Color)
+
+	if _chapter_tree != null:
+		var tree_style: StyleBoxFlat = StyleBoxFlat.new()
+		tree_style.bg_color = pal["tree_bg"] as Color
+		tree_style.border_color = pal["tree_border"] as Color
+		tree_style.set_border_width_all(1)
+		tree_style.set_corner_radius_all(4)
+		tree_style.set_content_margin_all(4)
+		_chapter_tree.add_theme_stylebox_override("panel", tree_style)
+		_chapter_tree.add_theme_color_override("font_color", pal["tree_text"] as Color)
+		_chapter_tree.add_theme_color_override("font_selected_color", pal["tree_selected"] as Color)
+
+	if _card_panel != null:
+		var card_style: StyleBoxFlat = StyleBoxFlat.new()
+		card_style.bg_color = pal["card_bg"] as Color
+		card_style.border_color = pal["card_border"] as Color
+		card_style.set_border_width_all(1)
+		card_style.set_corner_radius_all(4)
+		card_style.set_content_margin_all(8)
+		_card_panel.add_theme_stylebox_override("panel", card_style)
+
+	if _note_input != null:
+		var note_style: StyleBoxFlat = StyleBoxFlat.new()
+		note_style.bg_color = pal["input_bg"] as Color
+		note_style.border_color = pal["input_border"] as Color
+		note_style.set_border_width_all(1)
+		note_style.set_corner_radius_all(3)
+		note_style.set_content_margin_all(4)
+		_note_input.add_theme_stylebox_override("normal", note_style)
+		_note_input.add_theme_stylebox_override("read_only", note_style)
+		_note_input.add_theme_color_override("font_color", pal["ui_text"] as Color)
+
+	if _postit_list != null:
+		var list_style: StyleBoxFlat = StyleBoxFlat.new()
+		list_style.bg_color = pal["list_bg"] as Color
+		list_style.border_color = pal["tree_border"] as Color
+		list_style.set_border_width_all(1)
+		list_style.set_corner_radius_all(4)
+		list_style.set_content_margin_all(4)
+		_postit_list.add_theme_stylebox_override("panel", list_style)
+		_postit_list.add_theme_color_override("font_color", pal["ui_text"] as Color)
+
+	var ui_text_color: Color = pal["ui_text"] as Color
+	var ui_muted_color: Color = pal["ui_muted"] as Color
+	var notice_color: Color = pal["notice_color"] as Color
+	for lbl: Label in [
+		_header_title_label,
+		_left_title_label,
+		_viewer_header_label,
+		_tray_title_label,
+		_card_title_label,
+		_note_lbl,
+		_tags_lbl,
+		_list_title_label,
+		_font_size_label,
+		_column_width_label,
+		_zoom_label,
+	]:
+		if lbl != null:
+			lbl.add_theme_color_override("font_color", ui_text_color)
+
+	for muted_lbl: Label in [_tray_hint_label, _postit_empty_label]:
+		if muted_lbl != null:
+			muted_lbl.add_theme_color_override("font_color", ui_muted_color)
+
+	if _media_notice_label != null:
+		_media_notice_label.add_theme_color_override("font_color", notice_color)
+
+
+# ---------------------------------------------------------------------------
+# Post-its: estado, sobreposição ancorada ao scroll e interação
 # ---------------------------------------------------------------------------
 
 func _color_label(color_key: String) -> String:
@@ -593,6 +1340,7 @@ func _reset_postit_interaction() -> void:
 	_set_armed_color("")
 	_clear_postit_nodes()
 	_page_postits.clear()
+	_displayed_postit_entries.clear()
 	if _postit_list != null:
 		_postit_list.clear()
 	if _postit_empty_label != null:
@@ -610,7 +1358,9 @@ func _set_armed_color(color_key: String) -> void:
 	var cursor: Control.CursorShape = Control.CURSOR_ARROW if _armed_color.is_empty() else Control.CURSOR_CROSS
 	if _image_scroll != null:
 		_image_scroll.mouse_default_cursor_shape = cursor
+	if _text_view != null:
 		_text_view.mouse_default_cursor_shape = cursor
+	if _fallback_text != null:
 		_fallback_text.mouse_default_cursor_shape = cursor
 	_style_tray_swatches()
 
@@ -618,8 +1368,8 @@ func _set_armed_color(color_key: String) -> void:
 func _get_active_postit_host() -> Control:
 	if _image_scroll != null and _image_scroll.visible and _current_texture != null:
 		return _texture_rect
-	if _text_view != null and _text_view.visible:
-		return _text_view
+	if _text_stage != null and _text_stage.visible:
+		return _text_stage
 	if _fallback_panel != null and _fallback_panel.visible:
 		return _fallback_text
 	return null
@@ -636,7 +1386,18 @@ func _get_content_rect() -> Rect2:
 		var scale_factor: float = minf(host.size.x / tex_size.x, host.size.y / tex_size.y)
 		var shown_size: Vector2 = tex_size * scale_factor
 		return Rect2((host.size - shown_size) * 0.5, shown_size)
-	return Rect2(Vector2.ZERO, host.size)
+	if host == _text_stage:
+		var stage_w: float = host.size.x
+		if stage_w <= 0.0:
+			return Rect2()
+		var col_w: float = minf(stage_w, float(_column_width_px))
+		var col_x: float = maxf((stage_w - col_w) * 0.5, 0.0)
+		var content_h: float = _compute_text_content_height()
+		var scroll_y: float = _get_text_scroll_offset()
+		return Rect2(Vector2(col_x, -scroll_y), Vector2(col_w, content_h))
+	var fb_scroll_y: float = _get_fallback_scroll_offset()
+	var fb_height: float = maxf(host.size.y, float(_fallback_text.get_content_height())) if _fallback_text != null else host.size.y
+	return Rect2(Vector2(0.0, -fb_scroll_y), Vector2(host.size.x, fb_height))
 
 
 func _refresh_postit_overlay() -> void:
@@ -652,6 +1413,7 @@ func _refresh_postit_overlay() -> void:
 			old_parent.remove_child(_postit_layer)
 		host.add_child(_postit_layer)
 		_postit_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_postit_layer.clip_contents = (host != _texture_rect)
 	_postit_layer.visible = true
 	_layout_postit_notes()
 
@@ -663,6 +1425,8 @@ func _layout_postit_notes() -> void:
 	var has_area: bool = content_rect.size.x > 0.0 and content_rect.size.y > 0.0
 	for note_var: Variant in _postit_nodes.values():
 		var note: Panel = note_var as Panel
+		if not is_instance_valid(note):
+			continue
 		note.visible = has_area
 		if has_area:
 			_place_note(note, Vector2(float(note.get_meta("u")), float(note.get_meta("v"))), content_rect)
@@ -678,10 +1442,19 @@ func _clear_postit_nodes() -> void:
 	for note_var: Variant in _postit_nodes.values():
 		var note: Panel = note_var as Panel
 		if is_instance_valid(note):
-			if note.get_parent() != null:
-				note.get_parent().remove_child(note)
-			note.queue_free()
+			_free_node_safe(note)
 	_postit_nodes.clear()
+
+
+func _free_node_safe(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node.get_parent() != null:
+		node.get_parent().remove_child(node)
+	if node.is_inside_tree():
+		node.queue_free()
+	else:
+		node.free()
 
 
 func _reload_page_postits(preferred_postit_id: String, focus_note: bool) -> void:
@@ -706,8 +1479,46 @@ func _reload_page_postits(preferred_postit_id: String, focus_note: bool) -> void
 	_refresh_postit_list()
 	_refresh_postit_card(false)
 	_layout_postit_notes()
-	if focus_note and not _selected_postit_id.is_empty() and _note_input != null:
+	if focus_note and not _selected_postit_id.is_empty() and _note_input != null and _note_input.is_inside_tree():
 		_note_input.grab_focus()
+
+
+func _collect_all_book_postit_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if _projection == null or _snapshot == null:
+		return entries
+
+	var seen_pages: Dictionary = {}
+	for idx: int in range(_projection.items.size()):
+		var item: ShelfItem = _projection.items[idx]
+		if item == null:
+			continue
+		var page_key: String = "%s\u001F%s" % [item.source_id.strip_edges(), item.locator.strip_edges()]
+		if seen_pages.has(page_key):
+			continue
+		seen_pages[page_key] = true
+		var postits: Array[AnchorRecord] = PostitQuery.get_postits_for_page(
+			_snapshot,
+			item.source_id,
+			item.locator
+		)
+		for anc: AnchorRecord in postits:
+			entries.append({
+				"anchor": anc,
+				"item_index": idx,
+				"locator": item.locator,
+				"source_id": item.source_id,
+			})
+	return entries
+
+
+func _update_scope_buttons() -> void:
+	if _scope_page_button != null:
+		_scope_page_button.button_pressed = not _postit_scope_all_book
+	if _scope_book_button != null:
+		_scope_book_button.button_pressed = _postit_scope_all_book
+	if _list_title_label != null:
+		_list_title_label.text = "Post-its do livro inteiro" if _postit_scope_all_book else "Post-its desta página"
 
 
 func _create_note_node(anchor: AnchorRecord) -> Panel:
@@ -790,7 +1601,9 @@ func _apply_note_style(note: Panel) -> void:
 
 func _restyle_all_notes() -> void:
 	for note_var: Variant in _postit_nodes.values():
-		_apply_note_style(note_var as Panel)
+		var note: Panel = note_var as Panel
+		if is_instance_valid(note):
+			_apply_note_style(note)
 
 
 func _on_note_gui_input(event: InputEvent, note: Panel) -> void:
@@ -803,6 +1616,8 @@ func _on_note_gui_input(event: InputEvent, note: Panel) -> void:
 			note.move_to_front()
 			_note_drag_id = postit_id
 			_note_drag_moved = false
+			_note_drag_origin_uv = Vector2(float(note.get_meta("u")), float(note.get_meta("v")))
+			_note_drag_uv = _note_drag_origin_uv
 			_note_press_global = get_global_mouse_position()
 			_note_grab_offset = (note.position + note.size * 0.5) - _postit_layer.get_local_mouse_position()
 			_select_postit(postit_id)
@@ -850,23 +1665,48 @@ func _sync_list_selection() -> void:
 	if _postit_list == null:
 		return
 	_postit_list.deselect_all()
-	for idx: int in range(_page_postits.size()):
-		if _page_postits[idx].id == _selected_postit_id:
+	for idx: int in range(_displayed_postit_entries.size()):
+		var anc: AnchorRecord = _displayed_postit_entries[idx].get("anchor", null) as AnchorRecord
+		if anc != null and anc.id == _selected_postit_id:
 			_postit_list.select(idx)
 			return
 
 
 func _refresh_postit_list() -> void:
+	_displayed_postit_entries.clear()
+	if _postit_scope_all_book:
+		_displayed_postit_entries = _collect_all_book_postit_entries()
+	else:
+		for anchor: AnchorRecord in _page_postits:
+			_displayed_postit_entries.append({
+				"anchor": anchor,
+				"item_index": _current_item_index,
+				"locator": anchor.locator,
+				"source_id": anchor.source_id,
+			})
+
+	_update_scope_buttons()
 	if _postit_list == null:
 		return
 	_postit_list.clear()
-	for anchor: AnchorRecord in _page_postits:
+	for entry: Dictionary in _displayed_postit_entries:
+		var anchor: AnchorRecord = entry["anchor"] as AnchorRecord
+		var item_idx: int = int(entry["item_index"])
 		var color_key: String = PostitQuery.extract_color(anchor)
-		var row_index: int = _postit_list.add_item("%s · %s" % [_color_label(color_key), _build_note_preview(anchor)])
+		var label_text: String = "%s · %s" % [_color_label(color_key), _build_note_preview(anchor)]
+		if _postit_scope_all_book:
+			label_text = "Pág. %d · %s" % [item_idx + 1, label_text]
+		var row_index: int = _postit_list.add_item(label_text)
 		var tint: Color = Postit3DLayout.get_color_albedo(color_key)
 		_postit_list.set_item_custom_bg_color(row_index, Color(tint.r, tint.g, tint.b, 0.30))
 		_postit_list.set_item_tooltip(row_index, _build_note_tooltip(anchor))
-	_postit_empty_label.visible = _page_postits.is_empty()
+	if _postit_empty_label != null:
+		_postit_empty_label.visible = _displayed_postit_entries.is_empty()
+		_postit_empty_label.text = (
+			"Nenhum post-it neste livro."
+			if _postit_scope_all_book
+			else "Nenhum post-it nesta página."
+		)
 	_sync_list_selection()
 
 
@@ -970,9 +1810,7 @@ func _move_ghost() -> void:
 
 func _free_ghost() -> void:
 	if _ghost != null:
-		if _ghost.get_parent() != null:
-			_ghost.get_parent().remove_child(_ghost)
-		_ghost.queue_free()
+		_free_node_safe(_ghost)
 	_ghost = null
 
 
@@ -1016,9 +1854,16 @@ func _place_postit_at_mouse(color_key: String) -> bool:
 
 
 func _on_postit_list_selected(index: int) -> void:
-	if index < 0 or index >= _page_postits.size():
+	if index < 0 or index >= _displayed_postit_entries.size():
 		return
-	_select_postit(_page_postits[index].id)
+	var entry: Dictionary = _displayed_postit_entries[index]
+	var anchor: AnchorRecord = entry.get("anchor", null) as AnchorRecord
+	if anchor == null:
+		return
+	var target_item_index: int = int(entry.get("item_index", _current_item_index))
+	if target_item_index >= 0 and target_item_index != _current_item_index:
+		_select_item(target_item_index)
+	_select_postit(anchor.id)
 
 
 func _on_card_swatch_input(event: InputEvent, color_key: String) -> void:
@@ -1048,59 +1893,129 @@ func _on_card_delete_pressed() -> void:
 	postit_delete_requested.emit(_selected_postit_id)
 
 
-func _build_ui() -> void:
-	var backdrop: ColorRect = ColorRect.new()
-	backdrop.name = "Backdrop"
-	backdrop.color = Color(0.015, 0.02, 0.032, 0.88)
-	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(backdrop)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+func _on_theme_selector_selected(index: int) -> void:
+	if _syncing_theme_selector:
+		return
+	if index >= 0 and index < THEME_IDS.size():
+		set_reading_theme(THEME_IDS[index])
 
-	# Painel fixado por âncoras proporcionais (~92% x ~86%), sem depender do tamanho mínimo
-	var main_panel: PanelContainer = PanelContainer.new()
-	main_panel.name = "ReaderMainPanel"
-	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.075, 0.085, 0.115, 0.98)
-	panel_style.border_color = Color(0.28, 0.30, 0.36, 1.0)
-	panel_style.set_border_width_all(1)
-	panel_style.set_corner_radius_all(8)
-	panel_style.content_margin_left = 16
-	panel_style.content_margin_right = 16
-	panel_style.content_margin_top = 14
-	panel_style.content_margin_bottom = 14
-	main_panel.add_theme_stylebox_override("panel", panel_style)
-	add_child(main_panel)
-	main_panel.anchor_left = 0.04
-	main_panel.anchor_top = 0.05
-	main_panel.anchor_right = 0.96
-	main_panel.anchor_bottom = 0.91
-	main_panel.offset_left = 0.0
-	main_panel.offset_top = 0.0
-	main_panel.offset_right = 0.0
-	main_panel.offset_bottom = 0.0
-	main_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	main_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	main_panel.clip_contents = true
+
+func _on_export_md_pressed() -> void:
+	var item: ShelfItem = _get_current_item()
+	if item == null or item.source_id.strip_edges().is_empty():
+		show_feedback("Nenhum volume aberto para exportar post-its.", true)
+		return
+	if _export_dialog == null:
+		return
+	var base_name: String = AdapterUtils.slugify_id(
+		item.source.title if item.source != null else item.source_id,
+		40
+	)
+	_export_dialog.current_file = "%s_postits.md" % base_name
+	_export_dialog.popup_centered_ratio(0.6)
+
+
+func _on_export_file_selected(selected_path: String) -> void:
+	export_current_postits_to_markdown(selected_path)
+
+
+func _build_ui() -> void:
+	_backdrop = ColorRect.new()
+	_backdrop.name = "Backdrop"
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_backdrop)
+	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	# Painel fixado por âncoras proporcionais (~92% x ~86%)
+	_main_panel = PanelContainer.new()
+	_main_panel.name = "ReaderMainPanel"
+	add_child(_main_panel)
+	_main_panel.anchor_left = 0.04
+	_main_panel.anchor_top = 0.05
+	_main_panel.anchor_right = 0.96
+	_main_panel.anchor_bottom = 0.91
+	_main_panel.offset_left = 0.0
+	_main_panel.offset_top = 0.0
+	_main_panel.offset_right = 0.0
+	_main_panel.offset_bottom = 0.0
+	_main_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_main_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_main_panel.clip_contents = true
 
 	var root_vbox: VBoxContainer = VBoxContainer.new()
 	root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_vbox.add_theme_constant_override("separation", 10)
-	main_panel.add_child(root_vbox)
+	_main_panel.add_child(root_vbox)
 
-	# Barra superior
+	# Barra superior com título, temas, tipografia, largura, exportar .md e fechar
 	var top_bar: HBoxContainer = HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 6)
 	root_vbox.add_child(top_bar)
 
 	_header_title_label = Label.new()
 	_header_title_label.text = "Leitor 2D"
 	_header_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_header_title_label.add_theme_font_size_override("font_size", 18)
+	_header_title_label.add_theme_font_size_override("font_size", 17)
 	top_bar.add_child(_header_title_label)
+
+	_theme_selector = OptionButton.new()
+	_theme_selector.name = "ThemeSelector"
+	_theme_selector.focus_mode = Control.FOCUS_NONE
+	for tid: String in THEME_IDS:
+		_theme_selector.add_item(str(THEME_LABELS.get(tid, tid)))
+	_theme_selector.item_selected.connect(_on_theme_selector_selected)
+	top_bar.add_child(_theme_selector)
+
+	var font_dec_btn: Button = Button.new()
+	font_dec_btn.text = "A-"
+	font_dec_btn.focus_mode = Control.FOCUS_NONE
+	font_dec_btn.pressed.connect(func() -> void: set_font_size(_font_size_px - 1))
+	top_bar.add_child(font_dec_btn)
+
+	_font_size_label = Label.new()
+	_font_size_label.custom_minimum_size = Vector2(38.0, 0.0)
+	_font_size_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_font_size_label.add_theme_font_size_override("font_size", 12)
+	top_bar.add_child(_font_size_label)
+
+	var font_inc_btn: Button = Button.new()
+	font_inc_btn.text = "A+"
+	font_inc_btn.focus_mode = Control.FOCUS_NONE
+	font_inc_btn.pressed.connect(func() -> void: set_font_size(_font_size_px + 1))
+	top_bar.add_child(font_inc_btn)
+
+	var col_dec_btn: Button = Button.new()
+	col_dec_btn.text = "◧"
+	col_dec_btn.tooltip_text = "Diminuir largura da coluna"
+	col_dec_btn.focus_mode = Control.FOCUS_NONE
+	col_dec_btn.pressed.connect(func() -> void: set_column_width(_column_width_px - COLUMN_WIDTH_STEP))
+	top_bar.add_child(col_dec_btn)
+
+	_column_width_label = Label.new()
+	_column_width_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_column_width_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_column_width_label.add_theme_font_size_override("font_size", 12)
+	top_bar.add_child(_column_width_label)
+
+	var col_inc_btn: Button = Button.new()
+	col_inc_btn.text = "◨"
+	col_inc_btn.tooltip_text = "Aumentar largura da coluna"
+	col_inc_btn.focus_mode = Control.FOCUS_NONE
+	col_inc_btn.pressed.connect(func() -> void: set_column_width(_column_width_px + COLUMN_WIDTH_STEP))
+	top_bar.add_child(col_inc_btn)
+
+	_export_md_button = Button.new()
+	_export_md_button.name = "ExportMdButton"
+	_export_md_button.text = "Exportar .md"
+	_export_md_button.focus_mode = Control.FOCUS_NONE
+	_export_md_button.pressed.connect(_on_export_md_pressed)
+	top_bar.add_child(_export_md_button)
 
 	_close_button = Button.new()
 	_close_button.text = "Fechar (Esc)"
+	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_reader)
 	top_bar.add_child(_close_button)
 
@@ -1111,19 +2026,19 @@ func _build_ui() -> void:
 	columns.add_theme_constant_override("separation", 14)
 	root_vbox.add_child(columns)
 
-	# Coluna 1 (Esquerda): sumário recolhível (capítulos/subcapítulos/PDFs)
+	# Coluna 1 (Esquerda): sumário recolhível
 	var left_col: VBoxContainer = VBoxContainer.new()
 	_left_col = left_col
-	left_col.custom_minimum_size = Vector2(260.0, 0.0)
+	left_col.custom_minimum_size = Vector2(240.0, 0.0)
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_col.size_flags_stretch_ratio = 1.0
+	left_col.size_flags_stretch_ratio = 0.95
 	left_col.add_theme_constant_override("separation", 6)
 	columns.add_child(left_col)
 
-	var left_title: Label = Label.new()
-	left_title.text = "Sumário"
-	left_col.add_child(left_title)
+	_left_title_label = Label.new()
+	_left_title_label.text = "Sumário"
+	left_col.add_child(_left_title_label)
 
 	_chapter_tree = Tree.new()
 	_chapter_tree.name = "ChapterTree"
@@ -1133,15 +2048,6 @@ func _build_ui() -> void:
 	_chapter_tree.allow_reselect = false
 	_chapter_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chapter_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var tree_style: StyleBoxFlat = StyleBoxFlat.new()
-	tree_style.bg_color = Color(0.052, 0.060, 0.082, 1.0)
-	tree_style.border_color = Color(0.22, 0.24, 0.30, 1.0)
-	tree_style.set_border_width_all(1)
-	tree_style.set_corner_radius_all(4)
-	tree_style.set_content_margin_all(4)
-	_chapter_tree.add_theme_stylebox_override("panel", tree_style)
-	_chapter_tree.add_theme_color_override("font_color", Color(0.84, 0.85, 0.88, 1.0))
-	_chapter_tree.add_theme_color_override("font_selected_color", Color(1.0, 0.93, 0.78, 1.0))
 	_chapter_tree.item_selected.connect(_on_chapter_tree_item_selected)
 	left_col.add_child(_chapter_tree)
 
@@ -1149,7 +2055,7 @@ func _build_ui() -> void:
 	var center_col: VBoxContainer = VBoxContainer.new()
 	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	center_col.size_flags_stretch_ratio = 1.8
+	center_col.size_flags_stretch_ratio = 1.9
 	center_col.add_theme_constant_override("separation", 8)
 	columns.add_child(center_col)
 
@@ -1162,7 +2068,6 @@ func _build_ui() -> void:
 	_media_notice_label.visible = false
 	_media_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_media_notice_label.add_theme_font_size_override("font_size", 12)
-	_media_notice_label.add_theme_color_override("font_color", Color(0.88, 0.80, 0.62, 1.0))
 	center_col.add_child(_media_notice_label)
 
 	_armed_hint_label = Label.new()
@@ -1172,25 +2077,15 @@ func _build_ui() -> void:
 	_armed_hint_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52, 1.0))
 	center_col.add_child(_armed_hint_label)
 
-	var stage_panel: PanelContainer = PanelContainer.new()
-	stage_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var stage_style: StyleBoxFlat = StyleBoxFlat.new()
-	stage_style.bg_color = Color(0.045, 0.052, 0.072, 1.0)
-	stage_style.border_color = Color(0.18, 0.20, 0.25, 1.0)
-	stage_style.set_border_width_all(1)
-	stage_style.set_corner_radius_all(4)
-	stage_style.content_margin_left = 10
-	stage_style.content_margin_right = 10
-	stage_style.content_margin_top = 10
-	stage_style.content_margin_bottom = 10
-	stage_panel.add_theme_stylebox_override("panel", stage_style)
-	center_col.add_child(stage_panel)
+	_stage_panel = PanelContainer.new()
+	_stage_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_col.add_child(_stage_panel)
 
 	var stage_stack: VBoxContainer = VBoxContainer.new()
 	stage_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage_panel.add_child(stage_stack)
+	_stage_panel.add_child(stage_stack)
 
 	_image_scroll = ScrollContainer.new()
 	_image_scroll.visible = false
@@ -1211,7 +2106,46 @@ func _build_ui() -> void:
 	_texture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_image_scroll.add_child(_texture_rect)
 
-	# Camada dos post-its colados: filha do conteúdo, acompanha zoom e rolagem
+	# Host de texto com rolagem explícita para ancorar post-its ao deslocamento vertical (BUG-25)
+	_text_stage = Control.new()
+	_text_stage.name = "TextStage"
+	_text_stage.visible = false
+	_text_stage.clip_contents = true
+	_text_stage.custom_minimum_size = Vector2(0.0, 260.0)
+	_text_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_text_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_text_stage.resized.connect(_on_text_stage_resized)
+	stage_stack.add_child(_text_stage)
+
+	_text_scroll = ScrollContainer.new()
+	_text_scroll.name = "TextScroll"
+	_text_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_text_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_text_scroll.resized.connect(_on_text_stage_resized)
+	_text_stage.add_child(_text_scroll)
+	_text_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var text_vbar: VScrollBar = _text_scroll.get_v_scroll_bar()
+	if text_vbar != null:
+		text_vbar.value_changed.connect(_on_text_scroll_changed)
+
+	_text_column_margin = MarginContainer.new()
+	_text_column_margin.name = "TextColumnMargin"
+	_text_column_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_text_scroll.add_child(_text_column_margin)
+
+	_text_view = RichTextLabel.new()
+	_text_view.name = "TextView"
+	_text_view.fit_content = true
+	_text_view.scroll_active = false
+	_text_view.bbcode_enabled = false
+	_text_view.selection_enabled = true
+	_text_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_text_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_text_view.gui_input.connect(_on_text_host_gui_input)
+	_text_view.resized.connect(_layout_postit_notes)
+	_text_column_margin.add_child(_text_view)
+
+	# Camada dos post-its colados
 	_postit_layer = Control.new()
 	_postit_layer.name = "PostitLayer"
 	_postit_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1219,31 +2153,10 @@ func _build_ui() -> void:
 	_postit_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_postit_layer.resized.connect(_layout_postit_notes)
 
-	_text_view = RichTextLabel.new()
-	_text_view.visible = false
-	_text_view.custom_minimum_size = Vector2(0.0, 260.0)
-	_text_view.bbcode_enabled = false
-	_text_view.selection_enabled = true
-	_text_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_text_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_text_view.gui_input.connect(_on_text_host_gui_input)
-	stage_stack.add_child(_text_view)
-
 	_fallback_panel = PanelContainer.new()
 	_fallback_panel.visible = true
 	_fallback_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fallback_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var fallback_style: StyleBoxFlat = StyleBoxFlat.new()
-	fallback_style.bg_color = Color(0.10, 0.09, 0.08, 0.92)
-	fallback_style.border_color = Color(0.50, 0.36, 0.22, 0.9)
-	fallback_style.set_border_width_all(1)
-	fallback_style.set_corner_radius_all(4)
-	fallback_style.content_margin_left = 12
-	fallback_style.content_margin_right = 12
-	fallback_style.content_margin_top = 12
-	fallback_style.content_margin_bottom = 12
-	_fallback_panel.add_theme_stylebox_override("panel", fallback_style)
 	stage_stack.add_child(_fallback_panel)
 
 	_fallback_text = RichTextLabel.new()
@@ -1254,6 +2167,9 @@ func _build_ui() -> void:
 	_fallback_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fallback_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_fallback_text.gui_input.connect(_on_text_host_gui_input)
+	var fb_vbar: VScrollBar = _fallback_text.get_v_scroll_bar()
+	if fb_vbar != null:
+		fb_vbar.value_changed.connect(_on_text_scroll_changed)
 	_fallback_panel.add_child(_fallback_text)
 
 	var nav_row: HFlowContainer = HFlowContainer.new()
@@ -1264,17 +2180,20 @@ func _build_ui() -> void:
 
 	_prev_button = Button.new()
 	_prev_button.text = "Anterior"
+	_prev_button.focus_mode = Control.FOCUS_NONE
 	_prev_button.pressed.connect(_on_prev_pressed)
 	nav_row.add_child(_prev_button)
 
 	_pdf_mode_button = Button.new()
 	_pdf_mode_button.text = "Ver página (imagem)"
 	_pdf_mode_button.visible = false
+	_pdf_mode_button.focus_mode = Control.FOCUS_NONE
 	_pdf_mode_button.pressed.connect(_on_pdf_mode_toggled)
 	nav_row.add_child(_pdf_mode_button)
 
 	_next_button = Button.new()
 	_next_button.text = "Próximo"
+	_next_button.focus_mode = Control.FOCUS_NONE
 	_next_button.pressed.connect(_on_next_pressed)
 	nav_row.add_child(_next_button)
 
@@ -1285,6 +2204,7 @@ func _build_ui() -> void:
 
 	var zoom_out_button: Button = Button.new()
 	zoom_out_button.text = "-"
+	zoom_out_button.focus_mode = Control.FOCUS_NONE
 	zoom_out_button.pressed.connect(_zoom_by.bind(1.0 / ZOOM_STEP))
 	_zoom_box.add_child(zoom_out_button)
 
@@ -1296,35 +2216,55 @@ func _build_ui() -> void:
 
 	var zoom_in_button: Button = Button.new()
 	zoom_in_button.text = "+"
+	zoom_in_button.focus_mode = Control.FOCUS_NONE
 	zoom_in_button.pressed.connect(_zoom_by.bind(ZOOM_STEP))
 	_zoom_box.add_child(zoom_in_button)
 
 	var fit_width_button: Button = Button.new()
 	fit_width_button.text = "Largura"
+	fit_width_button.focus_mode = Control.FOCUS_NONE
 	fit_width_button.pressed.connect(_set_fit_mode.bind(FIT_WIDTH))
 	_zoom_box.add_child(fit_width_button)
 
 	var fit_page_button: Button = Button.new()
 	fit_page_button.text = "Página"
+	fit_page_button.focus_mode = Control.FOCUS_NONE
 	fit_page_button.pressed.connect(_set_fit_mode.bind(FIT_PAGE))
 	_zoom_box.add_child(fit_page_button)
 
 	_focus_button = Button.new()
 	_focus_button.text = "Foco"
+	_focus_button.focus_mode = Control.FOCUS_NONE
 	_focus_button.pressed.connect(func() -> void: _set_focus_mode(not _focus_mode))
 	nav_row.add_child(_focus_button)
 
 	_build_postit_column(columns)
 
+	_export_dialog = FileDialog.new()
+	_export_dialog.name = "ExportPostitsDialog"
+	_export_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_export_dialog.use_native_dialog = DisplayServer.get_name() != "headless"
+	_export_dialog.filters = PackedStringArray(["*.md ; Arquivo Markdown"])
+	_export_dialog.title = "Exportar post-its para Markdown"
+	_export_dialog.file_selected.connect(_on_export_file_selected)
+	add_child(_export_dialog)
+
+	_sync_theme_selector()
+	_apply_typography_settings()
+	_update_text_column_layout()
+	_apply_reading_theme()
+	_update_scope_buttons()
+
 
 func _build_postit_column(columns: HBoxContainer) -> void:
-	# Coluna 3 (Direita): bandeja de bloquinhos, cartão compacto e lista da página
+	# Coluna 3 (Direita): bandeja de bloquinhos, cartão compacto, alternância e lista
 	var right_scroll: ScrollContainer = ScrollContainer.new()
 	right_scroll.name = "PostitColumnScroll"
-	right_scroll.custom_minimum_size = Vector2(320.0, 0.0)
+	right_scroll.custom_minimum_size = Vector2(310.0, 0.0)
 	right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_scroll.size_flags_stretch_ratio = 1.2
+	right_scroll.size_flags_stretch_ratio = 1.15
 	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	_right_scroll = right_scroll
@@ -1336,16 +2276,15 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	right_col.add_theme_constant_override("separation", 6)
 	right_scroll.add_child(right_col)
 
-	var tray_title: Label = Label.new()
-	tray_title.text = "Bandeja de post-its"
-	right_col.add_child(tray_title)
+	_tray_title_label = Label.new()
+	_tray_title_label.text = "Bandeja de post-its"
+	right_col.add_child(_tray_title_label)
 
-	var tray_hint: Label = Label.new()
-	tray_hint.text = "Arraste para a página ou clique para armar."
-	tray_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tray_hint.add_theme_font_size_override("font_size", 11)
-	tray_hint.add_theme_color_override("font_color", Color(0.62, 0.65, 0.72, 1.0))
-	right_col.add_child(tray_hint)
+	_tray_hint_label = Label.new()
+	_tray_hint_label.text = "Arraste para a página ou clique para armar."
+	_tray_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tray_hint_label.add_theme_font_size_override("font_size", 11)
+	right_col.add_child(_tray_hint_label)
 
 	var tray_row: HBoxContainer = HBoxContainer.new()
 	tray_row.add_theme_constant_override("separation", 6)
@@ -1363,22 +2302,15 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	_card_panel = PanelContainer.new()
 	_card_panel.name = "PostitCard"
 	_card_panel.visible = false
-	var card_style: StyleBoxFlat = StyleBoxFlat.new()
-	card_style.bg_color = Color(0.105, 0.115, 0.150, 1.0)
-	card_style.border_color = Color(0.30, 0.33, 0.40, 1.0)
-	card_style.set_border_width_all(1)
-	card_style.set_corner_radius_all(4)
-	card_style.set_content_margin_all(8)
-	_card_panel.add_theme_stylebox_override("panel", card_style)
 	right_col.add_child(_card_panel)
 
 	var card_col: VBoxContainer = VBoxContainer.new()
 	card_col.add_theme_constant_override("separation", 5)
 	_card_panel.add_child(card_col)
 
-	var card_title: Label = Label.new()
-	card_title.text = "Post-it selecionado"
-	card_col.add_child(card_title)
+	_card_title_label = Label.new()
+	_card_title_label.text = "Post-it selecionado"
+	card_col.add_child(_card_title_label)
 
 	var card_colors_row: HBoxContainer = HBoxContainer.new()
 	card_colors_row.add_theme_constant_override("separation", 6)
@@ -1389,27 +2321,19 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 		card_colors_row.add_child(card_swatch)
 		_card_swatches[color_key] = card_swatch
 
-	var note_lbl: Label = Label.new()
-	note_lbl.text = "Nota"
-	card_col.add_child(note_lbl)
+	_note_lbl = Label.new()
+	_note_lbl.text = "Nota"
+	card_col.add_child(_note_lbl)
 
 	_note_input = TextEdit.new()
 	_note_input.custom_minimum_size = Vector2(0.0, 84.0)
 	_note_input.placeholder_text = "Escreva a nota do post-it"
-	var note_style: StyleBoxFlat = StyleBoxFlat.new()
-	note_style.bg_color = Color(0.13, 0.15, 0.20, 1.0)
-	note_style.border_color = Color(0.45, 0.50, 0.62, 1.0)
-	note_style.set_border_width_all(1)
-	note_style.set_corner_radius_all(3)
-	note_style.set_content_margin_all(4)
-	_note_input.add_theme_stylebox_override("normal", note_style)
-	_note_input.add_theme_stylebox_override("read_only", note_style)
 	_note_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	card_col.add_child(_note_input)
 
-	var tags_lbl: Label = Label.new()
-	tags_lbl.text = "#tags"
-	card_col.add_child(tags_lbl)
+	_tags_lbl = Label.new()
+	_tags_lbl.text = "#tags"
+	card_col.add_child(_tags_lbl)
 
 	_tags_input = LineEdit.new()
 	_tags_input.placeholder_text = "#mecha #estudo #neblina"
@@ -1430,11 +2354,34 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	tear_button.pressed.connect(_on_card_delete_pressed)
 	card_actions.add_child(tear_button)
 
-	var list_title: Label = Label.new()
-	list_title.text = "Post-its desta página"
-	right_col.add_child(list_title)
+	var scope_row: HBoxContainer = HBoxContainer.new()
+	scope_row.add_theme_constant_override("separation", 4)
+	right_col.add_child(scope_row)
+
+	_scope_page_button = Button.new()
+	_scope_page_button.name = "ScopePageButton"
+	_scope_page_button.text = "Esta página"
+	_scope_page_button.toggle_mode = true
+	_scope_page_button.focus_mode = Control.FOCUS_NONE
+	_scope_page_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scope_page_button.pressed.connect(func() -> void: set_postit_scope_all_book(false))
+	scope_row.add_child(_scope_page_button)
+
+	_scope_book_button = Button.new()
+	_scope_book_button.name = "ScopeBookButton"
+	_scope_book_button.text = "Todo o livro"
+	_scope_book_button.toggle_mode = true
+	_scope_book_button.focus_mode = Control.FOCUS_NONE
+	_scope_book_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scope_book_button.pressed.connect(func() -> void: set_postit_scope_all_book(true))
+	scope_row.add_child(_scope_book_button)
+
+	_list_title_label = Label.new()
+	_list_title_label.text = "Post-its desta página"
+	right_col.add_child(_list_title_label)
 
 	_postit_list = ItemList.new()
+	_postit_list.name = "PostitList"
 	_postit_list.custom_minimum_size = Vector2(0.0, 96.0)
 	_postit_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_postit_list.item_selected.connect(_on_postit_list_selected)
@@ -1443,7 +2390,6 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	_postit_empty_label = Label.new()
 	_postit_empty_label.text = "Nenhum post-it nesta página."
 	_postit_empty_label.add_theme_font_size_override("font_size", 11)
-	_postit_empty_label.add_theme_color_override("font_color", Color(0.62, 0.65, 0.72, 1.0))
 	right_col.add_child(_postit_empty_label)
 
 	_feedback_label = Label.new()

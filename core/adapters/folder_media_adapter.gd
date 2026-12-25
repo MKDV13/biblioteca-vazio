@@ -80,22 +80,26 @@ static func _import_flat_folder(
 	dominant_color: String
 ) -> ImportResult:
 	var warnings: Array[String] = []
-	var collected_files: Array[String] = []
-	_scan_flat_directory(fs_folder, collected_files, warnings)
-	collected_files.sort()
+	var collected_media_files: Array[String] = []
+	var collected_office_files: Array[String] = []
+	var collected_csv_files: Array[String] = []
+	_scan_flat_directory(
+		fs_folder,
+		collected_media_files,
+		collected_office_files,
+		collected_csv_files,
+		warnings
+	)
+	collected_media_files.sort()
+	collected_office_files.sort()
+	collected_csv_files.sort()
 
-	if collected_files.is_empty():
+	if collected_media_files.is_empty() and collected_office_files.is_empty() and collected_csv_files.is_empty():
 		return ImportResult.failure(
 			"EMPTY_FOLDER",
-			"Nenhum arquivo suportado (.png, .jpg, .jpeg, .webp, .txt, .md) encontrado em: %s" % normalized_folder
+			"Nenhum arquivo suportado (.png, .jpg, .jpeg, .webp, .txt, .md, .csv, .pdf, .docx, .xlsx, .xlsm, .pptx) encontrado em: %s" % normalized_folder,
+			warnings
 		)
-
-	var total_found: int = collected_files.size()
-	if total_found > MAX_FILES:
-		warnings.append(
-			"Pasta contém %d arquivos suportados; importação limitada aos primeiros %d." % [total_found, MAX_FILES]
-		)
-		collected_files = collected_files.slice(0, MAX_FILES)
 
 	var next_snapshot: CatalogSnapshot = CatalogEditor.clone_snapshot(snapshot)
 	var source_ids: Dictionary = AdapterUtils.collect_source_ids(next_snapshot)
@@ -107,82 +111,294 @@ static func _import_flat_folder(
 	var clean_title: String = custom_title.strip_edges()
 	var resolved_title: String = clean_title if not clean_title.is_empty() else folder_name
 	var clean_color: String = AdapterUtils.sanitize_hex_color(dominant_color)
+	var folder_tag: String = CatalogRepository.normalize_tag(AdapterUtils.slugify_id(folder_name, 32))
+
+	var now_dict: Dictionary = Time.get_datetime_dict_from_system(true)
+	var current_year: int = int(now_dict.get("year", 0))
+	var current_date: String = Time.get_date_string_from_system(true)
 
 	var added_sources: int = 0
 	var updated_sources: int = 0
 	var added_anchors: int = 0
 	var skipped_items: int = 0
+	var total_anchors_seen: int = 0
 
-	var target_source: SourceRecord = AdapterUtils.find_source_by_path(next_snapshot, normalized_folder)
-	if target_source == null:
-		var new_source_id: String = AdapterUtils.build_unique_source_id(source_ids, resolved_title)
-		source_ids[new_source_id] = true
-		var now_dict: Dictionary = Time.get_datetime_dict_from_system(true)
-		var current_year: int = int(now_dict.get("year", 0))
-		var current_date: String = Time.get_date_string_from_system(true)
-		target_source = SourceRecord.new(
-			new_source_id,
-			resolved_title,
-			"image_folder",
-			current_year,
-			current_date,
-			normalized_folder,
-			collected_files.size(),
-			"file",
-			clean_color,
-			"Pasta local importada (%d arquivos suportados)." % collected_files.size()
+	# Bloco 1: mídia direta (.png, .jpg, .jpeg, .webp, .txt, .md)
+	if not collected_media_files.is_empty():
+		var total_found: int = collected_media_files.size()
+		if total_found > MAX_FILES:
+			warnings.append(
+				"Pasta contém %d arquivos suportados; importação limitada aos primeiros %d." % [total_found, MAX_FILES]
+			)
+			collected_media_files = collected_media_files.slice(0, MAX_FILES)
+
+		var target_source: SourceRecord = AdapterUtils.find_source_by_path(next_snapshot, normalized_folder)
+		if target_source == null:
+			var new_source_id: String = AdapterUtils.build_unique_source_id(source_ids, resolved_title)
+			source_ids[new_source_id] = true
+			target_source = SourceRecord.new(
+				new_source_id,
+				resolved_title,
+				"image_folder",
+				current_year,
+				current_date,
+				normalized_folder,
+				collected_media_files.size(),
+				"file",
+				clean_color,
+				"Pasta local importada (%d arquivos suportados)." % collected_media_files.size()
+			)
+			next_snapshot.sources.append(target_source)
+			next_snapshot.rebuild_index()
+			added_sources += 1
+		else:
+			var source_changed: bool = false
+			if target_source.item_count != collected_media_files.size():
+				target_source.item_count = collected_media_files.size()
+				source_changed = true
+			if not clean_title.is_empty() and target_source.title != clean_title:
+				target_source.title = clean_title
+				source_changed = true
+			if not clean_color.is_empty() and target_source.dominant_color != clean_color:
+				target_source.dominant_color = clean_color
+				source_changed = true
+			if source_changed:
+				updated_sources += 1
+
+		var base_tags: Array[String] = []
+		if not folder_tag.is_empty():
+			base_tags.append(folder_tag)
+
+		for rel_path: String in collected_media_files:
+			total_anchors_seen += 1
+			var locator: String = "file:" + rel_path
+			if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, locator, true):
+				skipped_items += 1
+				continue
+
+			var file_name: String = rel_path.get_file()
+			var item_title: String = file_name.get_basename()
+			if item_title.is_empty():
+				item_title = file_name
+
+			var item_meta: Dictionary = {}
+			var ext: String = file_name.get_extension().to_lower()
+			if TEXT_VOLUME_EXTENSIONS.has(ext):
+				_attach_text_volume_meta(item_meta, AdapterUtils.measure_text_file_chars(normalized_folder.path_join(rel_path)))
+
+			var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
+			anchor_ids[new_anchor_id] = true
+			next_snapshot.anchors.append(AnchorRecord.new(
+				new_anchor_id,
+				target_source.id,
+				locator,
+				item_title,
+				"",
+				"",
+				base_tags,
+				item_meta
+			))
+			added_anchors += 1
+
+	# Bloco 2: documentos PDF/Office em pasta rasa (sem exigir imagens ou subpastas)
+	if not collected_office_files.is_empty():
+		var batch_paths: Array[String] = []
+		var seen_batch_paths: Dictionary = {}
+		for fname: String in collected_office_files:
+			_register_batch_path(normalized_folder.path_join(fname), batch_paths, seen_batch_paths)
+
+		var batch_map: Dictionary = {}
+		var batch_payload: Dictionary = SidecarRunner.inspect_batch(batch_paths)
+		if bool(batch_payload.get("ok", false)):
+			var raw_results_var: Variant = batch_payload.get("results", [])
+			if raw_results_var is Array:
+				var raw_results: Array = raw_results_var as Array
+				var count: int = mini(batch_paths.size(), raw_results.size())
+				for idx: int in range(count):
+					if raw_results[idx] is Dictionary:
+						batch_map[batch_paths[idx]] = raw_results[idx] as Dictionary
+		else:
+			warnings.append(
+				"Inspeção em lote de documentos falhou (%s): %s" % [
+					str(batch_payload.get("error_code", "SIDECAR_ERROR")),
+					str(batch_payload.get("error_message", "Erro desconhecido.")),
+				]
+			)
+
+		var is_single_doc: bool = (
+			collected_media_files.is_empty()
+			and collected_csv_files.is_empty()
+			and collected_office_files.size() == 1
 		)
-		next_snapshot.sources.append(target_source)
-		next_snapshot.rebuild_index()
-		added_sources = 1
-	else:
-		var source_changed: bool = false
-		if target_source.item_count != collected_files.size():
-			target_source.item_count = collected_files.size()
-			source_changed = true
-		if not clean_title.is_empty() and target_source.title != clean_title:
-			target_source.title = clean_title
-			source_changed = true
-		if not clean_color.is_empty() and target_source.dominant_color != clean_color:
-			target_source.dominant_color = clean_color
-			source_changed = true
-		if source_changed:
-			updated_sources = 1
 
-	var folder_tag: String = CatalogRepository.normalize_tag(AdapterUtils.slugify_id(folder_name, 32))
-	var base_tags: Array[String] = []
-	if not folder_tag.is_empty():
-		base_tags.append(folder_tag)
+		for fname: String in collected_office_files:
+			var ext: String = fname.get_extension().to_lower()
+			var doc_norm_path: String = normalized_folder.path_join(fname)
+			var doc_res: Dictionary = batch_map.get(doc_norm_path, {}) as Dictionary
+			if doc_res.is_empty() or not bool(doc_res.get("ok", false)):
+				warnings.append(
+					"Documento ignorado '%s' (%s): %s" % [
+						fname,
+						str(doc_res.get("error_code", "SIDECAR_ERROR")),
+						str(doc_res.get("error_message", "Sem resultado do sidecar.")),
+					]
+				)
+				continue
 
-	for rel_path: String in collected_files:
-		var locator: String = "file:" + rel_path
-		if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, locator):
-			skipped_items += 1
-			continue
+			_append_batch_warnings(doc_res, warnings)
+			var meta_info: Dictionary = _resolve_office_source_meta(ext)
+			var doc_source_type: String = str(meta_info["source_type"])
+			var doc_locator_kind: String = str(meta_info["locator_kind"])
+			var doc_title: String = (
+				clean_title
+				if (is_single_doc and not clean_title.is_empty())
+				else _clean_file_title(fname, ext)
+			)
 
-		var file_name: String = rel_path.get_file()
-		var item_title: String = file_name.get_basename()
-		if item_title.is_empty():
-			item_title = file_name
+			var planned_anchors: Array[Dictionary] = []
+			var doc_description: String = ""
+			if ext == "pdf":
+				var page_count: int = maxi(int(doc_res.get("page_count", doc_res.get("item_count", 0))), 0)
+				if page_count <= 0:
+					warnings.append("PDF sem páginas em '%s'." % fname)
+					continue
+				doc_description = "Pasta: %s · PDF (%d páginas)" % [folder_name, page_count]
+				for page_num: int in range(1, page_count + 1):
+					planned_anchors.append({
+						"locator": "page:%d" % page_num,
+						"title": "Página %d" % page_num,
+						"tags": _combine_tags([folder_tag, "pdf"]),
+						"note": "",
+						"meta": {
+							"page": page_num,
+							"total_pages": page_count,
+						},
+					})
+			else:
+				var raw_items_var: Variant = doc_res.get("items", [])
+				if not (raw_items_var is Array) or (raw_items_var as Array).is_empty():
+					warnings.append("Documento '%s' sem itens extraíveis." % fname)
+					continue
+				var raw_items: Array = raw_items_var as Array
+				doc_description = "Pasta: %s · %s (%d itens)" % [folder_name, ext.to_upper(), raw_items.size()]
+				for item_var: Variant in raw_items:
+					if not (item_var is Dictionary):
+						continue
+					var item_dict: Dictionary = item_var as Dictionary
+					var item_loc: String = str(item_dict.get("locator", "")).strip_edges()
+					if item_loc.is_empty():
+						continue
+					var item_title: String = str(item_dict.get("title", item_loc)).strip_edges()
+					var item_tags: Array[String] = _combine_tags([folder_tag, str(doc_res.get("format", ext))])
+					var item_meta: Dictionary = {}
+					var raw_meta: Variant = item_dict.get("meta", {})
+					if raw_meta is Dictionary:
+						item_meta = (raw_meta as Dictionary).duplicate(true)
+					if ext == "docx":
+						var docx_chars: int = AdapterUtils.resolve_docx_section_text_chars(
+							item_meta,
+							doc_norm_path,
+							raw_items.size()
+						)
+						_attach_text_volume_meta(item_meta, docx_chars)
+					planned_anchors.append({
+						"locator": item_loc,
+						"title": item_title,
+						"tags": item_tags,
+						"note": str(item_dict.get("preview", "")).strip_edges(),
+						"meta": item_meta,
+					})
 
-		var item_meta: Dictionary = {}
-		var ext: String = file_name.get_extension().to_lower()
-		if TEXT_VOLUME_EXTENSIONS.has(ext):
-			_attach_text_volume_meta(item_meta, AdapterUtils.measure_text_file_chars(normalized_folder.path_join(rel_path)))
+			if planned_anchors.is_empty():
+				continue
 
-		var new_anchor_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
-		anchor_ids[new_anchor_id] = true
-		next_snapshot.anchors.append(AnchorRecord.new(
-			new_anchor_id,
-			target_source.id,
-			locator,
-			item_title,
-			"",
-			"",
-			base_tags,
-			item_meta
-		))
-		added_anchors += 1
+			if planned_anchors.size() > MAX_FILES:
+				warnings.append(
+					"Documento '%s' excede %d itens; limitado aos primeiros %d." % [doc_title, MAX_FILES, MAX_FILES]
+				)
+				planned_anchors = planned_anchors.slice(0, MAX_FILES)
+
+			var doc_source: SourceRecord = AdapterUtils.find_source_by_path(next_snapshot, doc_norm_path)
+			if doc_source == null:
+				var doc_source_id: String = AdapterUtils.build_unique_source_id(source_ids, doc_title)
+				source_ids[doc_source_id] = true
+				doc_source = SourceRecord.new(
+					doc_source_id,
+					doc_title,
+					doc_source_type,
+					current_year,
+					current_date,
+					doc_norm_path,
+					planned_anchors.size(),
+					doc_locator_kind,
+					clean_color,
+					doc_description
+				)
+				next_snapshot.sources.append(doc_source)
+				next_snapshot.rebuild_index()
+				added_sources += 1
+			else:
+				var doc_changed: bool = false
+				if doc_source.item_count != planned_anchors.size():
+					doc_source.item_count = planned_anchors.size()
+					doc_changed = true
+				if is_single_doc and not clean_title.is_empty() and doc_source.title != clean_title:
+					doc_source.title = clean_title
+					doc_changed = true
+				if not clean_color.is_empty() and doc_source.dominant_color != clean_color:
+					doc_source.dominant_color = clean_color
+					doc_changed = true
+				if doc_changed:
+					updated_sources += 1
+
+			for anc_plan: Dictionary in planned_anchors:
+				total_anchors_seen += 1
+				var anc_locator: String = str(anc_plan["locator"])
+				if AdapterUtils.has_anchor_locator(next_snapshot, doc_source.id, anc_locator, true):
+					skipped_items += 1
+					continue
+				var new_anc_id: String = AdapterUtils.build_unique_anchor_id(anchor_ids, "anc_imp")
+				anchor_ids[new_anc_id] = true
+				var typed_tags: Array[String] = []
+				for t_var: Variant in (anc_plan["tags"] as Array):
+					typed_tags.append(str(t_var))
+				next_snapshot.anchors.append(AnchorRecord.new(
+					new_anc_id,
+					doc_source.id,
+					anc_locator,
+					str(anc_plan["title"]),
+					"",
+					str(anc_plan["note"]),
+					typed_tags,
+					(anc_plan["meta"] as Dictionary).duplicate(true)
+				))
+				added_anchors += 1
+
+	# Bloco 3: tabelas CSV em pasta rasa
+	if not collected_csv_files.is_empty():
+		for fname: String in collected_csv_files:
+			var csv_norm_path: String = normalized_folder.path_join(fname)
+			var csv_res: ImportResult = TextCsvAdapter.import_csv_file(next_snapshot, csv_norm_path, "", clean_color)
+			for w_text: String in csv_res.warnings:
+				warnings.append(w_text)
+			if csv_res.ok and csv_res.snapshot != null:
+				next_snapshot = csv_res.snapshot
+				added_sources += csv_res.added_sources
+				updated_sources += csv_res.updated_sources
+				added_anchors += csv_res.added_anchors
+				skipped_items += csv_res.skipped_items
+				total_anchors_seen += csv_res.added_anchors + csv_res.skipped_items
+				source_ids = AdapterUtils.collect_source_ids(next_snapshot)
+				anchor_ids = AdapterUtils.collect_anchor_ids(next_snapshot)
+			else:
+				warnings.append("CSV ignorado '%s' (%s): %s" % [fname, csv_res.error_code, csv_res.error_message])
+
+	if total_anchors_seen == 0 and added_anchors == 0 and skipped_items == 0:
+		return ImportResult.failure(
+			"EMPTY_FOLDER",
+			"Nenhum item importável encontrado em: %s" % normalized_folder,
+			warnings
+		)
 
 	if added_sources > 0 or updated_sources > 0 or added_anchors > 0:
 		AdapterUtils.touch_updated_at(next_snapshot)
@@ -660,7 +876,9 @@ static func _attach_text_volume_meta(meta: Dictionary, char_count: int) -> void:
 
 static func _scan_flat_directory(
 	abs_dir_path: String,
-	out_files: Array[String],
+	out_media_files: Array[String],
+	out_office_files: Array[String],
+	out_csv_files: Array[String],
 	warnings: Array[String]
 ) -> void:
 	var dir: DirAccess = DirAccess.open(abs_dir_path)
@@ -684,7 +902,11 @@ static func _scan_flat_directory(
 		if LEGACY_OFFICE_EXTENSIONS.has(ext):
 			warnings.append("Arquivo legado ignorado: %s (converta para formato moderno)." % entry)
 		elif SUPPORTED_EXTENSIONS.has(ext):
-			out_files.append(entry)
+			out_media_files.append(entry)
+		elif OFFICE_PDF_EXTENSIONS.has(ext):
+			out_office_files.append(entry)
+		elif ext == "csv":
+			out_csv_files.append(entry)
 
 	dir.list_dir_end()
 
