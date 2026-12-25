@@ -401,6 +401,100 @@ static func build_lamp_metal_mesh(
 	return _finalize_surface(st)
 
 
+static func build_lamp_light_cone_mesh(
+	top_radius: float = 0.145,
+	bottom_radius: float = 0.52,
+	height: float = 0.44,
+	radial_segments: int = 24
+) -> ArrayMesh:
+	var safe_top_r: float = maxf(top_radius, 0.02)
+	var safe_bot_r: float = maxf(bottom_radius, 0.03)
+	var safe_h: float = maxf(height, 0.05)
+	var segs: int = clampi(radial_segments, 12, 32)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_colored_lathe_strip(
+		st,
+		safe_top_r, 0.0, Color(1.0, 0.90, 0.72, 0.85), 0.0,
+		safe_bot_r, -safe_h, Color(1.0, 0.82, 0.56, 0.0), 1.0,
+		segs, 1.0, 1
+	)
+	return _finalize_surface(st)
+
+
+static func build_lamp_inner_glow_mesh(
+	top_radius: float = 0.068,
+	bottom_radius: float = 0.148,
+	height: float = 0.132,
+	radial_segments: int = 24
+) -> ArrayMesh:
+	var safe_top_r: float = maxf(top_radius, 0.015)
+	var safe_bot_r: float = maxf(bottom_radius, 0.025)
+	var safe_h: float = maxf(height, 0.03)
+	var segs: int = clampi(radial_segments, 12, 32)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_colored_lathe_strip(
+		st,
+		safe_bot_r, 0.0, Color(0.38, 0.34, 0.28, 1.0), 1.0,
+		safe_top_r, safe_h, Color(1.0, 0.96, 0.88, 1.0), 0.0,
+		segs, -1.0, 1
+	)
+	return _finalize_surface(st)
+
+
+static func _add_colored_lathe_strip(
+	st: SurfaceTool,
+	r0: float,
+	y0: float,
+	c0: Color,
+	v0: float,
+	r1: float,
+	y1: float,
+	c1: Color,
+	v1: float,
+	segs: int,
+	outward_sign: float,
+	smooth_group: int
+) -> void:
+	var dy: float = y1 - y0
+	var dr: float = r1 - r0
+	var nr: float = 0.0
+	var ny: float = 1.0
+	if dy > 0.000001:
+		nr = dy
+		ny = -dr
+	elif dy < -0.000001:
+		nr = -dy
+		ny = dr
+	var inv_segs: float = 1.0 / float(segs)
+	for s: int in range(segs):
+		var a0: float = 0.0 if s == 0 else float(s) * TAU * inv_segs
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * TAU * inv_segs
+		var am: float = (float(s) + 0.5) * TAU * inv_segs
+		var u0: float = float(s) * inv_segs
+		var u1: float = float(s + 1) * inv_segs
+		var p00: Vector3 = Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+		var p10: Vector3 = Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+		var p11: Vector3 = Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+		var p01: Vector3 = Vector3(cos(a0) * r1, y1, sin(a0) * r1)
+		var radial: Vector3 = Vector3(cos(am), 0.0, sin(am))
+		var expected_n: Vector3 = (radial * nr + Vector3.UP * ny) * outward_sign
+		if expected_n.is_zero_approx():
+			expected_n = radial * outward_sign
+		expected_n = expected_n.normalized()
+		_emit_quad(
+			st,
+			p00, p10, p11, p01,
+			Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1),
+			c0, c0, c1, c1,
+			expected_n,
+			smooth_group
+		)
+
+
 static func build_closed_book_mesh(
 	size: Vector3 = Vector3(0.045, 0.24, 0.17),
 	rib_count: int = 4,

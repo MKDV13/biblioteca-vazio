@@ -5,6 +5,7 @@ const DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_TEX_SIZE
 const DESK_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SIZE
 const FLOOR_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SIZE
 const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
+const DEFAULT_CONTACT_SHADOW_SIZE: int = ProceduralTextureBakery.DEFAULT_CONTACT_SHADOW_SIZE
 const BOOK_VARIANT_COUNT: int = 8
 
 const SEED_DESK_WOOD: int = 101
@@ -19,6 +20,36 @@ const LAMP_METAL_BASE_COLOR: Color = Color(0.24, 0.20, 0.15, 1.0)
 const FLOOR_TRIPLANAR_SCALE: Vector3 = Vector3(0.76, 0.76, 0.76)
 const FLOOR_NORMAL_SCALE: float = 1.05
 const DUST_PARTICLE_TINT: Color = Color(1.0, 0.90, 0.72, 0.24)
+
+const LAMP_CONE_COLOR: Color = Color(1.0, 0.78, 0.44, 1.0)
+const LAMP_CONE_INTENSITY: float = 0.11
+const LAMP_CONE_FLICKER_MULTIPLIER: float = 1.0
+const LAMP_CONE_FRESNEL_POWER: float = 2.2
+const LAMP_CONE_EDGE_SOFTNESS: float = 0.15
+
+const LAMP_LIGHT_CONE_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+
+uniform vec4 cone_color : source_color = vec4(1.0, 0.78, 0.44, 1.0);
+uniform float cone_intensity : hint_range(0.0, 1.0) = 0.11;
+uniform float flicker_multiplier : hint_range(0.0, 2.0) = 1.0;
+uniform float fresnel_power : hint_range(0.5, 6.0) = 2.2;
+uniform float edge_softness : hint_range(0.01, 0.5) = 0.15;
+
+void fragment() {
+	float top_fade = smoothstep(0.0, max(edge_softness, 0.01), UV.y);
+	float bottom_fade = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.85);
+	float ndotv = abs(dot(normalize(NORMAL), normalize(VIEW)));
+	float fresnel = pow(clamp(ndotv, 0.0, 1.0), fresnel_power);
+	float drift_a = sin(UV.x * 12.56637 + UV.y * 5.0 - TIME * 0.42);
+	float drift_b = cos(UV.x * 18.84955 - UV.y * 7.5 + TIME * 0.27);
+	float air_density = 0.90 + 0.10 * (0.5 + 0.25 * drift_a + 0.25 * drift_b);
+	float v_grad = clamp(COLOR.a, 0.0, 1.0);
+	float alpha = top_fade * bottom_fade * fresnel * air_density * mix(0.65, 1.0, v_grad) * cone_intensity * flicker_multiplier;
+	ALBEDO = cone_color.rgb;
+	ALPHA = clamp(alpha, 0.0, 0.85);
+}
+"""
 
 const PREWARM_KIND_WOOD: String = "wood"
 const PREWARM_KIND_BOOK_COVER: String = "book_cover"
@@ -368,6 +399,77 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 	return mat
 
 
+func get_lamp_light_cone_material() -> ShaderMaterial:
+	var cache_key: String = "lamp_light_cone"
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = LAMP_LIGHT_CONE_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("cone_color", LAMP_CONE_COLOR)
+	mat.set_shader_parameter("cone_intensity", LAMP_CONE_INTENSITY)
+	mat.set_shader_parameter("flicker_multiplier", LAMP_CONE_FLICKER_MULTIPLIER)
+	mat.set_shader_parameter("fresnel_power", LAMP_CONE_FRESNEL_POWER)
+	mat.set_shader_parameter("edge_softness", LAMP_CONE_EDGE_SOFTNESS)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_lamp_inner_glow_material() -> StandardMaterial3D:
+	var cache_key: String = "lamp_inner_glow"
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.95, 0.78, 0.46, 1.0)
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.74, 0.36, 1.0)
+	mat.emission_energy_multiplier = 0.85
+	mat.roughness = 0.42
+	mat.metallic = 0.25
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_contact_shadow_material(
+	shape: String = "radial",
+	opacity: float = 0.58,
+	tex_size: int = DEFAULT_CONTACT_SHADOW_SIZE
+) -> StandardMaterial3D:
+	var resolved_shape: String = ProceduralTextureBakery.normalize_contact_shadow_shape(shape)
+	var safe_opacity: float = clampf(opacity, 0.05, 0.95)
+	var opacity_key: int = roundi(safe_opacity * 100.0)
+	var safe_size: int = ProceduralTextureBakery.clamp_contact_shadow_size(tex_size)
+
+	var cache_key: String = "contact_shadow:%s:%d:%d" % [resolved_shape, opacity_key, safe_size]
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var shadow_img: Image = ProceduralTextureBakery.bake_contact_shadow_image(resolved_shape, safe_size)
+	if shadow_img != null and not shadow_img.is_empty():
+		shadow_img.generate_mipmaps(false)
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.albedo_color = Color(1.0, 1.0, 1.0, safe_opacity)
+	if shadow_img != null and not shadow_img.is_empty():
+		mat.albedo_texture = ImageTexture.create_from_image(shadow_img)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
 func get_dust_particle_material(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> StandardMaterial3D:
 	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
 	var cache_key: String = "dust_particle:%d" % safe_size
@@ -582,6 +684,10 @@ static func _generate_maps_mipmaps(maps: Dictionary) -> void:
 	if normal_img != null and not normal_img.is_empty() and not normal_img.has_mipmaps():
 		normal_img.generate_mipmaps(true)
 
+	var metallic_img: Image = maps.get("metallic", null) as Image
+	if metallic_img != null and not metallic_img.is_empty() and not metallic_img.has_mipmaps():
+		metallic_img.generate_mipmaps(false)
+
 
 static func _build_pbr_material(
 	maps: Dictionary,
@@ -611,6 +717,12 @@ static func _build_pbr_material(
 	var normal_img: Image = maps.get("normal", null) as Image
 	if normal_img != null and not normal_img.is_empty():
 		mat.normal_texture = ImageTexture.create_from_image(normal_img)
+
+	var metallic_img: Image = maps.get("metallic", null) as Image
+	if metallic_img != null and not metallic_img.is_empty():
+		mat.metallic = 1.0
+		mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		mat.metallic_texture = ImageTexture.create_from_image(metallic_img)
 
 	return mat
 

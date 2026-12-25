@@ -76,6 +76,9 @@ func _initialize() -> void:
 	var book_geom_suite: TestProceduralBookGeometry = TestProceduralBookGeometry.new()
 	_run_suite("TestProceduralBookGeometry", book_geom_suite.get_tests())
 
+	var optical_suite: TestProceduralOpticalFinish = TestProceduralOpticalFinish.new()
+	_run_suite("TestProceduralOpticalFinish", optical_suite.get_tests())
+
 	var total: int = _passed + _failed
 	print("=== Resultado: TOTAL=%d | PASSED=%d | FAILED=%d ===" % [total, _passed, _failed])
 	quit(1 if _failed > 0 else 0)

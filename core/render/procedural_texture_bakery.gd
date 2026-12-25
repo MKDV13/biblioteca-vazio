@@ -4,6 +4,9 @@ extends RefCounted
 const DEFAULT_TEX_SIZE: int = 256
 const FLOOR_DEFAULT_TEX_SIZE: int = 512
 const DEFAULT_DUST_TEX_SIZE: int = 32
+const DEFAULT_CONTACT_SHADOW_SIZE: int = 128
+const MIN_CONTACT_SHADOW_SIZE: int = 32
+const MAX_CONTACT_SHADOW_SIZE: int = 256
 const MIN_TEX_SIZE: int = 16
 const MAX_TEX_SIZE: int = 1024
 
@@ -19,6 +22,9 @@ const PAPER_KIND_OPEN_PAGE: String = "open_page"
 const PAPER_KIND_PAPER_PAGE: String = "paper_page"
 const PAPER_KIND_PAGE_EDGES: String = "page_edges"
 
+const CONTACT_SHADOW_SHAPE_RADIAL: String = "radial"
+const CONTACT_SHADOW_SHAPE_ROUNDED_RECT: String = "rounded_rect"
+
 const FLOOR_PLANK_ROWS: int = 8
 const FLOOR_SEGMENTS_PER_ROW: int = 2
 const FLOOR_ROW_SHIFTS: Array[float] = [0.06, 0.31, 0.15, 0.40, 0.22, 0.47, 0.11, 0.35]
@@ -28,6 +34,19 @@ static func clamp_tex_size(tex_size: int) -> int:
 	if tex_size <= 0:
 		return MIN_TEX_SIZE
 	return clampi(tex_size, MIN_TEX_SIZE, MAX_TEX_SIZE)
+
+
+static func clamp_contact_shadow_size(tex_size: int) -> int:
+	if tex_size <= 0:
+		return MIN_CONTACT_SHADOW_SIZE
+	return clampi(tex_size, MIN_CONTACT_SHADOW_SIZE, MAX_CONTACT_SHADOW_SIZE)
+
+
+static func normalize_contact_shadow_shape(shape: String) -> String:
+	var clean: String = shape.strip_edges().to_lower()
+	if clean == CONTACT_SHADOW_SHAPE_ROUNDED_RECT:
+		return CONTACT_SHADOW_SHAPE_ROUNDED_RECT
+	return CONTACT_SHADOW_SHAPE_RADIAL
 
 
 static func normalize_wood_preset(preset: String) -> String:
@@ -376,6 +395,56 @@ static func bake_dust_particle_image(tex_size: int = DEFAULT_DUST_TEX_SIZE) -> I
 	return Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, bytes)
 
 
+static func bake_contact_shadow_image(
+	shape: String = CONTACT_SHADOW_SHAPE_RADIAL,
+	tex_size: int = DEFAULT_CONTACT_SHADOW_SIZE
+) -> Image:
+	var safe_size: int = clamp_contact_shadow_size(tex_size)
+	var resolved_shape: String = normalize_contact_shadow_shape(shape)
+	var is_rect: bool = resolved_shape == CONTACT_SHADOW_SHAPE_ROUNDED_RECT
+	var total_pixels: int = safe_size * safe_size
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(total_pixels * 4)
+
+	# RGB preto-quente profundo (~0.03, 0.02, 0.015)
+	var r_byte: int = 8
+	var g_byte: int = 5
+	var b_byte: int = 4
+	var half: float = maxf(float(safe_size - 1) * 0.5, 0.5)
+
+	for y: int in range(safe_size):
+		var dy: float = (float(y) - half) / half
+		var row_offset: int = y * safe_size
+		for x: int in range(safe_size):
+			var dx: float = (float(x) - half) / half
+			var alpha: float = 0.0
+
+			if is_rect:
+				# SDF de retângulo com cantos arredondados zerando antes das bordas (zero recorte quadrado)
+				var qx: float = absf(dx) - 0.38
+				var qy: float = absf(dy) - 0.38
+				var out_len: float = sqrt(maxf(qx, 0.0) * maxf(qx, 0.0) + maxf(qy, 0.0) * maxf(qy, 0.0))
+				var sdf: float = out_len + minf(maxf(qx, qy), 0.0) - 0.14
+				if sdf <= 0.0:
+					alpha = lerpf(0.98, 0.84, smoothstep(-0.36, 0.0, sdf))
+				else:
+					var t_out: float = clampf(sdf / 0.36, 0.0, 1.0)
+					var falloff: float = 1.0 - smoothstep(0.0, 1.0, t_out)
+					alpha = 0.84 * pow(falloff, 1.8)
+			else:
+				var dist: float = sqrt(dx * dx + dy * dy)
+				var env: float = 1.0 - smoothstep(0.45, 0.94, dist)
+				alpha = clampf(exp(-dist * dist * 2.5) * env, 0.0, 1.0)
+
+			var off: int = (row_offset + x) * 4
+			bytes[off] = r_byte
+			bytes[off + 1] = g_byte
+			bytes[off + 2] = b_byte
+			bytes[off + 3] = clampi(int(round(clampf(alpha, 0.0, 1.0) * 255.0)), 0, 255)
+
+	return Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, bytes)
+
+
 static func bake_book_cover_maps(
 	style: String,
 	base_color: Color,
@@ -384,14 +453,20 @@ static func bake_book_cover_maps(
 ) -> Dictionary:
 	var safe_size: int = clamp_tex_size(tex_size)
 	var resolved_style: String = normalize_book_cover_style(style)
+	var is_leather: bool = resolved_style == COVER_STYLE_LEATHER
+	var is_linen: bool = resolved_style == COVER_STYLE_LINEN
+	var has_gold_fillets: bool = is_leather or (is_linen and posmod(seed_val, 2) == 0)
 	var total_pixels: int = safe_size * safe_size
 
 	var albedo_bytes: PackedByteArray = PackedByteArray()
 	var rough_bytes: PackedByteArray = PackedByteArray()
+	var metallic_bytes: PackedByteArray = PackedByteArray()
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	albedo_bytes.resize(total_pixels * 4)
 	rough_bytes.resize(total_pixels * 4)
 	heights.resize(total_pixels)
+	if has_gold_fillets:
+		metallic_bytes.resize(total_pixels * 4)
 
 	var macro_noise: PackedFloat32Array = _sample_seamless_noise(
 		safe_size,
@@ -404,9 +479,9 @@ static func bake_book_cover_maps(
 		safe_size,
 		safe_size,
 		seed_val + 53,
-		FastNoiseLite.TYPE_CELLULAR if resolved_style == COVER_STYLE_LEATHER else FastNoiseLite.TYPE_PERLIN,
-		0.175 if resolved_style == COVER_STYLE_LEATHER else 0.125,
-		1 if resolved_style == COVER_STYLE_LEATHER else 3,
+		FastNoiseLite.TYPE_CELLULAR if is_leather else FastNoiseLite.TYPE_PERLIN,
+		0.175 if is_leather else 0.125,
+		1 if is_leather else 3,
 		FastNoiseLite.RETURN_DISTANCE2_SUB
 	)
 	var micro_noise: PackedFloat32Array = _sample_seamless_noise(
@@ -420,13 +495,14 @@ static func bake_book_cover_maps(
 	var inv_size: float = 1.0 / float(safe_size)
 	var thread_cycles: float = float(clampi(safe_size / 4, 8, 56))
 	var cell_px: int = maxi(1, safe_size / 32)
+	var aged_gold: Color = Color(0.56, 0.44, 0.22, 1.0)
 
 	for y: int in range(safe_size):
-		var v: float = float(y) * inv_size
+		var v: float = (float(y) + 0.5) * inv_size
 		var row_offset: int = y * safe_size
 		for x: int in range(safe_size):
 			var idx: int = row_offset + x
-			var u: float = float(x) * inv_size
+			var u: float = (float(x) + 0.5) * inv_size
 			var n_macro: float = macro_noise[idx]
 			var n_det: float = detail_noise[idx]
 			var n_micro: float = micro_noise[idx]
@@ -435,7 +511,7 @@ static func bake_book_cover_maps(
 			var shade_mul: float = 1.0
 			var rough_val: float = 0.85
 
-			if resolved_style == COVER_STYLE_LEATHER:
+			if is_leather:
 				# RETURN_DISTANCE2_SUB: 0 nos vincos/poros entre células, alto no centro polido dos grãos
 				var pebble: float = smoothstep(0.06, 0.72, n_det)
 				var crease: float = 1.0 - smoothstep(0.0, 0.24, n_det)
@@ -444,7 +520,7 @@ static func bake_book_cover_maps(
 				shade_mul = 0.76 + pebble * 0.26 + wear * 0.12 - crease * 0.14
 				var body_rough: float = lerpf(0.84, 0.42, clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0))
 				rough_val = clampf(lerpf(body_rough, 0.90, crease * 0.75), 0.36, 0.94)
-			elif resolved_style == COVER_STYLE_LINEN:
+			elif is_linen:
 				# Trama entrelaçada horizontal (trama) + vertical (urdidura) com variação orgânica por fio
 				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
 				var weft_profile: float = sin((v * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
@@ -467,26 +543,98 @@ static func bake_book_cover_maps(
 				shade_mul = 0.84 + height_val * 0.24 + age_patch
 				rough_val = clampf(lerpf(0.97, 0.78, height_val * 0.68 + n_macro * 0.32), 0.76, 0.98)
 
-			heights[idx] = height_val
 			var final_col: Color = Color(
 				clampf(base_color.r * shade_mul, 0.0, 1.0),
 				clampf(base_color.g * shade_mul, 0.0, 1.0),
 				clampf(base_color.b * shade_mul, 0.0, 1.0),
 				1.0
 			)
+
+			if has_gold_fillets:
+				var fillet_mask: float = _sample_gold_fillet_mask(u, v, safe_size, is_leather, seed_val)
+				if fillet_mask > 0.001:
+					var patina: float = lerpf(0.84, 1.06, n_macro * 0.7 + n_micro * 0.3)
+					var gold_col: Color = Color(
+						clampf(aged_gold.r * patina, 0.0, 1.0),
+						clampf(aged_gold.g * patina, 0.0, 1.0),
+						clampf(aged_gold.b * patina, 0.0, 1.0),
+						1.0
+					)
+					final_col = final_col.lerp(gold_col, fillet_mask * 0.88)
+					var gold_rough: float = lerpf(0.22, 0.28, 1.0 - n_macro)
+					rough_val = lerpf(rough_val, gold_rough, fillet_mask)
+					# Micro-relevo gravado (debossing sutil) ao longo dos filetes
+					height_val = clampf(height_val - fillet_mask * 0.24, 0.0, 1.0)
+				var metal_val: float = clampf(fillet_mask * 0.82, 0.0, 0.85)
+				_write_gray_rgba8(metallic_bytes, idx, metal_val)
+
+			heights[idx] = height_val
 			_write_rgba8(albedo_bytes, idx, final_col)
 			_write_gray_rgba8(rough_bytes, idx, rough_val)
 
-	var normal_strength: float = 3.0 if resolved_style == COVER_STYLE_LEATHER else (2.6 if resolved_style == COVER_STYLE_LINEN else 1.7)
+	var normal_strength: float = 3.0 if is_leather else (2.6 if is_linen else 1.7)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
 
-	return {
+	var result: Dictionary = {
 		"albedo": albedo_img,
 		"roughness": rough_img,
 		"normal": normal_img,
 	}
+	if has_gold_fillets:
+		result["metallic"] = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, metallic_bytes)
+	return result
+
+
+static func _sample_gold_fillet_mask(
+	u: float,
+	v: float,
+	tex_size: int,
+	is_leather: bool,
+	seed_val: int
+) -> float:
+	var inv_size: float = 1.0 / float(tex_size)
+	var line_half: float = maxf(0.012, 0.90 * inv_size)
+	var inner_half: float = maxf(0.007, 0.65 * inv_size)
+	var band_a: float = 0.13 + float(posmod(seed_val, 5) - 2) * 0.008
+	var band_b: float = 1.0 - band_a
+	var sub_off: float = 0.036
+	var side_margin: float = 0.085
+
+	var dv_top: float = absf(v - band_a)
+	var dv_bot: float = absf(v - band_b)
+	var h_main: float = maxf(
+		1.0 - smoothstep(line_half * 0.35, line_half, dv_top),
+		1.0 - smoothstep(line_half * 0.35, line_half, dv_bot)
+	)
+
+	if not is_leather:
+		var thin_half: float = maxf(0.009, 0.85 * inv_size)
+		var h_linen: float = maxf(
+			1.0 - smoothstep(thin_half * 0.35, thin_half, dv_top),
+			1.0 - smoothstep(thin_half * 0.35, thin_half, dv_bot)
+		)
+		return clampf(h_linen, 0.0, 1.0)
+
+	var dv_top_sub: float = absf(v - (band_a + sub_off))
+	var dv_bot_sub: float = absf(v - (band_b - sub_off))
+	var h_sub: float = maxf(
+		1.0 - smoothstep(inner_half * 0.35, inner_half, dv_top_sub),
+		1.0 - smoothstep(inner_half * 0.35, inner_half, dv_bot_sub)
+	)
+
+	var in_v_frame: float = 1.0 if (v >= band_a - line_half and v <= band_b + line_half) else 0.0
+	var in_u_frame: float = 1.0 if (u >= side_margin - inner_half and u <= 1.0 - side_margin + inner_half) else 0.0
+
+	var du_left: float = absf(u - side_margin)
+	var du_right: float = absf(u - (1.0 - side_margin))
+	var v_rule: float = maxf(
+		1.0 - smoothstep(inner_half * 0.35, inner_half, du_left),
+		1.0 - smoothstep(inner_half * 0.35, inner_half, du_right)
+	) * in_v_frame
+
+	return clampf(maxf(h_main, maxf(h_sub * 0.88 * in_u_frame, v_rule * 0.90)), 0.0, 1.0)
 
 
 static func bake_paper_maps(
