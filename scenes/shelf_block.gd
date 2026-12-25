@@ -26,6 +26,9 @@ const BOOK_TILT_CLEARANCE: float = 0.018
 const BOOK_HOVER_PULL_Z: float = 0.055
 const BOOK_HOVER_LIFT_Y: float = 0.032
 const BOOK_HOVER_TWEEN_SEC: float = 0.12
+const BOOK_HOVER_ALBEDO_TINT: Color = Color(1.16, 1.13, 1.08, 1.0)
+const BOOK_HOVER_EMISSION_COLOR: Color = Color(0.18, 0.14, 0.08, 1.0)
+const BOOK_HOVER_EMISSION_ENERGY: float = 0.22
 
 const BOOK_NUDGE_MIN_METERS: float = 0.045
 const BOOK_NUDGE_MAX_METERS: float = 0.07
@@ -590,19 +593,19 @@ func _set_book_material_highlight(entry: Dictionary, enabled: bool) -> void:
 			hover_material = hover_variant as StandardMaterial3D
 		else:
 			hover_material = shared_material.duplicate() as StandardMaterial3D
-			var base_color: Color = entry.get(
-				"base_color",
-				SourceRecord.DEFAULT_SPINE_COLOR
-			) as Color
-			hover_material.albedo_color = entry.get("hover_color", base_color) as Color
+			hover_material.albedo_color = Color(
+				shared_material.albedo_color.r * BOOK_HOVER_ALBEDO_TINT.r,
+				shared_material.albedo_color.g * BOOK_HOVER_ALBEDO_TINT.g,
+				shared_material.albedo_color.b * BOOK_HOVER_ALBEDO_TINT.b,
+				shared_material.albedo_color.a
+			)
 			hover_material.emission_enabled = true
-			hover_material.emission = entry.get("hover_color", base_color) as Color
-			hover_material.emission_energy_multiplier = 0.22
+			hover_material.emission = BOOK_HOVER_EMISSION_COLOR
+			hover_material.emission_energy_multiplier = BOOK_HOVER_EMISSION_ENERGY
 			entry["hover_material"] = hover_material
 		mesh_node.set_surface_override_material(0, hover_material)
 	else:
-		mesh_node.set_surface_override_material(0, null)
-		entry["hover_material"] = null
+		mesh_node.set_surface_override_material(0, shared_material)
 
 
 func _build_visuals() -> void:
