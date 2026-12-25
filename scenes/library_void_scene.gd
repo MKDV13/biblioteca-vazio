@@ -11,6 +11,8 @@ const BULB_BASE_COLOR: Color = Color(1.0, 0.87, 0.60, 1.0)
 const DESK_WOOD_HIGHLIGHT: Color = Color(0.24, 0.17, 0.11, 1.0)
 const MATERIAL_TEX_SIZE: int = 256
 const MAX_LIVE_PAGE_CACHE: int = 16
+const MAX_LIVE_PAGE_MEDIA_CACHE: int = 4
+const LIVE_PAGE_MAX_UPLOADS_PER_FRAME: int = 1
 const LIVE_PAGE_MAX_BODY_CHARS: int = 2400
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
@@ -99,6 +101,18 @@ var _media_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
 var _live_page_base_paper: Image = null
 var _live_page_material_cache: Dictionary = {}
 var _live_page_cache_order: Array[String] = []
+var _live_page_mutex: Mutex = Mutex.new()
+var _live_page_generation: int = 0
+var _live_page_shutdown: bool = false
+var _live_page_paper_task_id: int = -1
+var _live_page_paper_job: Dictionary = {}
+var _live_page_tasks: Array[Dictionary] = []
+var _live_page_in_flight_keys: Dictionary = {}
+var _live_page_upload_queue: Array[Dictionary] = []
+var _live_page_media_cache: Dictionary = {}
+var _live_page_media_cache_order: Array[String] = []
+var _live_page_applied_left_key: String = ""
+var _live_page_applied_right_key: String = ""
 var _desk_book_rig: DeskBookRig = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_top_hover_material: StandardMaterial3D = null
@@ -171,10 +185,12 @@ func _ready() -> void:
 		MATERIAL_TEX_SIZE,
 		MATERIAL_TEX_SIZE
 	)
+	_start_live_page_base_paper_prewarm()
 	print("[BOOT_OK]")
 
 
 func _exit_tree() -> void:
+	_shutdown_live_page_workers()
 	if _material_factory != null:
 		_material_factory.shutdown_prewarm()
 	_clear_live_page_cache()
@@ -264,6 +280,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if _material_factory != null and not _material_factory.is_prewarm_ready():
 		_material_factory.poll_prewarm_step(1)
+	_poll_live_page_jobs()
 	_tick_shelf_cascade(delta)
 	_update_lamp_flicker(delta)
 
@@ -279,6 +296,8 @@ func _process(delta: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_walk_state()
+	elif what == NOTIFICATION_PREDELETE:
+		_shutdown_live_page_workers()
 
 
 func _reset_walk_state() -> void:
@@ -1195,7 +1214,7 @@ func _build_import_overlay() -> void:
 
 
 func _load_initial_catalog() -> void:
-	_clear_live_page_cache()
+	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
 		_media_loader.clear_cache()
 	if _desk_book_rig != null:
@@ -1356,7 +1375,7 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 
 	_snapshot = result.snapshot
-	_clear_live_page_cache()
+	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
 		_media_loader.clear_cache()
 	_hud.clear_error()
@@ -1412,6 +1431,7 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 
 	if _book_anim_state.has_active_book():
 		_cancel_book_interaction(true)
+	_invalidate_live_page_generation(false, true)
 
 	if not _book_anim_state.begin_pickup(
 		book_projection.shelf_id,
@@ -1573,6 +1593,10 @@ func _begin_deposit_carried_book() -> void:
 		_get_carried_page_count(),
 		Callable(self, "_on_deposit_arc_finished")
 	)
+	_request_live_page_spread(
+		clampi(_book_anim_state.item_index, 0, maxi(_carried_projection.items.size() - 1, 0)),
+		true
+	)
 
 
 func _on_deposit_arc_finished() -> void:
@@ -1604,6 +1628,7 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 		return
 	if not _book_anim_state.begin_turn_page(delta):
 		return
+	_request_live_page_spread(_book_anim_state.pending_item_index, true)
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_sync_desk_book_ui(true)
@@ -1707,6 +1732,7 @@ func _open_current_book_in_reader_2d() -> void:
 
 
 func _close_desk_book_animated() -> void:
+	_invalidate_live_page_generation(false, false)
 	if not _book_anim_state.begin_closing():
 		_cancel_book_interaction(true)
 		return
@@ -1759,6 +1785,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	_carried_book_rib_count = 4
 	_clear_hand_postit_tabs()
 	pending_postit_color = ""
+	_invalidate_live_page_generation(false, true)
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
 		_desk_book_rig.clear_live_pages()
@@ -2448,10 +2475,135 @@ func _count_active_items() -> int:
 	return total
 
 
+func _start_live_page_base_paper_prewarm() -> void:
+	if _is_live_page_shutdown():
+		return
+	if _live_page_base_paper != null and not _live_page_base_paper.is_empty():
+		return
+	if _live_page_paper_task_id >= 0:
+		return
+	_live_page_paper_job = {"image": null, "done": false}
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_live_page_paper_worker_task").bind(_live_page_paper_job),
+		false,
+		"Prewarm_LivePageBasePaper"
+	)
+	if task_id >= 0:
+		_live_page_paper_task_id = task_id
+	else:
+		_live_page_paper_job = {}
+
+
+func _live_page_paper_worker_task(job: Dictionary) -> void:
+	if _is_live_page_shutdown():
+		return
+	var paper_img: Image = ProceduralPageComposer.build_paper_base_image()
+	if _is_live_page_shutdown():
+		return
+	job["image"] = paper_img
+	job["done"] = true
+
+
+func _try_collect_live_page_base_paper() -> void:
+	if _live_page_paper_task_id < 0:
+		return
+	if not WorkerThreadPool.is_task_completed(_live_page_paper_task_id):
+		return
+	WorkerThreadPool.wait_for_task_completion(_live_page_paper_task_id)
+	_live_page_paper_task_id = -1
+	if bool(_live_page_paper_job.get("done", false)):
+		var collected: Variant = _live_page_paper_job.get("image", null)
+		if collected is Image and not (collected as Image).is_empty():
+			_live_page_base_paper = collected as Image
+	_live_page_paper_job = {}
+
+
 func _get_live_page_base_paper() -> Image:
+	_try_collect_live_page_base_paper()
 	if _live_page_base_paper == null or _live_page_base_paper.is_empty():
 		_live_page_base_paper = ProceduralPageComposer.build_paper_base_image()
 	return _live_page_base_paper
+
+
+func _get_live_page_base_paper_snapshot() -> Image:
+	_try_collect_live_page_base_paper()
+	if _live_page_base_paper != null and not _live_page_base_paper.is_empty():
+		return _live_page_base_paper.duplicate() as Image
+	return null
+
+
+func _get_live_page_generation() -> int:
+	if _live_page_mutex is Mutex:
+		_live_page_mutex.lock()
+		var gen: int = _live_page_generation
+		_live_page_mutex.unlock()
+		return gen
+	return _live_page_generation
+
+
+func _is_live_page_shutdown() -> bool:
+	if _live_page_mutex is Mutex:
+		_live_page_mutex.lock()
+		var shutting_down: bool = _live_page_shutdown
+		_live_page_mutex.unlock()
+		return shutting_down
+	return _live_page_shutdown
+
+
+func _is_live_page_job_cancelled(job_generation: int) -> bool:
+	if _live_page_mutex is Mutex:
+		_live_page_mutex.lock()
+		var cancelled: bool = _live_page_shutdown or job_generation != _live_page_generation
+		_live_page_mutex.unlock()
+		return cancelled
+	return _live_page_shutdown or job_generation != _live_page_generation
+
+
+func _invalidate_live_page_generation(
+	clear_material_cache: bool = false,
+	clear_media_cache: bool = false
+) -> void:
+	if _live_page_mutex is Mutex:
+		_live_page_mutex.lock()
+		_live_page_generation += 1
+		_live_page_mutex.unlock()
+	else:
+		_live_page_generation += 1
+	_live_page_upload_queue.clear()
+	_live_page_in_flight_keys.clear()
+	_live_page_applied_left_key = ""
+	_live_page_applied_right_key = ""
+	if clear_material_cache:
+		_clear_live_page_cache()
+	elif clear_media_cache:
+		_clear_live_page_media_cache()
+
+
+func _shutdown_live_page_workers() -> void:
+	if _live_page_mutex is Mutex:
+		_live_page_mutex.lock()
+		_live_page_shutdown = true
+		_live_page_generation += 1
+		_live_page_mutex.unlock()
+	else:
+		_live_page_shutdown = true
+		_live_page_generation += 1
+
+	if _live_page_paper_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_live_page_paper_task_id)
+		_live_page_paper_task_id = -1
+	_live_page_paper_job = {}
+
+	for task_entry: Dictionary in _live_page_tasks:
+		var task_id: int = int(task_entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+	_live_page_tasks.clear()
+	_live_page_in_flight_keys.clear()
+	_live_page_upload_queue.clear()
+	_live_page_applied_left_key = ""
+	_live_page_applied_right_key = ""
+	_clear_live_page_media_cache()
 
 
 func _get_cached_live_page_material(cache_key: String) -> StandardMaterial3D:
@@ -2485,6 +2637,42 @@ func _put_cached_live_page_material(cache_key: String, mat: StandardMaterial3D) 
 func _clear_live_page_cache() -> void:
 	_live_page_material_cache.clear()
 	_live_page_cache_order.clear()
+	_live_page_applied_left_key = ""
+	_live_page_applied_right_key = ""
+	_clear_live_page_media_cache()
+
+
+func _make_live_page_media_key(item: ShelfItem) -> String:
+	if item == null or item.source == null:
+		return ""
+	return "%s|%s|%s" % [
+		item.source.id,
+		item.source.path.strip_edges(),
+		item.locator.strip_edges(),
+	]
+
+
+func _put_live_page_media_cache(media_key: String, result: MediaLoadResult) -> void:
+	if media_key.is_empty() or result == null or not result.ok:
+		return
+	if _live_page_media_cache.has(media_key):
+		_live_page_media_cache[media_key] = result
+		var existing_idx: int = _live_page_media_cache_order.find(media_key)
+		if existing_idx != -1:
+			_live_page_media_cache_order.remove_at(existing_idx)
+		_live_page_media_cache_order.append(media_key)
+		return
+	while _live_page_media_cache_order.size() >= MAX_LIVE_PAGE_MEDIA_CACHE:
+		var oldest_key: String = _live_page_media_cache_order[0]
+		_live_page_media_cache_order.remove_at(0)
+		_live_page_media_cache.erase(oldest_key)
+	_live_page_media_cache[media_key] = result
+	_live_page_media_cache_order.append(media_key)
+
+
+func _clear_live_page_media_cache() -> void:
+	_live_page_media_cache.clear()
+	_live_page_media_cache_order.clear()
 
 
 func _item_requires_sidecar(item: ShelfItem) -> bool:
@@ -2513,71 +2701,107 @@ func _item_requires_sidecar(item: ShelfItem) -> bool:
 
 
 func _lookup_cached_media_result(item: ShelfItem) -> MediaLoadResult:
-	if _media_loader == null or item == null or item.source == null:
+	if item == null or item.source == null:
 		return null
-	var raw_path: String = item.source.path.strip_edges()
-	var clean_locator: String = item.locator.strip_edges()
-	var base_key: String = "%s|%s|%s" % [item.source.id, raw_path, clean_locator]
-	var txt_key: String = base_key + ":txt"
-	var img_key: String = base_key + ":img"
-	var has_txt: bool = _media_loader._cache.has(txt_key)
-	var has_img: bool = _media_loader._cache.has(img_key)
-	if has_txt and has_img:
-		var txt_idx: int = _media_loader._cache_order.find(txt_key)
-		var img_idx: int = _media_loader._cache_order.find(img_key)
-		if img_idx > txt_idx:
+	var base_key: String = _make_live_page_media_key(item)
+	if _media_loader != null:
+		var txt_key: String = base_key + ":txt"
+		var img_key: String = base_key + ":img"
+		var has_txt: bool = _media_loader._cache.has(txt_key)
+		var has_img: bool = _media_loader._cache.has(img_key)
+		if has_txt and has_img:
+			var txt_idx: int = _media_loader._cache_order.find(txt_key)
+			var img_idx: int = _media_loader._cache_order.find(img_key)
+			if img_idx > txt_idx:
+				return _media_loader._cache[img_key] as MediaLoadResult
+			return _media_loader._cache[txt_key] as MediaLoadResult
+		if has_txt:
+			return _media_loader._cache[txt_key] as MediaLoadResult
+		if has_img:
 			return _media_loader._cache[img_key] as MediaLoadResult
-		return _media_loader._cache[txt_key] as MediaLoadResult
-	if has_txt:
-		return _media_loader._cache[txt_key] as MediaLoadResult
-	if has_img:
-		return _media_loader._cache[img_key] as MediaLoadResult
-	if _media_loader._cache.has(base_key):
-		return _media_loader._cache[base_key] as MediaLoadResult
+		if _media_loader._cache.has(base_key):
+			return _media_loader._cache[base_key] as MediaLoadResult
+	if _live_page_media_cache.has(base_key):
+		var media_idx: int = _live_page_media_cache_order.find(base_key)
+		if media_idx != -1:
+			_live_page_media_cache_order.remove_at(media_idx)
+		_live_page_media_cache_order.append(base_key)
+		return _live_page_media_cache[base_key] as MediaLoadResult
 	return null
 
 
-func _resolve_live_page_material(
+func _make_live_page_keys(item: ShelfItem, item_index: int, side: String) -> Dictionary:
+	var anchor_id: String = item.anchor.id if item.anchor != null else ""
+	var prefix: String = "page|%s|%d|%s|%s|%s" % [
+		item.source_id,
+		item_index,
+		anchor_id,
+		item.locator,
+		side,
+	]
+	return {
+		"full_key": prefix + "|full",
+		"meta_key": prefix + "|meta",
+	}
+
+
+func _make_flyleaf_key(
+	book_title: String,
+	subtitle: String,
+	total_pages: int,
+	source_id: String
+) -> String:
+	return "flyleaf|%s|%s|%s|%d" % [
+		source_id,
+		book_title,
+		subtitle,
+		total_pages,
+	]
+
+
+func _promote_or_find_upload_queue(cache_key: String, current_gen: int, high_priority: bool) -> bool:
+	for idx: int in range(_live_page_upload_queue.size()):
+		var entry: Dictionary = _live_page_upload_queue[idx]
+		if str(entry.get("cache_key", "")) == cache_key and int(entry.get("generation", -1)) == current_gen:
+			if high_priority and idx > 0:
+				entry["high_priority"] = true
+				_live_page_upload_queue.remove_at(idx)
+				_live_page_upload_queue.push_front(entry)
+			return true
+	return false
+
+
+func _enqueue_live_page_item_job(
 	item: ShelfItem,
 	item_index: int,
 	total_pages: int,
 	side: String,
-	allow_sidecar_load: bool
-) -> StandardMaterial3D:
-	if item == null or _material_factory == null:
-		return null
-	var anchor_id: String = item.anchor.id if item.anchor != null else ""
-	var full_key: String = "page|%s|%d|%s|%s|%s|full" % [
-		item.source_id,
-		item_index,
-		anchor_id,
-		item.locator,
-		side,
-	]
-	var meta_key: String = "page|%s|%d|%s|%s|%s|meta" % [
-		item.source_id,
-		item_index,
-		anchor_id,
-		item.locator,
-		side,
-	]
+	allow_sidecar_load: bool,
+	high_priority: bool
+) -> void:
+	if item == null or _material_factory == null or _is_live_page_shutdown():
+		return
 
-	var cached_full: StandardMaterial3D = _get_cached_live_page_material(full_key)
-	if cached_full != null:
-		return cached_full
+	var keys: Dictionary = _make_live_page_keys(item, item_index, side)
+	var full_key: String = str(keys["full_key"])
+	var meta_key: String = str(keys["meta_key"])
+	var current_gen: int = _get_live_page_generation()
 
-	var load_result: MediaLoadResult = _lookup_cached_media_result(item)
-	var skipped_sidecar: bool = false
-	if load_result == null:
-		if not allow_sidecar_load and _item_requires_sidecar(item):
-			skipped_sidecar = true
-			var cached_meta: StandardMaterial3D = _get_cached_live_page_material(meta_key)
-			if cached_meta != null:
-				return cached_meta
-		elif item.source != null and _media_loader != null:
-			load_result = _media_loader.load_item(item.source, item.locator, false, true)
+	var cached_media: MediaLoadResult = _lookup_cached_media_result(item)
+	var skipped_sidecar: bool = (
+		cached_media == null
+		and not allow_sidecar_load
+		and _item_requires_sidecar(item)
+	)
+	var target_key: String = meta_key if skipped_sidecar else full_key
 
-	var base_paper: Image = _get_live_page_base_paper()
+	if _live_page_material_cache.has(target_key):
+		return
+	if _promote_or_find_upload_queue(target_key, current_gen, high_priority):
+		return
+	if int(_live_page_in_flight_keys.get(target_key, -1)) == current_gen:
+		return
+
 	var page_title: String = item.display_title.strip_edges()
 	if page_title.is_empty() and item.anchor != null:
 		page_title = item.anchor.title.strip_edges()
@@ -2592,75 +2816,429 @@ func _resolve_live_page_material(
 			if not clean_tag.is_empty():
 				tags.append(clean_tag)
 
-	var composed: Image = null
-	if load_result != null and load_result.ok and load_result.kind == "image" and load_result.image != null:
-		composed = ProceduralPageComposer.compose_image_page(
-			load_result.image,
-			page_title,
-			page_label,
-			side,
-			base_paper
-		)
-	elif load_result != null and load_result.ok and load_result.kind == "text":
-		var body_slice: String = load_result.text_content
-		if body_slice.length() > LIVE_PAGE_MAX_BODY_CHARS:
-			body_slice = body_slice.substr(0, LIVE_PAGE_MAX_BODY_CHARS)
-		composed = ProceduralPageComposer.compose_text_page(
-			page_title,
-			body_slice,
-			page_label,
-			side,
-			tags,
-			base_paper
-		)
-	else:
-		var fallback_body: String = _build_live_page_fallback_body(item, load_result)
-		composed = ProceduralPageComposer.compose_text_page(
-			page_title,
-			fallback_body,
-			page_label,
-			side,
-			tags,
-			base_paper
-		)
+	var job: Dictionary = {
+		"is_flyleaf": false,
+		"cache_key": target_key,
+		"generation": current_gen,
+		"high_priority": high_priority,
+		"media_key": _make_live_page_media_key(item),
+		"page_title": page_title,
+		"page_label": page_label,
+		"side": side,
+		"tags": tags,
+		"locator": item.locator.strip_edges(),
+		"fallback_body_base": _build_live_page_fallback_body_base(item),
+		"base_paper": _get_live_page_base_paper_snapshot(),
+		"has_prefetched_media": false,
+		"prefetched_ok": false,
+		"prefetched_kind": "",
+		"prefetched_text": "",
+		"prefetched_image": null,
+		"prefetched_error": "",
+		"should_load_media": false,
+		"done": false,
+		"composed_image": null,
+		"media_result": null,
+	}
 
-	var mat: StandardMaterial3D = _material_factory.create_live_page_material(
-		composed,
-		MATERIAL_TEX_SIZE
+	if cached_media != null:
+		job["has_prefetched_media"] = true
+		job["prefetched_ok"] = cached_media.ok
+		job["prefetched_kind"] = cached_media.kind
+		job["prefetched_error"] = cached_media.error_message
+		if cached_media.ok and cached_media.kind == "text":
+			var text_slice: String = cached_media.text_content
+			if text_slice.length() > LIVE_PAGE_MAX_BODY_CHARS:
+				text_slice = text_slice.substr(0, LIVE_PAGE_MAX_BODY_CHARS)
+			job["prefetched_text"] = text_slice
+		elif cached_media.ok and cached_media.kind == "image" and cached_media.image != null and not cached_media.image.is_empty():
+			job["prefetched_image"] = cached_media.image.duplicate() as Image
+	elif not skipped_sidecar and item.source != null:
+		job["should_load_media"] = true
+		job["source_id"] = item.source.id
+		job["source_title"] = item.source.title
+		job["source_type"] = item.source.type
+		job["source_year"] = item.source.year
+		job["source_date"] = item.source.date
+		job["source_path"] = item.source.path
+		job["source_item_count"] = item.source.item_count
+		job["source_locator_kind"] = item.source.locator_kind
+		job["source_dominant_color"] = item.source.dominant_color
+		job["source_description"] = item.source.description
+
+	_live_page_in_flight_keys[target_key] = current_gen
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_live_page_worker_task").bind(job),
+		high_priority,
+		"LivePage_" + side
 	)
-	_put_cached_live_page_material(meta_key if skipped_sidecar else full_key, mat)
-	return mat
+	if task_id >= 0:
+		_live_page_tasks.append({
+			"task_id": task_id,
+			"job": job,
+		})
+	else:
+		_live_page_in_flight_keys.erase(target_key)
 
 
-func _resolve_flyleaf_material(
+func _enqueue_flyleaf_job(
 	book_title: String,
 	subtitle: String,
 	total_pages: int,
-	source_id: String
-) -> StandardMaterial3D:
-	if _material_factory == null:
-		return null
-	var cache_key: String = "flyleaf|%s|%s|%s|%d" % [
-		source_id,
-		book_title,
-		subtitle,
-		total_pages,
-	]
-	var cached: StandardMaterial3D = _get_cached_live_page_material(cache_key)
-	if cached != null:
-		return cached
-	var composed: Image = ProceduralPageComposer.compose_flyleaf_page(
-		book_title,
-		subtitle,
-		total_pages,
-		_get_live_page_base_paper()
+	source_id: String,
+	high_priority: bool
+) -> void:
+	if _material_factory == null or _is_live_page_shutdown():
+		return
+
+	var cache_key: String = _make_flyleaf_key(book_title, subtitle, total_pages, source_id)
+	var current_gen: int = _get_live_page_generation()
+
+	if _live_page_material_cache.has(cache_key):
+		return
+	if _promote_or_find_upload_queue(cache_key, current_gen, high_priority):
+		return
+	if int(_live_page_in_flight_keys.get(cache_key, -1)) == current_gen:
+		return
+
+	var job: Dictionary = {
+		"is_flyleaf": true,
+		"cache_key": cache_key,
+		"generation": current_gen,
+		"high_priority": high_priority,
+		"book_title": book_title,
+		"subtitle": subtitle,
+		"total_pages": total_pages,
+		"base_paper": _get_live_page_base_paper_snapshot(),
+		"done": false,
+		"composed_image": null,
+		"media_result": null,
+	}
+
+	_live_page_in_flight_keys[cache_key] = current_gen
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_live_page_worker_task").bind(job),
+		high_priority,
+		"LivePage_flyleaf"
 	)
-	var mat: StandardMaterial3D = _material_factory.create_live_page_material(
-		composed,
-		MATERIAL_TEX_SIZE
+	if task_id >= 0:
+		_live_page_tasks.append({
+			"task_id": task_id,
+			"job": job,
+		})
+	else:
+		_live_page_in_flight_keys.erase(cache_key)
+
+
+func _live_page_worker_task(job: Dictionary) -> void:
+	# Executado em WorkerThreadPool: APENAS CPU (load isolado + composição + mipmaps), zero Node/SceneTree/ImageTexture
+	var job_gen: int = int(job.get("generation", -1))
+	if _is_live_page_job_cancelled(job_gen):
+		return
+
+	var base_paper_variant: Variant = job.get("base_paper", null)
+	var base_paper: Image = base_paper_variant as Image if base_paper_variant is Image else null
+	var composed: Image = null
+	var loaded_media_result: MediaLoadResult = null
+
+	if bool(job.get("is_flyleaf", false)):
+		composed = ProceduralPageComposer.compose_flyleaf_page(
+			str(job.get("book_title", "")),
+			str(job.get("subtitle", "")),
+			int(job.get("total_pages", 0)),
+			base_paper
+		)
+	else:
+		var page_title: String = str(job.get("page_title", ""))
+		var page_label: String = str(job.get("page_label", ""))
+		var side: String = str(job.get("side", "right"))
+		var tags: PackedStringArray = job.get("tags", PackedStringArray()) as PackedStringArray
+		var locator: String = str(job.get("locator", ""))
+		var fallback_body_base: String = str(job.get("fallback_body_base", ""))
+
+		var media_ok: bool = false
+		var media_kind: String = ""
+		var media_text: String = ""
+		var media_image: Image = null
+		var media_error: String = ""
+
+		if bool(job.get("has_prefetched_media", false)):
+			media_ok = bool(job.get("prefetched_ok", false))
+			media_kind = str(job.get("prefetched_kind", ""))
+			media_text = str(job.get("prefetched_text", ""))
+			media_error = str(job.get("prefetched_error", ""))
+			var pref_img_var: Variant = job.get("prefetched_image", null)
+			if pref_img_var is Image and not (pref_img_var as Image).is_empty():
+				media_image = pref_img_var as Image
+		elif bool(job.get("should_load_media", false)):
+			var worker_source: SourceRecord = SourceRecord.new(
+				str(job.get("source_id", "")),
+				str(job.get("source_title", "")),
+				str(job.get("source_type", "")),
+				int(job.get("source_year", 0)),
+				str(job.get("source_date", "")),
+				str(job.get("source_path", "")),
+				int(job.get("source_item_count", 0)),
+				str(job.get("source_locator_kind", "")),
+				str(job.get("source_dominant_color", "")),
+				str(job.get("source_description", ""))
+			)
+			var worker_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+			var res: MediaLoadResult = worker_loader.load_item(worker_source, locator, false, true)
+			if res != null:
+				media_ok = res.ok
+				media_kind = res.kind
+				media_text = res.text_content
+				media_image = res.image
+				media_error = res.error_message
+				if res.ok:
+					loaded_media_result = res
+
+		if _is_live_page_job_cancelled(job_gen):
+			return
+
+		if media_ok and media_kind == "image" and media_image != null and not media_image.is_empty():
+			composed = ProceduralPageComposer.compose_image_page(
+				media_image,
+				page_title,
+				page_label,
+				side,
+				base_paper
+			)
+		elif media_ok and media_kind == "text":
+			var body_slice: String = media_text
+			if body_slice.length() > LIVE_PAGE_MAX_BODY_CHARS:
+				body_slice = body_slice.substr(0, LIVE_PAGE_MAX_BODY_CHARS)
+			composed = ProceduralPageComposer.compose_text_page(
+				page_title,
+				body_slice,
+				page_label,
+				side,
+				tags,
+				base_paper
+			)
+		else:
+			var fallback_body: String = fallback_body_base
+			if fallback_body.is_empty() and not media_error.strip_edges().is_empty():
+				fallback_body = media_error.strip_edges()
+			if fallback_body.is_empty() and not locator.is_empty():
+				fallback_body = "Ref: %s" % locator
+			composed = ProceduralPageComposer.compose_text_page(
+				page_title,
+				fallback_body,
+				page_label,
+				side,
+				tags,
+				base_paper
+			)
+
+	if _is_live_page_job_cancelled(job_gen):
+		return
+
+	if composed != null and not composed.is_empty():
+		if composed.is_compressed():
+			composed.decompress()
+		if not composed.has_mipmaps():
+			composed.generate_mipmaps(false)
+
+	if _is_live_page_job_cancelled(job_gen):
+		return
+
+	job["composed_image"] = composed
+	job["media_result"] = loaded_media_result
+	job["done"] = true
+
+
+func _poll_live_page_jobs() -> void:
+	_try_collect_live_page_base_paper()
+
+	var current_gen: int = _get_live_page_generation()
+
+	# 1. Recolhe tasks concluídas no WorkerThreadPool (sempre com wait_for_task_completion)
+	if not _live_page_tasks.is_empty():
+		var remaining_tasks: Array[Dictionary] = []
+		for task_entry: Dictionary in _live_page_tasks:
+			var task_id: int = int(task_entry.get("task_id", -1))
+			if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
+				WorkerThreadPool.wait_for_task_completion(task_id)
+				var job: Dictionary = task_entry["job"] as Dictionary
+				var cache_key: String = str(job.get("cache_key", ""))
+				var job_gen: int = int(job.get("generation", -1))
+				if int(_live_page_in_flight_keys.get(cache_key, -1)) == job_gen:
+					_live_page_in_flight_keys.erase(cache_key)
+
+				if job_gen == current_gen and bool(job.get("done", false)):
+					var composed_var: Variant = job.get("composed_image", null)
+					if composed_var is Image and not (composed_var as Image).is_empty():
+						var media_var: Variant = job.get("media_result", null)
+						if media_var is MediaLoadResult and (media_var as MediaLoadResult).ok:
+							_put_live_page_media_cache(str(job.get("media_key", "")), media_var as MediaLoadResult)
+						if (
+							not _live_page_material_cache.has(cache_key)
+							and not _promote_or_find_upload_queue(cache_key, current_gen, bool(job.get("high_priority", false)))
+						):
+							var upload_entry: Dictionary = {
+								"cache_key": cache_key,
+								"generation": job_gen,
+								"high_priority": bool(job.get("high_priority", false)),
+								"composed_image": composed_var as Image,
+							}
+							if bool(upload_entry["high_priority"]):
+								_live_page_upload_queue.push_front(upload_entry)
+							else:
+								_live_page_upload_queue.append(upload_entry)
+			else:
+				remaining_tasks.append(task_entry)
+		_live_page_tasks = remaining_tasks
+
+	# 2. Drena no máximo LIVE_PAGE_MAX_UPLOADS_PER_FRAME uploads de ImageTexture na main thread
+	var uploads_done: int = 0
+	while uploads_done < LIVE_PAGE_MAX_UPLOADS_PER_FRAME and not _live_page_upload_queue.is_empty():
+		var upload_entry: Dictionary = _live_page_upload_queue.pop_front() as Dictionary
+		var entry_gen: int = int(upload_entry.get("generation", -1))
+		var cache_key: String = str(upload_entry.get("cache_key", ""))
+		if entry_gen != current_gen or cache_key.is_empty() or _live_page_material_cache.has(cache_key):
+			continue
+		var img_var: Variant = upload_entry.get("composed_image", null)
+		if not (img_var is Image) or (img_var as Image).is_empty() or _material_factory == null:
+			continue
+		var mat: StandardMaterial3D = _material_factory.create_live_page_material(
+			img_var as Image,
+			MATERIAL_TEX_SIZE
+		)
+		if mat != null:
+			_put_cached_live_page_material(cache_key, mat)
+			uploads_done += 1
+
+	# 3. Se houve upload novo e o livro está em estado seguro, aplica spread pronto e pré-aquece próximo passo
+	if uploads_done > 0 and _can_apply_live_pages_to_desk():
+		var spread_complete: bool = _apply_cached_desk_spread(false, false)
+		if spread_complete and _carried_projection != null and not _carried_projection.items.is_empty():
+			var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+			_schedule_speculative_next_spread(current_idx)
+
+
+func _can_apply_live_pages_to_desk() -> bool:
+	return (
+		_desk_book_rig != null
+		and (
+			_book_anim_state.state == BookAnimationState.State.OPENING
+			or _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+			or _book_anim_state.state == BookAnimationState.State.READER_2D
+		)
 	)
-	_put_cached_live_page_material(cache_key, mat)
-	return mat
+
+
+func _request_live_page_spread(target_index: int, high_priority: bool) -> void:
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	var total_pages: int = _carried_projection.items.size()
+	var clamped_idx: int = clampi(target_index, 0, total_pages - 1)
+	var right_item: ShelfItem = _carried_projection.items[clamped_idx]
+	_enqueue_live_page_item_job(right_item, clamped_idx, total_pages, "right", true, high_priority)
+
+	if clamped_idx <= 0:
+		var book_title: String = _get_active_live_page_book_title(right_item)
+		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
+		_enqueue_flyleaf_job(book_title, _build_flyleaf_subtitle(), total_pages, source_id, high_priority)
+	else:
+		var prev_item: ShelfItem = _carried_projection.items[clamped_idx - 1]
+		_enqueue_live_page_item_job(prev_item, clamped_idx - 1, total_pages, "left", false, high_priority)
+
+
+func _schedule_speculative_next_spread(current_idx: int) -> void:
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	var total_pages: int = _carried_projection.items.size()
+	if current_idx < 0 or current_idx + 1 >= total_pages:
+		return
+
+	# Próxima página esquerda será a atual (normalmente já com mídia em _live_page_media_cache)
+	var next_left_item: ShelfItem = _carried_projection.items[current_idx]
+	_enqueue_live_page_item_job(next_left_item, current_idx, total_pages, "left", false, false)
+
+	# Próxima página direita (pula disparo especulativo de sidecar pesado se ainda não estiver em cache)
+	var next_right_item: ShelfItem = _carried_projection.items[current_idx + 1]
+	if _item_requires_sidecar(next_right_item) and _lookup_cached_media_result(next_right_item) == null:
+		return
+	_enqueue_live_page_item_job(next_right_item, current_idx + 1, total_pages, "right", false, false)
+
+
+func _get_active_live_page_book_title(fallback_item: ShelfItem) -> String:
+	var book_title: String = _carried_projection.title if _carried_projection != null else ""
+	if _carried_book_group != null and not _carried_book_group.title.strip_edges().is_empty():
+		book_title = _carried_book_group.title
+	if book_title.strip_edges().is_empty() and fallback_item != null:
+		book_title = fallback_item.display_title
+	return book_title
+
+
+func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool:
+	if _desk_book_rig == null:
+		return false
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		if force_apply:
+			_desk_book_rig.clear_live_pages()
+			_live_page_applied_left_key = ""
+			_live_page_applied_right_key = ""
+		return false
+
+	var total_pages: int = _carried_projection.items.size()
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
+	var right_item: ShelfItem = _carried_projection.items[current_idx]
+	var right_keys: Dictionary = _make_live_page_keys(right_item, current_idx, "right")
+	var right_full_key: String = str(right_keys["full_key"])
+	var right_meta_key: String = str(right_keys["meta_key"])
+	var right_mat: StandardMaterial3D = _get_cached_live_page_material(right_full_key)
+	var right_applied_key: String = right_full_key if right_mat != null else ""
+	var right_ready: bool = right_mat != null
+	if right_mat == null:
+		var right_meta_mat: StandardMaterial3D = _get_cached_live_page_material(right_meta_key)
+		if right_meta_mat != null:
+			right_mat = right_meta_mat
+			right_applied_key = right_meta_key
+		if enqueue_missing:
+			_enqueue_live_page_item_job(right_item, current_idx, total_pages, "right", true, true)
+
+	var left_mat: StandardMaterial3D = null
+	var left_applied_key: String = ""
+	var left_ready: bool = false
+	if current_idx <= 0:
+		var book_title: String = _get_active_live_page_book_title(right_item)
+		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
+		var subtitle: String = _build_flyleaf_subtitle()
+		var flyleaf_key: String = _make_flyleaf_key(book_title, subtitle, total_pages, source_id)
+		left_mat = _get_cached_live_page_material(flyleaf_key)
+		if left_mat != null:
+			left_applied_key = flyleaf_key
+			left_ready = true
+		elif enqueue_missing:
+			_enqueue_flyleaf_job(book_title, subtitle, total_pages, source_id, true)
+	else:
+		var prev_item: ShelfItem = _carried_projection.items[current_idx - 1]
+		var left_keys: Dictionary = _make_live_page_keys(prev_item, current_idx - 1, "left")
+		var left_full_key: String = str(left_keys["full_key"])
+		var left_meta_key: String = str(left_keys["meta_key"])
+		left_mat = _get_cached_live_page_material(left_full_key)
+		if left_mat != null:
+			left_applied_key = left_full_key
+			left_ready = true
+		else:
+			var left_meta_mat: StandardMaterial3D = _get_cached_live_page_material(left_meta_key)
+			if left_meta_mat != null:
+				left_mat = left_meta_mat
+				left_applied_key = left_meta_key
+				if _item_requires_sidecar(prev_item) and _lookup_cached_media_result(prev_item) == null:
+					left_ready = true
+			if not left_ready and enqueue_missing:
+				_enqueue_live_page_item_job(prev_item, current_idx - 1, total_pages, "left", false, true)
+
+	if force_apply or left_applied_key != _live_page_applied_left_key or right_applied_key != _live_page_applied_right_key:
+		_desk_book_rig.set_live_page_materials(left_mat, right_mat)
+		_live_page_applied_left_key = left_applied_key
+		_live_page_applied_right_key = right_applied_key
+
+	return left_ready and right_ready
 
 
 func _build_flyleaf_subtitle() -> String:
@@ -2682,7 +3260,7 @@ func _build_flyleaf_subtitle() -> String:
 	return " · ".join(parts)
 
 
-func _build_live_page_fallback_body(item: ShelfItem, load_result: MediaLoadResult) -> String:
+func _build_live_page_fallback_body_base(item: ShelfItem) -> String:
 	var lines: PackedStringArray = PackedStringArray()
 	if item != null and item.anchor != null:
 		if not item.anchor.note.strip_edges().is_empty():
@@ -2708,11 +3286,6 @@ func _build_live_page_fallback_body(item: ShelfItem, load_result: MediaLoadResul
 	if lines.is_empty() and item != null and item.source != null:
 		if not item.source.description.strip_edges().is_empty():
 			lines.append(item.source.description.strip_edges())
-	if lines.is_empty() and load_result != null and not load_result.ok:
-		if not load_result.error_message.strip_edges().is_empty():
-			lines.append(load_result.error_message.strip_edges())
-	if lines.is_empty() and item != null and not item.locator.strip_edges().is_empty():
-		lines.append("Ref: %s" % item.locator.strip_edges())
 	return "\n".join(lines)
 
 
@@ -2732,41 +3305,7 @@ func _format_live_page_meta_value(value: Variant) -> String:
 func _refresh_desk_book_live_pages() -> void:
 	if _desk_book_rig == null:
 		return
-	if _carried_projection == null or _carried_projection.items.is_empty():
-		_desk_book_rig.clear_live_pages()
-		return
-
-	var total_pages: int = _carried_projection.items.size()
-	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
-	var right_item: ShelfItem = _carried_projection.items[current_idx]
-	var right_mat: StandardMaterial3D = _resolve_live_page_material(
-		right_item,
-		current_idx,
-		total_pages,
-		"right",
-		true
-	)
-
-	var left_mat: StandardMaterial3D = null
-	if current_idx <= 0:
-		var book_title: String = _carried_projection.title
-		if _carried_book_group != null and not _carried_book_group.title.strip_edges().is_empty():
-			book_title = _carried_book_group.title
-		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
-		left_mat = _resolve_flyleaf_material(
-			book_title,
-			_build_flyleaf_subtitle(),
-			total_pages,
-			source_id
-		)
-	else:
-		var prev_item: ShelfItem = _carried_projection.items[current_idx - 1]
-		left_mat = _resolve_live_page_material(
-			prev_item,
-			current_idx - 1,
-			total_pages,
-			"left",
-			false
-		)
-
-	_desk_book_rig.set_live_page_materials(left_mat, right_mat)
+	var spread_complete: bool = _apply_cached_desk_spread(true, true)
+	if spread_complete and _carried_projection != null and not _carried_projection.items.is_empty():
+		var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+		_schedule_speculative_next_spread(current_idx)

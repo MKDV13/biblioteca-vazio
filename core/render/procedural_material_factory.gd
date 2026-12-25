@@ -393,11 +393,13 @@ func create_live_page_material(
 		return base_mat
 
 	var live_mat: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
-	var upload_img: Image = page_image.duplicate() as Image
-	if upload_img.is_compressed():
-		upload_img.decompress()
-	if not upload_img.has_mipmaps():
-		upload_img.generate_mipmaps(false)
+	var upload_img: Image = page_image
+	if upload_img.is_compressed() or not upload_img.has_mipmaps():
+		upload_img = page_image.duplicate() as Image
+		if upload_img.is_compressed():
+			upload_img.decompress()
+		if not upload_img.has_mipmaps():
+			upload_img.generate_mipmaps(false)
 
 	live_mat.albedo_color = Color.WHITE
 	live_mat.albedo_texture = ImageTexture.create_from_image(upload_img)
