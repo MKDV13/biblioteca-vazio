@@ -99,6 +99,7 @@ var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
+var _lamp_light_cone_material: ShaderMaterial = null
 var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
 var _bulb_base_albedo: Color = BULB_BASE_COLOR
 var _bulb_base_emission_enabled: bool = false
@@ -350,6 +351,8 @@ func _start_lamp_flicker(sound_enabled: bool) -> void:
 func _apply_lamp_flicker_factor(factor: float) -> void:
 	if _desk_light != null:
 		_desk_light.light_energy = _lamp_base_energy * factor
+	if _lamp_light_cone_material != null:
+		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", factor)
 	if _bulb_material != null:
 		_bulb_material.albedo_color = Color(
 			_bulb_base_albedo.r * factor,
@@ -368,6 +371,8 @@ func _restore_lamp_flicker() -> void:
 	_lamp_flicker_seed = 0
 	if _desk_light != null:
 		_desk_light.light_energy = _lamp_base_energy
+	if _lamp_light_cone_material != null:
+		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", 1.0)
 	if _bulb_material != null:
 		_bulb_material.albedo_color = _bulb_base_albedo
 		_bulb_material.emission_enabled = _bulb_base_emission_enabled
@@ -740,10 +745,13 @@ func _build_desk_and_warm_light() -> void:
 	_desk_top_material = _material_factory.get_wood_material("desk_wood")
 	_desk_wood_node = MeshInstance3D.new()
 	_desk_wood_node.name = "DeskWoodMesh"
+	var desk_top_size: Vector3 = Vector3(2.2, 0.08, 1.05)
+	var desk_leg_height: float = 0.74
+	var desk_leg_thickness: float = 0.08
 	_desk_wood_node.mesh = ProceduralMeshBakery.build_desk_wood_mesh(
-		Vector3(2.2, 0.08, 1.05),
-		0.74,
-		0.08,
+		desk_top_size,
+		desk_leg_height,
+		desk_leg_thickness,
 		0.085,
 		6,
 		501
@@ -759,6 +767,31 @@ func _build_desk_and_warm_light() -> void:
 	desk_collider.position = Vector3(0.0, 0.55, 0.0)
 	desk_root.add_child(desk_collider)
 
+	var desk_leg_x: float = maxf(
+		desk_top_size.x * 0.5 - minf(0.075, desk_top_size.x * 0.12) - desk_leg_thickness * 0.5,
+		desk_leg_thickness * 0.6
+	)
+	var desk_leg_z: float = maxf(
+		desk_top_size.z * 0.5 - minf(0.065, desk_top_size.z * 0.14) - desk_leg_thickness * 0.5,
+		desk_leg_thickness * 0.6
+	)
+	var desk_foot_positions: Array[Vector2] = [
+		Vector2(-desk_leg_x, -desk_leg_z),
+		Vector2(desk_leg_x, -desk_leg_z),
+		Vector2(-desk_leg_x, desk_leg_z),
+		Vector2(desk_leg_x, desk_leg_z),
+	]
+	for foot_idx: int in range(desk_foot_positions.size()):
+		var foot_position: Vector2 = desk_foot_positions[foot_idx]
+		_add_contact_shadow(
+			desk_root,
+			"DeskFootContactShadow_%d" % foot_idx,
+			Vector3(foot_position.x, 0.002, foot_position.y),
+			Vector2(0.14, 0.14),
+			"radial",
+			0.56
+		)
+
 	_desk_book_rig = DeskBookRig.new()
 	_desk_book_rig.name = "DeskBookRig"
 	_desk_book_rig.set_material_factory(_material_factory)
@@ -768,21 +801,64 @@ func _build_desk_and_warm_light() -> void:
 
 	var lamp_x: float = 0.88
 	var lamp_z: float = -0.30
+	var lamp_base_height: float = 0.04
+	var lamp_stem_height: float = 0.442
+	var lamp_shade_height: float = 0.15
+	var lamp_shade_bottom_radius: float = 0.19
+	var lamp_shade_bottom_y: float = (
+		lamp_base_height + lamp_stem_height - lamp_shade_height * 0.18
+	)
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
 	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
 	lamp_metal_node.name = "LampMetalMesh"
 	lamp_metal_node.mesh = ProceduralMeshBakery.build_lamp_metal_mesh(
 		0.14,
-		0.04,
-		0.442,
-		0.15,
-		0.19,
+		lamp_base_height,
+		lamp_stem_height,
+		lamp_shade_height,
+		lamp_shade_bottom_radius,
 		0.08,
 		16
 	)
 	lamp_metal_node.material_override = lamp_metal_mat
 	lamp_metal_node.position = Vector3(lamp_x, DESK_SURFACE_Y, lamp_z)
 	desk_root.add_child(lamp_metal_node)
+
+	var lamp_inner_glow: MeshInstance3D = MeshInstance3D.new()
+	lamp_inner_glow.name = "LampInnerGlow"
+	lamp_inner_glow.mesh = ProceduralMeshBakery.build_lamp_inner_glow_mesh()
+	lamp_inner_glow.material_override = _material_factory.get_lamp_inner_glow_material()
+	lamp_inner_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lamp_inner_glow.position = Vector3(
+		lamp_x,
+		DESK_SURFACE_Y + lamp_shade_bottom_y,
+		lamp_z
+	)
+	desk_root.add_child(lamp_inner_glow)
+
+	var lamp_light_cone: MeshInstance3D = MeshInstance3D.new()
+	lamp_light_cone.name = "LampLightCone"
+	lamp_light_cone.mesh = ProceduralMeshBakery.build_lamp_light_cone_mesh()
+	_lamp_light_cone_material = (
+		_material_factory.get_lamp_light_cone_material().duplicate() as ShaderMaterial
+	)
+	lamp_light_cone.material_override = _lamp_light_cone_material
+	lamp_light_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lamp_light_cone.position = Vector3(
+		lamp_x,
+		DESK_SURFACE_Y + lamp_shade_bottom_y,
+		lamp_z
+	)
+	desk_root.add_child(lamp_light_cone)
+
+	_add_contact_shadow(
+		desk_root,
+		"LampBaseContactShadow",
+		Vector3(lamp_x, DESK_SURFACE_Y + 0.0015, lamp_z),
+		Vector2(0.36, 0.36),
+		"radial",
+		0.62
+	)
 
 	var bulb_node: MeshInstance3D = MeshInstance3D.new()
 	bulb_node.name = "LampBulbVisual"
@@ -837,6 +913,27 @@ func _build_desk_and_warm_light() -> void:
 	_build_postit_pads(desk_root)
 
 
+func _add_contact_shadow(
+	parent: Node3D,
+	node_name: String,
+	position: Vector3,
+	size: Vector2,
+	shape: String,
+	opacity: float,
+	yaw_rad: float = 0.0
+) -> void:
+	var shadow_node: MeshInstance3D = MeshInstance3D.new()
+	shadow_node.name = node_name
+	var shadow_mesh: QuadMesh = QuadMesh.new()
+	shadow_mesh.size = size
+	shadow_node.mesh = shadow_mesh
+	shadow_node.material_override = _material_factory.get_contact_shadow_material(shape, opacity)
+	shadow_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shadow_node.position = position
+	shadow_node.rotation = Vector3(-PI * 0.5, yaw_rad, 0.0)
+	parent.add_child(shadow_node)
+
+
 func _build_postit_pads(desk_root: StaticBody3D) -> void:
 	var pad_mesh: BoxMesh = BoxMesh.new()
 	pad_mesh.size = POSTIT_PAD_SIZE
@@ -851,14 +948,26 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 		pad_body.name = "PostitPad_%s" % color_key
 		pad_body.collision_layer = COLLISION_LAYER_POSTIT_PAD
 		pad_body.collision_mask = 0
-		pad_body.position = Vector3(
+		var pad_position: Vector3 = Vector3(
 			POSTIT_PAD_ORIGIN_XZ.x + float(idx) * POSTIT_PAD_STEP_XZ.x,
 			base_y,
 			POSTIT_PAD_ORIGIN_XZ.y + float(idx) * POSTIT_PAD_STEP_XZ.y
 		)
-		pad_body.rotation = Vector3(0.0, deg_to_rad(POSTIT_PAD_YAWS_DEG[idx % POSTIT_PAD_YAWS_DEG.size()]), 0.0)
+		var pad_yaw: float = deg_to_rad(POSTIT_PAD_YAWS_DEG[idx % POSTIT_PAD_YAWS_DEG.size()])
+		pad_body.position = pad_position
+		pad_body.rotation = Vector3(0.0, pad_yaw, 0.0)
 		pad_body.set_meta("postit_color", color_key)
 		pad_body.set_meta("base_y", base_y)
+
+		_add_contact_shadow(
+			desk_root,
+			"PostitContactShadow_%s" % color_key,
+			Vector3(pad_position.x, DESK_SURFACE_Y + 0.0015, pad_position.z),
+			Vector2(0.074, 0.074),
+			"rounded_rect",
+			0.48,
+			pad_yaw
+		)
 
 		var pad_visual: MeshInstance3D = MeshInstance3D.new()
 		pad_visual.name = "PadMesh"
