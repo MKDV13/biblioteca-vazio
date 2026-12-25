@@ -4,10 +4,15 @@ extends Node3D
 const BOOK_WIDTH: float = 0.28
 const BOOK_LENGTH: float = 0.37
 const COVER_THICKNESS: float = 0.013
+const COVER_OVERHANG: float = 0.007
 const BASE_PAGES_THICKNESS: float = 0.034
 const MIN_PAGES_THICKNESS: float = 0.018
 const MAX_PAGES_THICKNESS: float = 0.064
 const SPINE_THICKNESS: float = 0.016
+const PAGE_ARCH_HEIGHT: float = 0.010
+const NOTE_CURVE_CLEARANCE_Y: float = 0.0022
+const MIN_SIDE_THICKNESS_RATIO: float = 0.18
+const MESH_CACHE_LIMIT: int = 64
 
 const PICKUP_DURATION_SEC: float = 0.22
 const DEPOSIT_DURATION_SEC: float = 0.22
@@ -17,21 +22,37 @@ const CLOSE_COVER_DURATION_SEC: float = 0.18
 const PAGE_TURN_DURATION_SEC: float = 0.18
 const MATERIAL_TEX_SIZE: int = 256
 
-const COVER_CLOSED_RAD: float = 0.0
-const COVER_OPEN_RAD: float = deg_to_rad(158.0)
+# Folha frontal estende-se em -X: rotação negativa em Z faz o arco passar por cima (+Y).
+const COVER_OPEN_RAD: float = 0.0
+const COVER_CLOSED_RAD: float = deg_to_rad(-166.0)
 const PAGE_RIGHT_RAD: float = deg_to_rad(6.0)
-const PAGE_LEFT_RAD: float = deg_to_rad(156.0)
+const PAGE_LEFT_RAD: float = deg_to_rad(168.0)
+
+# Base ortonormal (det = +1) que deita o livro fechado horizontalmente sobre o tampo:
+# local +X (espessura) -> +Y (cima), local +Y (altura) -> -Z (frente), local +Z (lombada) -> -X (dobradiça).
+const DESK_CLOSED_LOCAL_BASIS: Basis = Basis(
+	Vector3(0.0, 1.0, 0.0),
+	Vector3(0.0, 0.0, -1.0),
+	Vector3(-1.0, 0.0, 0.0)
+)
 
 var _book_root: Node3D = null
+var _back_cover_mesh: MeshInstance3D = null
 var _front_cover_pivot: Node3D = null
-var _open_cover_mesh: MeshInstance3D = null
+var _front_cover_mesh: MeshInstance3D = null
 var _page_flip_pivot: Node3D = null
+var _turning_leaf_mesh: MeshInstance3D = null
 var _left_pages_mesh: MeshInstance3D = null
 var _right_pages_mesh: MeshInstance3D = null
 var _bookmark_ribbon: MeshInstance3D = null
 var _contact_shadow: MeshInstance3D = null
 
 static var _fallback_material_factory: ProceduralMaterialFactory = null
+static var _postit_note_mesh: BoxMesh = null
+static var _open_block_mesh_cache: Dictionary = {}
+static var _back_cover_mesh_cache: Dictionary = {}
+static var _front_cover_mesh_cache: Dictionary = {}
+static var _turning_leaf_mesh_cache: Dictionary = {}
 
 var _material_factory: ProceduralMaterialFactory = null
 var _book_key: String = "default"
@@ -53,8 +74,9 @@ var _open_page_material: StandardMaterial3D = null
 var _page_edges_material: StandardMaterial3D = null
 var _left_live_page_material: StandardMaterial3D = null
 var _right_live_page_material: StandardMaterial3D = null
+var _turning_leaf_material: ShaderMaterial = null
 var _ribbon_material: StandardMaterial3D = null
-var _shadow_material: StandardMaterial3D = null
+var _shadow_material: ShaderMaterial = null
 
 var _transit_mesh: MeshInstance3D = null
 var _transit_start_xform: Transform3D = Transform3D.IDENTITY
@@ -64,29 +86,142 @@ var _transit_arc_height: float = 0.14
 var _transit_spin_rad: float = 0.0
 
 var _current_pages_thickness: float = BASE_PAGES_THICKNESS
+var _has_reading_progress: bool = false
+var _reading_progress: float = 0.5
+var _left_pages_thickness: float = BASE_PAGES_THICKNESS * 0.5
+var _right_pages_thickness: float = BASE_PAGES_THICKNESS * 0.5
+var _last_mesh_signature: String = ""
+var _last_transit_signature: String = ""
+var _mesh_rebuild_count: int = 0
+
 var _transit_tween: Tween = null
 var _cover_tween: Tween = null
 var _settle_tween: Tween = null
 var _page_tween: Tween = null
 
-static var _postit_note_mesh: BoxMesh = null
-
 var _postit_projection: Dictionary = {}
 var _postit_roots: Array[Node3D] = []
+var _postit_tab_pick_entries: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	if _material_factory == null:
 		_material_factory = _get_fallback_material_factory()
-	_build_rig()
+	if _book_root == null:
+		_build_rig()
 	set_page_count(3)
 	set_book_visible(false)
+
+
+func _can_run_tween() -> bool:
+	return is_inside_tree() and get_tree() != null
 
 
 static func _get_fallback_material_factory() -> ProceduralMaterialFactory:
 	if _fallback_material_factory == null:
 		_fallback_material_factory = ProceduralMaterialFactory.new()
 	return _fallback_material_factory
+
+
+static func _quantize_half_mm(value: float) -> int:
+	return roundi(value * 2000.0)
+
+
+static func _put_cached_mesh(cache: Dictionary, key: String, mesh: ArrayMesh) -> void:
+	if cache.size() >= MESH_CACHE_LIMIT and not cache.has(key):
+		cache.clear()
+	cache[key] = mesh
+
+
+static func _get_cached_open_block_mesh(
+	page_width: float,
+	page_depth: float,
+	block_thickness: float,
+	is_right_side: bool
+) -> ArrayMesh:
+	var key: String = "%d|%d|%d|%d" % [
+		_quantize_half_mm(page_width),
+		_quantize_half_mm(page_depth),
+		_quantize_half_mm(block_thickness),
+		1 if is_right_side else 0,
+	]
+	if _open_block_mesh_cache.has(key):
+		return _open_block_mesh_cache[key] as ArrayMesh
+	var mesh: ArrayMesh = ProceduralMeshBakery.build_open_book_block_mesh(
+		page_width,
+		page_depth,
+		block_thickness,
+		is_right_side,
+		PAGE_ARCH_HEIGHT,
+		8
+	)
+	_put_cached_mesh(_open_block_mesh_cache, key, mesh)
+	return mesh
+
+
+static func _get_cached_back_cover_mesh(
+	page_width: float,
+	page_depth: float
+) -> ArrayMesh:
+	var key: String = "%d|%d|%d|%d|%d" % [
+		_quantize_half_mm(page_width),
+		_quantize_half_mm(page_depth),
+		_quantize_half_mm(COVER_THICKNESS),
+		_quantize_half_mm(SPINE_THICKNESS),
+		_quantize_half_mm(COVER_OVERHANG),
+	]
+	if _back_cover_mesh_cache.has(key):
+		return _back_cover_mesh_cache[key] as ArrayMesh
+	var mesh: ArrayMesh = ProceduralMeshBakery.build_open_book_back_and_spine_mesh(
+		page_width,
+		page_depth,
+		COVER_THICKNESS,
+		SPINE_THICKNESS,
+		COVER_OVERHANG
+	)
+	_put_cached_mesh(_back_cover_mesh_cache, key, mesh)
+	return mesh
+
+
+static func _get_cached_front_cover_mesh(
+	page_width: float,
+	page_depth: float
+) -> ArrayMesh:
+	var key: String = "%d|%d|%d|%d" % [
+		_quantize_half_mm(page_width),
+		_quantize_half_mm(page_depth),
+		_quantize_half_mm(COVER_THICKNESS),
+		_quantize_half_mm(COVER_OVERHANG),
+	]
+	if _front_cover_mesh_cache.has(key):
+		return _front_cover_mesh_cache[key] as ArrayMesh
+	var mesh: ArrayMesh = ProceduralMeshBakery.build_open_book_front_cover_mesh(
+		page_width,
+		page_depth,
+		COVER_THICKNESS,
+		COVER_OVERHANG
+	)
+	_put_cached_mesh(_front_cover_mesh_cache, key, mesh)
+	return mesh
+
+
+static func _get_cached_turning_leaf_mesh(
+	page_width: float,
+	page_depth: float
+) -> ArrayMesh:
+	var key: String = "%d|%d" % [
+		_quantize_half_mm(page_width),
+		_quantize_half_mm(page_depth),
+	]
+	if _turning_leaf_mesh_cache.has(key):
+		return _turning_leaf_mesh_cache[key] as ArrayMesh
+	var mesh: ArrayMesh = ProceduralMeshBakery.build_turning_leaf_mesh(
+		page_width,
+		page_depth,
+		8
+	)
+	_put_cached_mesh(_turning_leaf_mesh_cache, key, mesh)
+	return mesh
 
 
 func set_material_factory(factory: ProceduralMaterialFactory = null) -> void:
@@ -99,6 +234,8 @@ func set_book_key(book_key: String) -> void:
 	if _book_key == book_key:
 		return
 	clear_live_pages()
+	_has_reading_progress = false
+	_reading_progress = 0.5
 	_book_key = book_key
 	if _book_root != null:
 		_refresh_cover_material()
@@ -129,6 +266,8 @@ func clear_live_pages() -> void:
 	_left_live_page_material = null
 	_right_live_page_material = null
 	_apply_live_page_materials_to_meshes()
+	if _turning_leaf_material != null:
+		_turning_leaf_material.set_shader_parameter("has_page_texture", false)
 
 
 func _apply_live_page_materials_to_meshes() -> void:
@@ -146,8 +285,8 @@ func _apply_live_page_materials_to_meshes() -> void:
 
 func set_book_dimensions(book_size: Vector3, rib_count: int) -> void:
 	_source_book_size = book_size
-	_book_page_width = book_size.z
-	_book_page_depth = book_size.y
+	_book_page_width = maxf(book_size.z, 0.04)
+	_book_page_depth = maxf(book_size.y, 0.05)
 	_book_rib_count = rib_count
 	_has_source_dimensions = true
 	_apply_thickness(_resolve_pages_thickness())
@@ -172,6 +311,68 @@ func set_page_count(page_count: int) -> void:
 		_apply_thickness(clampf(BASE_PAGES_THICKNESS * factor, MIN_PAGES_THICKNESS, MAX_PAGES_THICKNESS))
 
 
+func set_reading_progress(current_index: int, total_items: int) -> void:
+	if total_items <= 1:
+		_has_reading_progress = false
+		_reading_progress = 0.5
+	else:
+		_has_reading_progress = true
+		_reading_progress = clampf(float(current_index) / float(total_items - 1), 0.0, 1.0)
+	_apply_thickness(_current_pages_thickness)
+
+
+func get_reading_progress() -> float:
+	return _reading_progress
+
+
+func get_left_pages_thickness() -> float:
+	return _left_pages_thickness
+
+
+func get_right_pages_thickness() -> float:
+	return _right_pages_thickness
+
+
+func get_mesh_rebuild_count() -> int:
+	return _mesh_rebuild_count
+
+
+func get_bookmark_ribbon_local_position() -> Vector3:
+	if _bookmark_ribbon != null:
+		return _bookmark_ribbon.position
+	return Vector3.ZERO
+
+
+func set_cover_open_progress(t: float) -> void:
+	if _front_cover_pivot == null:
+		return
+	var clamped_t: float = clampf(t, 0.0, 1.0)
+	_front_cover_pivot.rotation = Vector3(
+		0.0,
+		0.0,
+		lerpf(COVER_CLOSED_RAD, COVER_OPEN_RAD, clamped_t)
+	)
+
+
+func get_front_cover_min_local_y() -> float:
+	if _front_cover_mesh == null or _front_cover_mesh.mesh == null or _front_cover_pivot == null or _book_root == null:
+		return 0.0
+	var local_xf: Transform3D = _book_root.transform * _front_cover_pivot.transform * _front_cover_mesh.transform
+	var min_y: float = INF
+	for surf_idx: int in range(_front_cover_mesh.mesh.get_surface_count()):
+		var arrays: Array = _front_cover_mesh.mesh.surface_get_arrays(surf_idx)
+		if arrays.size() <= Mesh.ARRAY_VERTEX:
+			continue
+		var verts_var: Variant = arrays[Mesh.ARRAY_VERTEX]
+		if not (verts_var is PackedVector3Array):
+			continue
+		for v: Vector3 in (verts_var as PackedVector3Array):
+			var tv: Vector3 = local_xf * v
+			if tv.y < min_y:
+				min_y = tv.y
+	return min_y if min_y < INF else 0.0
+
+
 func set_book_visible(is_visible: bool) -> void:
 	if _book_root != null:
 		_book_root.visible = is_visible
@@ -181,6 +382,8 @@ func set_book_visible(is_visible: bool) -> void:
 		clear_postits()
 		if _page_flip_pivot != null:
 			_page_flip_pivot.visible = false
+		if _turning_leaf_material != null:
+			_turning_leaf_material.set_shader_parameter("turn_progress", 0.0)
 
 
 func set_desk_postits(projection: Dictionary) -> void:
@@ -193,13 +396,18 @@ func clear_postits() -> void:
 	_free_postit_nodes()
 
 
+func get_postit_tab_pick_entries() -> Array[Dictionary]:
+	return _postit_tab_pick_entries.duplicate(true)
+
+
 func _free_postit_nodes() -> void:
+	_postit_tab_pick_entries.clear()
 	for root: Node3D in _postit_roots:
 		if is_instance_valid(root):
 			var root_parent: Node = root.get_parent()
 			if root_parent != null:
 				root_parent.remove_child(root)
-			root.queue_free()
+			root.free()
 	_postit_roots.clear()
 
 
@@ -207,8 +415,9 @@ func _rebuild_postit_nodes() -> void:
 	_free_postit_nodes()
 	if _postit_projection.is_empty() or _right_pages_mesh == null or _left_pages_mesh == null:
 		return
-	var right_size: Vector3 = Vector3(_book_page_width, _current_pages_thickness, _book_page_depth)
-	var left_size: Vector3 = right_size
+
+	var left_size: Vector3 = Vector3(_book_page_width, _left_pages_thickness, _book_page_depth)
+	var right_size: Vector3 = Vector3(_book_page_width, _right_pages_thickness, _book_page_depth)
 
 	var left_holder: Node3D = Node3D.new()
 	left_holder.name = "LeftPostitTabs"
@@ -216,16 +425,16 @@ func _rebuild_postit_nodes() -> void:
 	_postit_roots.append(left_holder)
 
 	var left_tabs: Array = _projection_list("left_tabs")
+	var left_ratios: PackedFloat32Array = _compute_side_tab_ratios(left_tabs, "left")
 	for tab_idx: int in range(left_tabs.size()):
 		var left_tab: Dictionary = left_tabs[tab_idx] as Dictionary
-		left_tab["page_ratio"] = _get_side_tab_ratio(left_tab, left_tabs, "left")
-		_add_side_tab(left_holder, left_tab, left_size, "left", tab_idx, false)
+		_add_side_tab(left_holder, left_tab, left_ratios[tab_idx], left_size, "left", tab_idx, false)
 
 	var right_tabs: Array = _projection_list("right_tabs")
+	var right_ratios: PackedFloat32Array = _compute_side_tab_ratios(right_tabs, "right")
 	for tab_idx: int in range(right_tabs.size()):
 		var right_tab: Dictionary = right_tabs[tab_idx] as Dictionary
-		right_tab["page_ratio"] = _get_side_tab_ratio(right_tab, right_tabs, "right")
-		_add_side_tab(_right_pages_mesh, right_tab, right_size, "right", tab_idx, true)
+		_add_side_tab(_right_pages_mesh, right_tab, right_ratios[tab_idx], right_size, "right", tab_idx, true)
 
 	var page_size: Vector2 = Vector2(right_size.x, right_size.z)
 	var notes: Array = _projection_list("current_page_postits")
@@ -243,59 +452,79 @@ func _rebuild_postit_nodes() -> void:
 			float(note.get("v", PostitQuery.DEFAULT_POS_V)),
 			note_idx
 		)
-		var page_u: float = clampf(surface_pos.x / right_size.x + 0.5, 0.0, 1.0)
-		note_node.position = (
-			Vector3(
-				surface_pos.x + right_size.x * 0.5,
-				right_size.y + ProceduralMeshBakery.sample_open_page_arch_y(page_u) + surface_pos.y,
-				surface_pos.z
-			)
-			+ Postit3DLayout.compute_desk_note_edge_offset(edge)
+		var edge_offset: Vector3 = Postit3DLayout.compute_desk_note_edge_offset(edge)
+		var local_x: float = surface_pos.x + right_size.x * 0.5 + edge_offset.x
+		var local_z: float = surface_pos.z + edge_offset.z
+		var page_u: float = clampf(local_x / maxf(right_size.x, 0.04), 0.0, 1.0)
+		var arch_y: float = ProceduralMeshBakery.sample_open_page_arch_y(page_u, PAGE_ARCH_HEIGHT)
+		var slope: float = ProceduralMeshBakery.sample_open_page_arch_slope(page_u, PAGE_ARCH_HEIGHT, right_size.x)
+		note_node.position = Vector3(
+			local_x,
+			right_size.y + arch_y + surface_pos.y + NOTE_CURVE_CLEARANCE_Y,
+			local_z
 		)
+		note_node.rotation = Vector3(0.0, 0.0, atan2(slope, 1.0))
 		_right_pages_mesh.add_child(note_node)
 		_postit_roots.append(note_node)
 
 
-func _get_side_tab_ratio(tab: Dictionary, side_tabs: Array, side: String) -> float:
-	var page_index: int = int(tab.get("page_index", -1))
-	var current_page_index: int = int(_postit_projection.get("current_page_index", -1))
-	var total_pages: int = int(_postit_projection.get("total_pages", 0))
-	if page_index >= 0 and current_page_index >= 0 and total_pages > 0:
-		var side_page_count: int = current_page_index if side == "left" else total_pages - current_page_index - 1
-		if side_page_count <= 1:
-			return 0.5
-		var offset: int = page_index if side == "left" else page_index - current_page_index - 1
-		return clampf(float(offset) / float(side_page_count - 1), 0.0, 1.0)
+func _compute_side_tab_ratios(side_tabs: Array, side: String) -> PackedFloat32Array:
+	var ratios: PackedFloat32Array = PackedFloat32Array()
+	ratios.resize(side_tabs.size())
+	if side_tabs.is_empty():
+		return ratios
 
 	var min_ratio: float = 1.0
 	var max_ratio: float = 0.0
 	for raw_tab: Variant in side_tabs:
 		if not (raw_tab is Dictionary):
 			continue
-		var ratio: float = clampf(float((raw_tab as Dictionary).get("page_ratio", 0.5)), 0.0, 1.0)
-		min_ratio = minf(min_ratio, ratio)
-		max_ratio = maxf(max_ratio, ratio)
-	if is_equal_approx(min_ratio, max_ratio):
-		return 0.5
-	return clampf((float(tab.get("page_ratio", 0.5)) - min_ratio) / (max_ratio - min_ratio), 0.0, 1.0)
+		var r_val: float = clampf(float((raw_tab as Dictionary).get("page_ratio", 0.5)), 0.0, 1.0)
+		min_ratio = minf(min_ratio, r_val)
+		max_ratio = maxf(max_ratio, r_val)
+
+	var current_page_index: int = int(_postit_projection.get("current_page_index", -1))
+	var total_pages: int = int(_postit_projection.get("total_pages", 0))
+	for i: int in range(side_tabs.size()):
+		var raw_tab: Variant = side_tabs[i]
+		if not (raw_tab is Dictionary):
+			ratios[i] = 0.5
+			continue
+		var tab: Dictionary = raw_tab as Dictionary
+		var page_index: int = int(tab.get("page_index", -1))
+		if page_index >= 0 and current_page_index >= 0 and total_pages > 0:
+			var side_page_count: int = current_page_index if side == "left" else total_pages - current_page_index - 1
+			if side_page_count <= 1:
+				ratios[i] = 0.5
+			else:
+				var offset: int = page_index if side == "left" else page_index - current_page_index - 1
+				ratios[i] = clampf(float(offset) / float(side_page_count - 1), 0.0, 1.0)
+		elif is_equal_approx(min_ratio, max_ratio):
+			ratios[i] = 0.5
+		else:
+			var raw_ratio: float = float(tab.get("page_ratio", 0.5))
+			ratios[i] = clampf((raw_ratio - min_ratio) / (max_ratio - min_ratio), 0.0, 1.0)
+	return ratios
 
 
 func _add_side_tab(
 	parent: Node3D,
 	tab: Dictionary,
+	computed_ratio: float,
 	block_size: Vector3,
 	side: String,
 	tab_idx: int,
 	track_as_root: bool
 ) -> void:
+	var tab_color: String = str(tab.get("color", PostitQuery.DEFAULT_COLOR))
 	var tab_node: MeshInstance3D = MeshInstance3D.new()
 	tab_node.name = "PostitTab_%s_%02d" % [side, tab_idx]
 	tab_node.mesh = ShelfBlock.get_postit_tab_mesh()
-	tab_node.material_override = ShelfBlock.get_postit_material(str(tab.get("color", PostitQuery.DEFAULT_COLOR)))
+	tab_node.material_override = ShelfBlock.get_postit_material(tab_color)
 	tab_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tab_node.position = Postit3DLayout.compute_desk_side_tab_local_pos(
 		block_size,
-		float(tab.get("page_ratio", 0.5)),
+		computed_ratio,
 		side,
 		tab_idx
 	)
@@ -304,12 +533,31 @@ func _add_side_tab(
 	var stack_ratio: float = clampf(tab_node.position.y / maxf(block_size.y, 0.004) + 0.5, 0.0, 1.0)
 	tab_node.position.y = (
 		block_size.y * stack_ratio
-		+ ProceduralMeshBakery.sample_open_page_arch_y(1.0)
+		+ ProceduralMeshBakery.sample_open_page_arch_y(1.0, PAGE_ARCH_HEIGHT)
 	)
 	tab_node.rotation = Postit3DLayout.DESK_TAB_ROTATION
 	parent.add_child(tab_node)
 	if track_as_root:
 		_postit_roots.append(tab_node)
+
+	var pages_origin: Vector3 = (
+		_right_pages_mesh.position if side_is_right else _left_pages_mesh.position
+	) + (_book_root.position if _book_root != null else Vector3.ZERO)
+	var tab_center_rig: Vector3 = pages_origin + tab_node.position
+	var tab_half_ext: Vector3 = Vector3(
+		Postit3DLayout.TAB_LENGTH * 0.5 + 0.002,
+		maxf(Postit3DLayout.TAB_THICKNESS * 0.5, 0.006),
+		Postit3DLayout.TAB_WIDTH * 0.5 + 0.002
+	)
+	var anchor_id: String = str(tab.get("anchor_id", tab.get("id", "")))
+	_postit_tab_pick_entries.append({
+		"center": tab_center_rig,
+		"extents": tab_half_ext,
+		"anchor_id": anchor_id,
+		"page_index": int(tab.get("page_index", -1)),
+		"side": side,
+		"color": tab_color,
+	})
 
 
 func _projection_list(key: String) -> Array:
@@ -326,10 +574,143 @@ static func _get_postit_note_mesh() -> BoxMesh:
 	return _postit_note_mesh
 
 
+func get_desk_closed_local_transform() -> Transform3D:
+	var half_thickness: float = clampf(
+		_source_book_size.x * 0.5 if _has_source_dimensions else (COVER_THICKNESS + _current_pages_thickness * 0.5),
+		0.010,
+		0.12
+	)
+	return Transform3D(
+		DESK_CLOSED_LOCAL_BASIS,
+		Vector3(_book_page_width * 0.5, half_thickness, 0.0)
+	)
+
+
 func get_desk_closed_global_transform() -> Transform3D:
-	if _book_root != null and _book_root.is_inside_tree():
-		return _book_root.global_transform
-	return global_transform
+	var base_xform: Transform3D = (
+		_book_root.global_transform
+		if (_book_root != null and _book_root.is_inside_tree())
+		else (global_transform if is_inside_tree() else transform)
+	)
+	return base_xform * get_desk_closed_local_transform()
+
+
+func pick_open_book_local(
+	local_origin: Vector3,
+	local_dir: Vector3,
+	max_dist: float = 10.0
+) -> Dictionary:
+	if max_dist <= 0.0 or _book_root == null or not _book_root.visible:
+		return {"hit": false}
+	if _left_pages_mesh == null or not _left_pages_mesh.visible:
+		return {"hit": false}
+	if _front_cover_pivot != null and absf(_front_cover_pivot.rotation.z - COVER_OPEN_RAD) > deg_to_rad(30.0):
+		return {"hit": false}
+
+	# Prioridade 1: abas laterais de post-it 3D
+	var best_tab_dist: float = max_dist + 1.0
+	var best_tab: Dictionary = {}
+	for entry: Dictionary in _postit_tab_pick_entries:
+		var center: Vector3 = entry["center"] as Vector3
+		var ext: Vector3 = entry["extents"] as Vector3
+		var search_limit: float = best_tab_dist if not best_tab.is_empty() else max_dist
+		var t_tab: float = ShelfPicking.intersect_ray_aabb(
+			local_origin,
+			local_dir,
+			center - ext,
+			center + ext,
+			search_limit
+		)
+		if t_tab >= 0.0 and t_tab < best_tab_dist:
+			best_tab_dist = t_tab
+			best_tab = entry
+
+	if not best_tab.is_empty():
+		return {
+			"hit": true,
+			"zone": "postit_tab",
+			"page_index": int(best_tab.get("page_index", -1)),
+			"anchor_id": str(best_tab.get("anchor_id", "")),
+			"side": str(best_tab.get("side", "")),
+			"color": str(best_tab.get("color", PostitQuery.DEFAULT_COLOR)),
+			"distance": best_tab_dist,
+		}
+
+	# Prioridade 2: superfície da página esquerda, centro/vinco ou página direita
+	var root_off: Vector3 = _book_root.position
+	var half_spine: float = SPINE_THICKNESS * 0.5
+	var center_half_x: float = half_spine + 0.014
+	var half_z: float = _book_page_depth * 0.5
+	var y_min: float = root_off.y + COVER_THICKNESS
+	var left_y_max: float = y_min + _left_pages_thickness + PAGE_ARCH_HEIGHT
+	var right_y_max: float = y_min + _right_pages_thickness + PAGE_ARCH_HEIGHT
+	var center_y_max: float = maxf(left_y_max, right_y_max)
+
+	var zones: Array[Dictionary] = [
+		{
+			"zone": "left_page",
+			"min": Vector3(root_off.x - (half_spine + _book_page_width), y_min, root_off.z - half_z),
+			"max": Vector3(root_off.x - center_half_x, left_y_max, root_off.z + half_z),
+		},
+		{
+			"zone": "center",
+			"min": Vector3(root_off.x - center_half_x, y_min, root_off.z - half_z),
+			"max": Vector3(root_off.x + center_half_x, center_y_max, root_off.z + half_z),
+		},
+		{
+			"zone": "right_page",
+			"min": Vector3(root_off.x + center_half_x, y_min, root_off.z - half_z),
+			"max": Vector3(root_off.x + (half_spine + _book_page_width), right_y_max, root_off.z + half_z),
+		},
+	]
+
+	var best_zone: String = ""
+	var best_zone_dist: float = max_dist + 1.0
+	for z_entry: Dictionary in zones:
+		var search_limit: float = best_zone_dist if not best_zone.is_empty() else max_dist
+		var t_zone: float = ShelfPicking.intersect_ray_aabb(
+			local_origin,
+			local_dir,
+			z_entry["min"] as Vector3,
+			z_entry["max"] as Vector3,
+			search_limit
+		)
+		if t_zone >= 0.0 and t_zone < best_zone_dist:
+			best_zone_dist = t_zone
+			best_zone = str(z_entry["zone"])
+
+	if best_zone.is_empty():
+		return {"hit": false}
+
+	return {
+		"hit": true,
+		"zone": best_zone,
+		"distance": best_zone_dist,
+	}
+
+
+func pick_open_book_world(
+	world_origin: Vector3,
+	world_dir: Vector3,
+	max_dist: float = 10.0
+) -> Dictionary:
+	if max_dist <= 0.0 or world_dir.length_squared() <= ShelfPicking.EPSILON * ShelfPicking.EPSILON:
+		return {"hit": false}
+	var world_xf: Transform3D = global_transform if is_inside_tree() else transform
+	var inv_xf: Transform3D = world_xf.affine_inverse()
+	var local_origin: Vector3 = inv_xf * world_origin
+	var local_dir_raw: Vector3 = inv_xf.basis * world_dir.normalized()
+	var local_dir_len: float = local_dir_raw.length()
+	if local_dir_len <= ShelfPicking.EPSILON:
+		return {"hit": false}
+	var result: Dictionary = pick_open_book_local(
+		local_origin,
+		local_dir_raw / local_dir_len,
+		max_dist * local_dir_len
+	)
+	if bool(result.get("hit", false)):
+		result["distance"] = float(result.get("distance", 0.0)) / local_dir_len
+	return result
 
 
 func play_pickup_arc(
@@ -343,15 +724,23 @@ func play_pickup_arc(
 
 	_transit_start_xform = start_global
 	_transit_target_node = hand_target
-	_transit_end_xform = hand_target.global_transform if is_instance_valid(hand_target) else start_global
+	_transit_end_xform = (
+		hand_target.global_transform
+		if (is_instance_valid(hand_target) and hand_target.is_inside_tree())
+		else start_global
+	)
 	_transit_start_scale = start_global.basis.get_scale()
 	_transit_end_scale = (
-		_transit_target_node.global_transform.basis.get_scale()
+		_transit_end_xform.basis.get_scale()
 		if is_instance_valid(_transit_target_node)
 		else _transit_scale
 	)
 	_transit_arc_height = 0.16
 	_transit_spin_rad = deg_to_rad(18.0)
+
+	if not _can_run_tween() or _transit_mesh == null:
+		_on_transit_done(on_finished)
+		return
 
 	_transit_mesh.global_transform = start_global
 	_transit_mesh.visible = true
@@ -381,6 +770,10 @@ func play_deposit_arc(
 	_transit_arc_height = 0.18
 	_transit_spin_rad = deg_to_rad(-12.0)
 
+	if not _can_run_tween() or _transit_mesh == null:
+		_on_transit_done(on_finished)
+		return
+
 	_transit_mesh.global_transform = start_global
 	_transit_mesh.visible = true
 
@@ -401,12 +794,21 @@ func play_open_cover(on_finished: Callable = Callable()) -> void:
 	if _book_root != null:
 		_book_root.position = Vector3(0.0, 0.008, 0.0)
 	if _front_cover_pivot != null:
-		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_OPEN_RAD)
+		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = false
 	if _page_flip_pivot != null:
 		_page_flip_pivot.visible = false
 	_reset_contact_shadow(false)
+
+	if not _can_run_tween():
+		if _book_root != null:
+			_book_root.position = Vector3.ZERO
+		if _front_cover_pivot != null:
+			_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_OPEN_RAD)
+		_reset_contact_shadow(true)
+		_on_open_cover_done(on_finished)
+		return
 
 	# Micro-assentamento físico no tampo ao pousar
 	var settle: Tween = create_tween()
@@ -415,16 +817,16 @@ func play_open_cover(on_finished: Callable = Callable()) -> void:
 	settle.set_ease(Tween.EASE_OUT)
 	settle.tween_property(_book_root, "position:y", 0.0, SETTLE_DURATION_SEC)
 
-	# Abertura da capa + alargamento da sombra de contato
+	# Abertura articulada da capa por cima do livro + alargamento da sombra SDF
 	var tween: Tween = create_tween()
 	_cover_tween = tween
 	tween.set_parallel(true)
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(_front_cover_pivot, "rotation:z", COVER_CLOSED_RAD, OPEN_COVER_DURATION_SEC)
+	tween.tween_property(_front_cover_pivot, "rotation:z", COVER_OPEN_RAD, OPEN_COVER_DURATION_SEC)
 	if _contact_shadow != null:
-		tween.tween_property(_contact_shadow, "scale:x", 1.88, OPEN_COVER_DURATION_SEC)
-		tween.tween_property(_contact_shadow, "position:x", -_book_page_width * 0.44, OPEN_COVER_DURATION_SEC)
+		tween.tween_property(_contact_shadow, "scale:x", 1.94, OPEN_COVER_DURATION_SEC)
+		tween.tween_property(_contact_shadow, "position:x", 0.0, OPEN_COVER_DURATION_SEC)
 	tween.tween_callback(_reveal_left_pages_mid_open).set_delay(OPEN_COVER_DURATION_SEC * 0.46)
 	tween.chain().tween_callback(_on_open_cover_done.bind(on_finished))
 
@@ -440,15 +842,51 @@ func play_page_turn(direction: int, on_finished: Callable = Callable()) -> void:
 	var start_rot: float = PAGE_RIGHT_RAD if forward else PAGE_LEFT_RAD
 	var end_rot: float = PAGE_LEFT_RAD if forward else PAGE_RIGHT_RAD
 
-	_page_flip_pivot.rotation = Vector3(0.0, 0.0, start_rot)
+	_apply_turning_leaf_texture(forward)
+	_step_page_turn(0.0, start_rot, end_rot)
 	_page_flip_pivot.visible = true
+
+	if not _can_run_tween():
+		_on_page_turn_done(on_finished)
+		return
 
 	var tween: Tween = create_tween()
 	_page_tween = tween
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(_page_flip_pivot, "rotation:z", end_rot, PAGE_TURN_DURATION_SEC)
+	tween.tween_method(
+		_step_page_turn.bind(start_rot, end_rot),
+		0.0,
+		1.0,
+		PAGE_TURN_DURATION_SEC
+	)
 	tween.tween_callback(_on_page_turn_done.bind(on_finished))
+
+
+func _apply_turning_leaf_texture(forward: bool) -> void:
+	if _turning_leaf_material == null:
+		return
+	var primary_mat: StandardMaterial3D = _right_live_page_material if forward else _left_live_page_material
+	var fallback_mat: StandardMaterial3D = _left_live_page_material if forward else _right_live_page_material
+	var page_tex: Texture2D = null
+	if primary_mat != null and primary_mat.albedo_texture != null:
+		page_tex = primary_mat.albedo_texture
+	elif fallback_mat != null and fallback_mat.albedo_texture != null:
+		page_tex = fallback_mat.albedo_texture
+
+	if page_tex != null:
+		_turning_leaf_material.set_shader_parameter("page_texture", page_tex)
+		_turning_leaf_material.set_shader_parameter("has_page_texture", true)
+	else:
+		_turning_leaf_material.set_shader_parameter("has_page_texture", false)
+
+
+func _step_page_turn(progress: float, start_rot: float, end_rot: float) -> void:
+	var clamped: float = clampf(progress, 0.0, 1.0)
+	if _page_flip_pivot != null:
+		_page_flip_pivot.rotation = Vector3(0.0, 0.0, lerpf(start_rot, end_rot, clamped))
+	if _turning_leaf_material != null:
+		_turning_leaf_material.set_shader_parameter("turn_progress", clamped)
 
 
 func play_close_cover(on_finished: Callable = Callable()) -> void:
@@ -464,15 +902,23 @@ func play_close_cover(on_finished: Callable = Callable()) -> void:
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = false
 
+	if not _can_run_tween():
+		if _front_cover_pivot != null:
+			_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
+		_reset_contact_shadow(false)
+		_on_close_cover_done(on_finished)
+		return
+
+	var closed_shadow_x: float = (_book_page_width + SPINE_THICKNESS) * 0.5
 	var tween: Tween = create_tween()
 	_cover_tween = tween
 	tween.set_parallel(true)
 	tween.set_trans(Tween.TRANS_CUBIC)
 	tween.set_ease(Tween.EASE_IN)
-	tween.tween_property(_front_cover_pivot, "rotation:z", COVER_OPEN_RAD, CLOSE_COVER_DURATION_SEC)
+	tween.tween_property(_front_cover_pivot, "rotation:z", COVER_CLOSED_RAD, CLOSE_COVER_DURATION_SEC)
 	if _contact_shadow != null:
 		tween.tween_property(_contact_shadow, "scale:x", 1.0, CLOSE_COVER_DURATION_SEC)
-		tween.tween_property(_contact_shadow, "position:x", 0.0, CLOSE_COVER_DURATION_SEC)
+		tween.tween_property(_contact_shadow, "position:x", closed_shadow_x, CLOSE_COVER_DURATION_SEC)
 	tween.chain().tween_callback(_on_close_cover_done.bind(on_finished))
 
 
@@ -483,7 +929,7 @@ func set_open_static(page_count: int = 3) -> void:
 	if _book_root != null:
 		_book_root.position = Vector3.ZERO
 	if _front_cover_pivot != null:
-		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
+		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_OPEN_RAD)
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = true
 	if _page_flip_pivot != null:
@@ -501,6 +947,8 @@ func cancel_all_tweens() -> void:
 func cancel_and_hide() -> void:
 	cancel_all_tweens()
 	clear_live_pages()
+	_has_reading_progress = false
+	_reading_progress = 0.5
 	if _transit_mesh != null:
 		_transit_mesh.visible = false
 	if _book_root != null:
@@ -540,17 +988,19 @@ func cancel_page_tween() -> void:
 	_page_tween = null
 	if _page_flip_pivot != null:
 		_page_flip_pivot.visible = false
+	if _turning_leaf_material != null:
+		_turning_leaf_material.set_shader_parameter("turn_progress", 0.0)
 
 
 func _reset_contact_shadow(opened: bool) -> void:
 	if _contact_shadow == null:
 		return
 	if opened:
-		_contact_shadow.scale = Vector3(1.88, 1.0, 1.0)
-		_contact_shadow.position = Vector3(-_book_page_width * 0.44, 0.002, 0.0)
+		_contact_shadow.scale = Vector3(1.94, 1.0, 1.0)
+		_contact_shadow.position = Vector3(0.0, 0.002, 0.0)
 	else:
 		_contact_shadow.scale = Vector3(1.0, 1.0, 1.0)
-		_contact_shadow.position = Vector3(0.0, 0.002, 0.0)
+		_contact_shadow.position = Vector3((_book_page_width + SPINE_THICKNESS) * 0.5, 0.002, 0.0)
 
 
 func _reveal_left_pages_mid_open() -> void:
@@ -559,10 +1009,10 @@ func _reveal_left_pages_mid_open() -> void:
 
 
 func _step_transit_arc(t: float) -> void:
-	if _transit_mesh == null:
+	if _transit_mesh == null or not _transit_mesh.is_inside_tree():
 		return
 	var end_xform: Transform3D = _transit_end_xform
-	if _transit_target_node != null and is_instance_valid(_transit_target_node):
+	if _transit_target_node != null and is_instance_valid(_transit_target_node) and _transit_target_node.is_inside_tree():
 		end_xform = _transit_target_node.global_transform
 
 	var pos: Vector3 = _transit_start_xform.origin.lerp(end_xform.origin, t)
@@ -599,6 +1049,8 @@ func _on_page_turn_done(on_finished: Callable) -> void:
 	_page_tween = null
 	if _page_flip_pivot != null:
 		_page_flip_pivot.visible = false
+	if _turning_leaf_material != null:
+		_turning_leaf_material.set_shader_parameter("turn_progress", 0.0)
 	if on_finished.is_valid():
 		on_finished.call()
 
@@ -612,16 +1064,49 @@ func _on_close_cover_done(on_finished: Callable) -> void:
 
 
 func _apply_thickness(pages_h: float) -> void:
-	_current_pages_thickness = pages_h
-	var arch_height: float = 0.010
+	_current_pages_thickness = clampf(pages_h, MIN_PAGES_THICKNESS, MAX_PAGES_THICKNESS)
+	var ratio: float = _reading_progress if _has_reading_progress else 0.5
+	var left_share: float = lerpf(MIN_SIDE_THICKNESS_RATIO, 1.0 - MIN_SIDE_THICKNESS_RATIO, ratio)
+	var right_share: float = 1.0 - left_share
+	var total_stack_budget: float = maxf(_current_pages_thickness * 2.0, MIN_PAGES_THICKNESS)
+	_left_pages_thickness = maxf(total_stack_budget * left_share, 0.004)
+	_right_pages_thickness = maxf(total_stack_budget * right_share, 0.004)
+
+	if _transit_mesh != null:
+		var transit_sig: String = "%d|%d|%d|%d" % [
+			_quantize_half_mm(_source_book_size.x),
+			_quantize_half_mm(_source_book_size.y),
+			_quantize_half_mm(_source_book_size.z),
+			_book_rib_count,
+		]
+		if transit_sig != _last_transit_signature:
+			_last_transit_signature = transit_sig
+			_transit_mesh.mesh = ShelfBlock.get_closed_book_mesh(
+				_source_book_size,
+				_book_rib_count
+			)
+			_transit_scale = ShelfBlock.get_closed_book_mesh_scale(_source_book_size)
+			_transit_mesh.set_surface_override_material(0, _cover_material)
+			_transit_mesh.set_surface_override_material(1, _page_edges_material)
+
+	var mesh_sig: String = "%d|%d|%d|%d" % [
+		_quantize_half_mm(_book_page_width),
+		_quantize_half_mm(_book_page_depth),
+		_quantize_half_mm(_left_pages_thickness),
+		_quantize_half_mm(_right_pages_thickness),
+	]
+	if mesh_sig == _last_mesh_signature:
+		return
+
+	_last_mesh_signature = mesh_sig
+	_mesh_rebuild_count += 1
+
 	if _right_pages_mesh != null:
-		_right_pages_mesh.mesh = ProceduralMeshBakery.build_open_book_block_mesh(
+		_right_pages_mesh.mesh = _get_cached_open_block_mesh(
 			_book_page_width,
 			_book_page_depth,
-			pages_h,
-			true,
-			arch_height,
-			8
+			_right_pages_thickness,
+			true
 		)
 		_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 		_right_pages_mesh.set_surface_override_material(
@@ -631,13 +1116,11 @@ func _apply_thickness(pages_h: float) -> void:
 		_right_pages_mesh.set_surface_override_material(1, _page_edges_material)
 
 	if _left_pages_mesh != null:
-		_left_pages_mesh.mesh = ProceduralMeshBakery.build_open_book_block_mesh(
+		_left_pages_mesh.mesh = _get_cached_open_block_mesh(
 			_book_page_width,
 			_book_page_depth,
-			pages_h,
-			false,
-			arch_height,
-			8
+			_left_pages_thickness,
+			false
 		)
 		_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 		_left_pages_mesh.set_surface_override_material(
@@ -647,28 +1130,33 @@ func _apply_thickness(pages_h: float) -> void:
 		_left_pages_mesh.set_surface_override_material(1, _page_edges_material)
 
 	if _page_flip_pivot != null:
+		var pivot_base_h: float = maxf(_left_pages_thickness, _right_pages_thickness)
 		_page_flip_pivot.position = Vector3(
 			0.0,
-			COVER_THICKNESS + pages_h
-				+ ProceduralMeshBakery.sample_open_page_arch_y(0.44, arch_height)
+			COVER_THICKNESS + pivot_base_h
+				+ ProceduralMeshBakery.sample_open_page_arch_y(0.44, PAGE_ARCH_HEIGHT)
 				+ 0.004,
 			0.0
 		)
-		var leaf_mesh_node: MeshInstance3D = _page_flip_pivot.get_node_or_null("TurningLeaf") as MeshInstance3D
-		if leaf_mesh_node != null and leaf_mesh_node.mesh is BoxMesh:
-			var leaf_box: BoxMesh = leaf_mesh_node.mesh as BoxMesh
-			leaf_box.size = Vector3(_book_page_width, 0.004, _book_page_depth)
-			leaf_mesh_node.position = Vector3(_book_page_width * 0.5, 0.0, 0.0)
+	if _turning_leaf_mesh != null:
+		_turning_leaf_mesh.mesh = _get_cached_turning_leaf_mesh(
+			_book_page_width,
+			_book_page_depth
+		)
+		_turning_leaf_mesh.position = Vector3.ZERO
+		if _turning_leaf_material != null:
+			_turning_leaf_mesh.material_override = _turning_leaf_material
 
 	if _bookmark_ribbon != null:
-		var ribbon_u: float = 0.82
+		var ribbon_u: float = lerpf(0.82, 0.22, ratio)
 		_bookmark_ribbon.position = Vector3(
-			_book_page_width * ribbon_u,
-			COVER_THICKNESS + pages_h
-				+ ProceduralMeshBakery.sample_open_page_arch_y(ribbon_u, arch_height)
+			SPINE_THICKNESS * 0.5 + _book_page_width * ribbon_u,
+			COVER_THICKNESS + _right_pages_thickness
+				+ ProceduralMeshBakery.sample_open_page_arch_y(ribbon_u, PAGE_ARCH_HEIGHT)
 				+ 0.002,
 			_book_page_depth * 0.5 + 0.022
 		)
+		_bookmark_ribbon.rotation = Vector3(0.0, deg_to_rad(lerpf(12.0, -8.0, ratio)), 0.0)
 
 	if _contact_shadow != null and _contact_shadow.mesh is PlaneMesh:
 		(_contact_shadow.mesh as PlaneMesh).size = Vector2(
@@ -676,24 +1164,19 @@ func _apply_thickness(pages_h: float) -> void:
 			_book_page_depth + 0.09
 		)
 
-	if _open_cover_mesh != null:
-		_open_cover_mesh.mesh = ProceduralMeshBakery.build_open_book_cover_mesh(
+	if _back_cover_mesh != null:
+		_back_cover_mesh.mesh = _get_cached_back_cover_mesh(
 			_book_page_width,
-			_book_page_depth,
-			COVER_THICKNESS,
-			SPINE_THICKNESS,
-			0.007
+			_book_page_depth
 		)
-		_open_cover_mesh.set_surface_override_material(0, _cover_material)
+		_back_cover_mesh.set_surface_override_material(0, _cover_material)
 
-	if _transit_mesh != null:
-		_transit_mesh.mesh = ShelfBlock.get_closed_book_mesh(
-			_source_book_size,
-			_book_rib_count
+	if _front_cover_mesh != null:
+		_front_cover_mesh.mesh = _get_cached_front_cover_mesh(
+			_book_page_width,
+			_book_page_depth
 		)
-		_transit_scale = ShelfBlock.get_closed_book_mesh_scale(_source_book_size)
-		_transit_mesh.set_surface_override_material(0, _cover_material)
-		_transit_mesh.set_surface_override_material(1, _page_edges_material)
+		_front_cover_mesh.set_surface_override_material(0, _cover_material)
 
 	if not _postit_projection.is_empty():
 		_rebuild_postit_nodes()
@@ -713,20 +1196,20 @@ func _build_rig() -> void:
 	if _material_factory == null:
 		_material_factory = _get_fallback_material_factory()
 	_cover_meshes.clear()
-	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
+	_last_mesh_signature = ""
+	_last_transit_signature = ""
 
+	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
 	_open_page_material = _material_factory.get_paper_material("open_page", MATERIAL_TEX_SIZE)
 	_page_edges_material = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
+	_turning_leaf_material = _material_factory.get_turning_leaf_material().duplicate() as ShaderMaterial
 
 	_ribbon_material = StandardMaterial3D.new()
 	_ribbon_material.albedo_color = Color(0.42, 0.14, 0.12, 1.0)
 	_ribbon_material.roughness = 0.88
 
-	# Sombra de contato leve sem custo de shadow map
-	_shadow_material = StandardMaterial3D.new()
-	_shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_shadow_material.albedo_color = Color(0.0, 0.0, 0.0, 0.40)
+	# Sombra de contato analítica SDF (rounded_rect) sem custo de shadow map
+	_shadow_material = _material_factory.get_contact_shadow_sdf_material("rounded_rect", 0.54)
 
 	_contact_shadow = MeshInstance3D.new()
 	_contact_shadow.name = "ContactShadow"
@@ -734,44 +1217,40 @@ func _build_rig() -> void:
 	shadow_plane.size = Vector2(_book_page_width + 0.09, _book_page_depth + 0.09)
 	_contact_shadow.mesh = shadow_plane
 	_contact_shadow.material_override = _shadow_material
-	_contact_shadow.position = Vector3(0.0, 0.002, 0.0)
+	_contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_contact_shadow.position = Vector3((_book_page_width + SPINE_THICKNESS) * 0.5, 0.002, 0.0)
 	add_child(_contact_shadow)
 
 	_book_root = Node3D.new()
 	_book_root.name = "DeskBookRoot"
 	add_child(_book_root)
 
-	# Capa aberta completa; a rotação conserva o tempo de abertura/fecho da capa.
+	# Peça 1 (BUG-08): capa traseira (+X) + lombada central fixas sobre o tampo
+	_back_cover_mesh = MeshInstance3D.new()
+	_back_cover_mesh.name = "BackAndSpineCover"
+	_back_cover_mesh.position = Vector3.ZERO
+	_book_root.add_child(_back_cover_mesh)
+	_cover_meshes.append(_back_cover_mesh)
+
+	# Peça 2 (BUG-08): capa frontal/esquerda articulada na dobradiça esquerda
 	_front_cover_pivot = Node3D.new()
-	_front_cover_pivot.name = "OpenCoverPivot"
+	_front_cover_pivot.name = "FrontCoverPivot"
+	_front_cover_pivot.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
+	_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
 	_book_root.add_child(_front_cover_pivot)
-	_open_cover_mesh = MeshInstance3D.new()
-	_open_cover_mesh.name = "OpenCover"
-	_open_cover_mesh.mesh = ProceduralMeshBakery.build_open_book_cover_mesh(
-		_book_page_width,
-		_book_page_depth,
-		COVER_THICKNESS,
-		SPINE_THICKNESS,
-		0.007
-	)
-	_open_cover_mesh.set_surface_override_material(0, _cover_material)
-	_front_cover_pivot.add_child(_open_cover_mesh)
-	_cover_meshes.append(_open_cover_mesh)
+
+	_front_cover_mesh = MeshInstance3D.new()
+	_front_cover_mesh.name = "FrontCover"
+	_front_cover_mesh.position = Vector3(0.0, -COVER_THICKNESS, 0.0)
+	_front_cover_pivot.add_child(_front_cover_mesh)
+	_cover_meshes.append(_front_cover_mesh)
 
 	_right_pages_mesh = MeshInstance3D.new()
 	_right_pages_mesh.name = "RightPagesBlock"
-	_right_pages_mesh.mesh = ProceduralMeshBakery.build_open_book_block_mesh(
-		_book_page_width,
-		_book_page_depth,
-		_current_pages_thickness,
-		true
-	)
-	_right_pages_mesh.set_surface_override_material(0, _open_page_material)
-	_right_pages_mesh.set_surface_override_material(1, _page_edges_material)
 	_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 	_book_root.add_child(_right_pages_mesh)
 
-	# Fita marcadora discreta na borda inferior
+	# Fita marcadora discreta na borda inferior (move-se com set_reading_progress)
 	_bookmark_ribbon = MeshInstance3D.new()
 	_bookmark_ribbon.name = "BookmarkRibbon"
 	var ribbon_box: BoxMesh = BoxMesh.new()
@@ -783,42 +1262,27 @@ func _build_rig() -> void:
 
 	_left_pages_mesh = MeshInstance3D.new()
 	_left_pages_mesh.name = "LeftPagesBlock"
-	_left_pages_mesh.mesh = ProceduralMeshBakery.build_open_book_block_mesh(
-		_book_page_width,
-		_book_page_depth,
-		_current_pages_thickness,
-		false
-	)
-	_left_pages_mesh.set_surface_override_material(0, _open_page_material)
-	_left_pages_mesh.set_surface_override_material(1, _page_edges_material)
 	_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 	_left_pages_mesh.visible = false
 	_book_root.add_child(_left_pages_mesh)
-	_apply_live_page_materials_to_meshes()
 
-	# Pivô de folha fina para animação curta de folhear
+	# Pivô da folha flexível (FEAT-04) deformada por vertex shader
 	_page_flip_pivot = Node3D.new()
 	_page_flip_pivot.name = "PageFlipPivot"
 	_page_flip_pivot.visible = false
 	_book_root.add_child(_page_flip_pivot)
 
-	var leaf_mesh_node: MeshInstance3D = MeshInstance3D.new()
-	leaf_mesh_node.name = "TurningLeaf"
-	var leaf_box: BoxMesh = BoxMesh.new()
-	leaf_box.size = Vector3(_book_page_width, 0.004, _book_page_depth)
-	leaf_mesh_node.mesh = leaf_box
-	leaf_mesh_node.material_override = _open_page_material
-	leaf_mesh_node.position = Vector3(_book_page_width * 0.5, 0.0, 0.0)
-	_page_flip_pivot.add_child(leaf_mesh_node)
+	_turning_leaf_mesh = MeshInstance3D.new()
+	_turning_leaf_mesh.name = "TurningLeaf"
+	_turning_leaf_mesh.material_override = _turning_leaf_material
+	_turning_leaf_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_turning_leaf_mesh.position = Vector3.ZERO
+	_page_flip_pivot.add_child(_turning_leaf_mesh)
 
 	# Exemplar leve para animação de voo em arco (top_level)
 	_transit_mesh = MeshInstance3D.new()
 	_transit_mesh.name = "BookTransitVisual"
 	_transit_mesh.top_level = true
-	_transit_mesh.mesh = ShelfBlock.get_closed_book_mesh(_source_book_size, _book_rib_count)
-	_transit_scale = ShelfBlock.get_closed_book_mesh_scale(_source_book_size)
-	_transit_mesh.set_surface_override_material(0, _cover_material)
-	_transit_mesh.set_surface_override_material(1, _page_edges_material)
 	_transit_mesh.visible = false
 	add_child(_transit_mesh)
 	_cover_meshes.append(_transit_mesh)

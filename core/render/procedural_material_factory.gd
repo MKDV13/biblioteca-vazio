@@ -179,6 +179,155 @@ void fragment() {
 }
 """
 
+const TURNING_LEAF_SHADER_CODE: String = """shader_type spatial;
+render_mode cull_disabled;
+
+uniform float turn_progress : hint_range(0.0, 1.0) = 0.0;
+uniform float arch_amplitude : hint_range(0.0, 0.15) = 0.028;
+uniform sampler2D page_texture : source_color, filter_linear_mipmap, repeat_disable;
+uniform bool has_page_texture = false;
+uniform vec3 paper_tint : source_color = vec3(0.95, 0.90, 0.81);
+
+void vertex() {
+	float arch_sin = sin(turn_progress * PI);
+	float arch = sin(UV.x * PI) * arch_sin * arch_amplitude;
+	VERTEX.y += arch;
+	float slope = cos(UV.x * PI) * arch_sin * arch_amplitude * 8.0;
+	NORMAL = normalize(vec3(-slope, 1.0, 0.0));
+}
+
+void fragment() {
+	vec3 col = paper_tint;
+	if (has_page_texture) {
+		col = texture(page_texture, UV).rgb * paper_tint;
+	}
+	float spine_shade = mix(0.68, 1.0, smoothstep(0.0, 0.15, UV.x));
+	ALBEDO = col * spine_shade;
+	ROUGHNESS = 0.90;
+	METALLIC = 0.0;
+}
+"""
+
+const GPU_DUST_MULTIMESH_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled;
+
+uniform vec4 dust_color : source_color = vec4(1.0, 0.90, 0.72, 0.28);
+uniform float flicker_multiplier : hint_range(0.0, 2.0) = 1.0;
+uniform float turbulence_impulse : hint_range(0.0, 2.0) = 0.0;
+uniform float cone_height = 0.52;
+uniform float cone_top_radius = 0.16;
+uniform float cone_bottom_radius = 0.52;
+
+varying float v_alpha;
+
+void vertex() {
+	float phase = INSTANCE_CUSTOM.x;
+	float radius_seed = clamp(INSTANCE_CUSTOM.y, 0.05, 1.0);
+	float speed = max(INSTANCE_CUSTOM.z, 0.08);
+	float y_offset = INSTANCE_CUSTOM.w;
+
+	float t = TIME * speed + phase;
+	float turb_amp = 1.0 + turbulence_impulse * 1.35;
+	float y_norm = fract(y_offset + TIME * speed * 0.045 + sin(t * 0.37) * 0.025);
+	float local_y = -y_norm * max(cone_height, 0.05);
+
+	float max_r = mix(cone_top_radius, cone_bottom_radius, y_norm);
+	float orbit_r = max_r * sqrt(radius_seed);
+	float lx = sin(t * 1.31 + phase * 1.7) * orbit_r * turb_amp + cos(t * 0.53) * 0.02 * turb_amp;
+	float lz = cos(t * 1.13 + phase * 2.3) * orbit_r * turb_amp + sin(t * 0.41) * 0.02 * turb_amp;
+	vec3 drift = vec3(lx, local_y, lz);
+
+	float radial_ratio = length(vec2(lx, lz)) / max(max_r, 0.001);
+	float radial_mask = 1.0 - smoothstep(0.62, 1.02, radial_ratio);
+	float vertical_mask = smoothstep(0.0, 0.16, y_norm) * (1.0 - smoothstep(0.76, 1.0, y_norm));
+	float twinkle = 0.65 + 0.35 * sin(t * 3.1 + phase * 5.3);
+	v_alpha = clamp(radial_mask * vertical_mask * twinkle * flicker_multiplier * (1.0 + turbulence_impulse * 0.35), 0.0, 1.5);
+
+	float sx = length(MODELVIEW_MATRIX[0].xyz);
+	float sy = length(MODELVIEW_MATRIX[1].xyz);
+	float sz = length(MODELVIEW_MATRIX[2].xyz);
+	vec3 center_view = (MODELVIEW_MATRIX * vec4(drift, 1.0)).xyz;
+	MODELVIEW_MATRIX = mat4(
+		vec4(sx, 0.0, 0.0, 0.0),
+		vec4(0.0, sy, 0.0, 0.0),
+		vec4(0.0, 0.0, sz, 0.0),
+		vec4(center_view, 1.0)
+	);
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float r2 = dot(p, p);
+	if (r2 > 1.0) {
+		discard;
+	}
+	float soft_disk = pow(1.0 - r2, 2.0);
+	ALBEDO = dust_color.rgb;
+	ALPHA = clamp(soft_disk * dust_color.a * v_alpha, 0.0, 1.0);
+}
+"""
+
+const FAUX_BOUNCE_SHADER_CODE: String = """shader_type spatial;
+render_mode cull_back;
+
+uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_albedo_texture = false;
+uniform sampler2D roughness_texture : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_roughness_texture = false;
+uniform float roughness_val : hint_range(0.0, 1.0) = 0.85;
+uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_normal_texture = false;
+uniform float normal_scale : hint_range(0.0, 2.0) = 0.54;
+uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
+uniform bool use_vertex_color = true;
+uniform vec2 uv_scale = vec2(1.0, 1.0);
+
+uniform vec3 bounce_origin = vec3(0.64, 0.84, -0.14);
+uniform float bounce_strength : hint_range(0.0, 1.5) = 0.16;
+uniform float bounce_falloff : hint_range(0.05, 8.0) = 1.6;
+uniform float lamp_flicker : hint_range(0.0, 2.0) = 1.0;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_normal;
+varying vec3 v_vert_color;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	v_vert_color = COLOR.rgb;
+}
+
+void fragment() {
+	vec2 scaled_uv = UV * uv_scale;
+	vec3 col = albedo_color.rgb;
+	if (has_albedo_texture) {
+		col *= texture(albedo_texture, scaled_uv).rgb;
+	}
+	if (use_vertex_color) {
+		col *= v_vert_color;
+	}
+	float rough = roughness_val;
+	if (has_roughness_texture) {
+		rough = texture(roughness_texture, scaled_uv).r * roughness_val;
+	}
+	ALBEDO = col;
+	ROUGHNESS = clamp(rough, 0.05, 1.0);
+	METALLIC = clamp(metallic_val, 0.0, 1.0);
+	if (has_normal_texture) {
+		NORMAL_MAP = texture(normal_texture, scaled_uv).rgb;
+		NORMAL_MAP_DEPTH = normal_scale;
+	}
+
+	vec3 to_bounce = bounce_origin - v_world_pos;
+	float dist = length(to_bounce);
+	vec3 bounce_dir = to_bounce / max(dist, 0.0001);
+	float att = 1.0 / (1.0 + dist * dist * bounce_falloff);
+	float hemi = clamp(dot(normalize(v_world_normal), bounce_dir) * 0.5 + 0.5, 0.0, 1.0);
+	EMISSION = ALBEDO * vec3(1.0, 0.59, 0.24) * bounce_strength * att * hemi * lamp_flicker;
+}
+"""
+
 const PREWARM_KIND_WOOD: String = "wood"
 const PREWARM_KIND_BOOK_COVER: String = "book_cover"
 const PREWARM_KIND_PAPER: String = "paper"
@@ -721,6 +870,111 @@ func get_postit_tabs_multimesh_material() -> ShaderMaterial:
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_turning_leaf_material(page_texture: Texture2D = null) -> ShaderMaterial:
+	var cache_key: String = "turning_leaf:base"
+	var base_mat: ShaderMaterial = null
+	if _material_cache.has(cache_key):
+		base_mat = _material_cache[cache_key] as ShaderMaterial
+	else:
+		var shader: Shader = Shader.new()
+		shader.code = TURNING_LEAF_SHADER_CODE
+		base_mat = ShaderMaterial.new()
+		base_mat.shader = shader
+		base_mat.set_shader_parameter("turn_progress", 0.0)
+		base_mat.set_shader_parameter("arch_amplitude", 0.028)
+		base_mat.set_shader_parameter("has_page_texture", false)
+		base_mat.set_shader_parameter("paper_tint", Color(0.95, 0.90, 0.81, 1.0))
+		_material_cache[cache_key] = base_mat
+
+	if page_texture == null:
+		return base_mat
+
+	var instance_mat: ShaderMaterial = base_mat.duplicate() as ShaderMaterial
+	instance_mat.set_shader_parameter("page_texture", page_texture)
+	instance_mat.set_shader_parameter("has_page_texture", true)
+	return instance_mat
+
+
+func get_gpu_dust_multimesh_material() -> ShaderMaterial:
+	var cache_key: String = "gpu_dust_mm"
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = GPU_DUST_MULTIMESH_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.render_priority = 1
+	mat.set_shader_parameter("dust_color", Color(1.0, 0.90, 0.72, 0.28))
+	mat.set_shader_parameter("flicker_multiplier", 1.0)
+	mat.set_shader_parameter("turbulence_impulse", 0.0)
+	mat.set_shader_parameter("cone_height", 0.52)
+	mat.set_shader_parameter("cone_top_radius", 0.16)
+	mat.set_shader_parameter("cone_bottom_radius", 0.52)
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_faux_bounce_material(
+	base_mat: StandardMaterial3D,
+	bounce_origin: Vector3 = Vector3(0.64, 0.84, -0.14),
+	bounce_strength: float = 0.16
+) -> ShaderMaterial:
+	var base_id: int = base_mat.get_instance_id() if base_mat != null else 0
+	var ox: int = roundi(bounce_origin.x * 1000.0)
+	var oy: int = roundi(bounce_origin.y * 1000.0)
+	var oz: int = roundi(bounce_origin.z * 1000.0)
+	var safe_strength: float = clampf(bounce_strength, 0.0, 1.5)
+	var sq: int = roundi(safe_strength * 1000.0)
+	var cache_key: String = "faux_bounce:%d:%d:%d:%d:%d" % [base_id, ox, oy, oz, sq]
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = FAUX_BOUNCE_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("bounce_origin", bounce_origin)
+	mat.set_shader_parameter("bounce_strength", safe_strength)
+	mat.set_shader_parameter("bounce_falloff", 1.6)
+	mat.set_shader_parameter("lamp_flicker", 1.0)
+
+	if base_mat != null:
+		mat.set_shader_parameter("albedo_color", base_mat.albedo_color)
+		mat.set_shader_parameter("roughness_val", base_mat.roughness)
+		mat.set_shader_parameter("metallic_val", base_mat.metallic)
+		mat.set_shader_parameter("normal_scale", base_mat.normal_scale)
+		mat.set_shader_parameter("use_vertex_color", base_mat.vertex_color_use_as_albedo)
+		mat.set_shader_parameter("uv_scale", Vector2(base_mat.uv1_scale.x, base_mat.uv1_scale.y))
+		var has_albedo: bool = base_mat.albedo_texture != null
+		mat.set_shader_parameter("has_albedo_texture", has_albedo)
+		if has_albedo:
+			mat.set_shader_parameter("albedo_texture", base_mat.albedo_texture)
+		var has_rough: bool = base_mat.roughness_texture != null
+		mat.set_shader_parameter("has_roughness_texture", has_rough)
+		if has_rough:
+			mat.set_shader_parameter("roughness_texture", base_mat.roughness_texture)
+		var has_normal: bool = base_mat.normal_texture != null
+		mat.set_shader_parameter("has_normal_texture", has_normal)
+		if has_normal:
+			mat.set_shader_parameter("normal_texture", base_mat.normal_texture)
+	else:
+		mat.set_shader_parameter("albedo_color", Color.WHITE)
+		mat.set_shader_parameter("roughness_val", 0.85)
+		mat.set_shader_parameter("metallic_val", 0.0)
+		mat.set_shader_parameter("normal_scale", 0.54)
+		mat.set_shader_parameter("use_vertex_color", true)
+		mat.set_shader_parameter("uv_scale", Vector2.ONE)
+		mat.set_shader_parameter("has_albedo_texture", false)
+		mat.set_shader_parameter("has_roughness_texture", false)
+		mat.set_shader_parameter("has_normal_texture", false)
+
 	_material_cache[cache_key] = mat
 	return mat
 

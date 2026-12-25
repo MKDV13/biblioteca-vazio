@@ -1296,6 +1296,26 @@ static func sample_open_page_arch_y(
 	return h * k
 
 
+static func sample_open_page_arch_slope(
+	u: float,
+	arch_height: float = 0.010,
+	page_width: float = 0.21
+) -> float:
+	var clamped_u: float = clampf(u, 0.0, 1.0)
+	var h: float = maxf(arch_height, 0.0)
+	var safe_w: float = maxf(page_width, 0.04)
+	if h <= 0.0:
+		return 0.0
+	if clamped_u <= OPEN_PAGE_ARCH_PEAK_U:
+		var t: float = clamped_u / OPEN_PAGE_ARCH_PEAK_U
+		var dk_du: float = (2.2 / OPEN_PAGE_ARCH_PEAK_U) * pow(maxf(1.0 - t, 0.0), 1.2)
+		return (h / safe_w) * dk_du
+	var span: float = 1.0 - OPEN_PAGE_ARCH_PEAK_U
+	var s: float = clampf((clamped_u - OPEN_PAGE_ARCH_PEAK_U) / span, 0.0, 1.0)
+	var dk_du: float = -0.65 * (6.0 * s * (1.0 - s)) / span
+	return (h / safe_w) * dk_du
+
+
 static func build_open_book_block_mesh(
 	page_width: float = 0.21,
 	page_depth: float = 0.28,
@@ -1565,6 +1585,285 @@ static func build_open_book_cover_mesh(
 	)
 
 	return _finalize_surface(st)
+
+
+static func build_open_book_back_and_spine_mesh(
+	page_width: float = 0.21,
+	page_depth: float = 0.28,
+	cover_thickness: float = 0.005,
+	spine_thickness: float = 0.016,
+	overhang: float = 0.007
+) -> ArrayMesh:
+	var safe_w: float = maxf(page_width, 0.04)
+	var safe_d: float = maxf(page_depth, 0.05)
+	var safe_t: float = clampf(cover_thickness, 0.003, 0.025)
+	var safe_spine: float = clampf(spine_thickness, 0.008, safe_w * 0.5)
+	var safe_over: float = clampf(overhang, 0.002, 0.030)
+
+	var total_d: float = safe_d + safe_over * 2.0
+	var board_w: float = safe_w + safe_over
+	var board_bevel: float = clampf(safe_t * 0.24, 0.0006, 0.0022)
+	var board_center_x: float = safe_spine * 0.5 + board_w * 0.5
+	var spine_t: float = maxf(safe_t * 0.68, 0.002)
+	var spine_bevel: float = clampf(spine_t * 0.22, 0.0005, 0.0016)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	# 1. Capa dura direita (+X) apoiada em y >= 0
+	var right_ao: Dictionary = {
+		"top": 0.92,
+		"bottom": 0.46,
+		"left": 0.48,
+		"right": 0.94,
+		"front": 0.92,
+		"back": 0.92,
+		"bevel_top": 0.96,
+		"bevel_bottom": 0.52,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(board_center_x, safe_t * 0.5, 0.0),
+		Vector3(board_w, safe_t, total_d),
+		board_bevel,
+		2,
+		right_ao,
+		Vector2(0.41, 0.23)
+	)
+
+	# 2. Lombada central apoiada sobre o tampo (AO escuro na calha)
+	var spine_ao: Dictionary = {
+		"top": 0.40,
+		"bottom": 0.44,
+		"left": 0.42,
+		"right": 0.42,
+		"front": 0.68,
+		"back": 0.68,
+		"bevel_top": 0.46,
+		"bevel_bottom": 0.48,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(0.0, spine_t * 0.5, 0.0),
+		Vector3(safe_spine + board_bevel * 1.5, spine_t, total_d - 0.002),
+		spine_bevel,
+		2,
+		spine_ao,
+		Vector2(0.19, 0.07)
+	)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "back_and_spine")
+	return mesh
+
+
+static func build_open_book_front_cover_mesh(
+	page_width: float = 0.21,
+	page_depth: float = 0.28,
+	cover_thickness: float = 0.005,
+	overhang: float = 0.007
+) -> ArrayMesh:
+	var safe_w: float = maxf(page_width, 0.04)
+	var safe_d: float = maxf(page_depth, 0.05)
+	var safe_t: float = clampf(cover_thickness, 0.003, 0.025)
+	var safe_over: float = clampf(overhang, 0.002, 0.030)
+
+	var total_d: float = safe_d + safe_over * 2.0
+	var board_w: float = safe_w + safe_over
+	var board_bevel: float = clampf(safe_t * 0.24, 0.0006, 0.0022)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	# Folha da capa frontal a partir da dobradiça x=0.0 até -(page_width + overhang)
+	var left_ao: Dictionary = {
+		"top": 0.92,
+		"bottom": 0.46,
+		"left": 0.94,
+		"right": 0.48,
+		"front": 0.92,
+		"back": 0.92,
+		"bevel_top": 0.96,
+		"bevel_bottom": 0.52,
+	}
+	_add_beveled_box(
+		st,
+		Vector3(-board_w * 0.5, safe_t * 0.5, 0.0),
+		Vector3(board_w, safe_t, total_d),
+		board_bevel,
+		2,
+		left_ao,
+		Vector2(0.0, 0.0)
+	)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "front_cover")
+	return mesh
+
+
+static func build_turning_leaf_mesh(
+	page_width: float = 0.21,
+	page_depth: float = 0.28,
+	segments: int = 8
+) -> ArrayMesh:
+	var safe_w: float = maxf(page_width, 0.04)
+	var safe_d: float = maxf(page_depth, 0.05)
+	var segs: int = clampi(segments, 4, 16)
+	var hz: float = safe_d * 0.5
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for s: int in range(segs):
+		var u0: float = float(s) / float(segs)
+		var u1: float = float(s + 1) / float(segs)
+		var x0: float = u0 * safe_w
+		var x1: float = u1 * safe_w
+		_emit_quad(
+			st,
+			Vector3(x0, 0.0, -hz),
+			Vector3(x1, 0.0, -hz),
+			Vector3(x1, 0.0, hz),
+			Vector3(x0, 0.0, hz),
+			Vector2(u0, 0.0),
+			Vector2(u1, 0.0),
+			Vector2(u1, 1.0),
+			Vector2(u0, 1.0),
+			Color.WHITE,
+			Color.WHITE,
+			Color.WHITE,
+			Color.WHITE,
+			Vector3.UP,
+			1
+		)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "turning_leaf")
+	return mesh
+
+
+static func build_floor_compass_ring_mesh(
+	inner_radius: float = 1.65,
+	outer_radius: float = 1.71,
+	thickness: float = 0.003,
+	segments: int = 48
+) -> ArrayMesh:
+	var safe_inner: float = maxf(inner_radius, 0.15)
+	var safe_outer: float = maxf(outer_radius, safe_inner + 0.01)
+	var safe_thick: float = clampf(thickness, 0.001, 0.03)
+	var segs: int = clampi(segments, 16, 64)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var c_in: Color = _gray(0.76)
+	var c_out: Color = _gray(0.88)
+	var inv_segs: float = 1.0 / float(segs)
+
+	# 1. Anel circular plano em y = safe_thick
+	for s: int in range(segs):
+		var a0: float = 0.0 if s == 0 else float(s) * TAU * inv_segs
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * TAU * inv_segs
+		var p_in0: Vector3 = Vector3(cos(a0) * safe_inner, safe_thick, sin(a0) * safe_inner)
+		var p_out0: Vector3 = Vector3(cos(a0) * safe_outer, safe_thick, sin(a0) * safe_outer)
+		var p_out1: Vector3 = Vector3(cos(a1) * safe_outer, safe_thick, sin(a1) * safe_outer)
+		var p_in1: Vector3 = Vector3(cos(a1) * safe_inner, safe_thick, sin(a1) * safe_inner)
+		_emit_quad(
+			st,
+			p_in0, p_out0, p_out1, p_in1,
+			Vector2(p_in0.x * 1.5, p_in0.z * 1.5),
+			Vector2(p_out0.x * 1.5, p_out0.z * 1.5),
+			Vector2(p_out1.x * 1.5, p_out1.z * 1.5),
+			Vector2(p_in1.x * 1.5, p_in1.z * 1.5),
+			c_in, c_out, c_out, c_in,
+			Vector3.UP,
+			-1
+		)
+
+	# 2. Quatro marcações cardeais discretas (prismas pentagonais com ponta para fora)
+	var y_top: float = safe_thick * 1.45
+	var r_start: float = safe_inner - 0.025
+	var r_mid: float = safe_outer + 0.018
+	var r_tip: float = safe_outer + 0.048
+	var half_w: float = clampf((safe_outer - safe_inner) * 0.34, 0.012, 0.032)
+	var c_mark_top: Color = _gray(0.98)
+	var c_mark_side_top: Color = _gray(0.88)
+	var c_mark_side_bot: Color = _gray(0.68)
+
+	for m_idx: int in range(4):
+		var ang: float = float(m_idx) * PI * 0.5
+		var rad: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+		var tan: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
+
+		var b0: Vector3 = rad * r_start - tan * half_w
+		var b1: Vector3 = rad * r_start + tan * half_w
+		var b2: Vector3 = rad * r_mid + tan * half_w
+		var b3: Vector3 = rad * r_tip
+		var b4: Vector3 = rad * r_mid - tan * half_w
+
+		var t0: Vector3 = Vector3(b0.x, y_top, b0.z)
+		var t1: Vector3 = Vector3(b1.x, y_top, b1.z)
+		var t2: Vector3 = Vector3(b2.x, y_top, b2.z)
+		var t3: Vector3 = Vector3(b3.x, y_top, b3.z)
+		var t4: Vector3 = Vector3(b4.x, y_top, b4.z)
+
+		# Face superior (corpo + ponta)
+		_emit_quad(
+			st,
+			t0, t1, t2, t4,
+			Vector2(t0.x * 1.5, t0.z * 1.5),
+			Vector2(t1.x * 1.5, t1.z * 1.5),
+			Vector2(t2.x * 1.5, t2.z * 1.5),
+			Vector2(t4.x * 1.5, t4.z * 1.5),
+			c_mark_top, c_mark_top, c_mark_top, c_mark_top,
+			Vector3.UP,
+			-1
+		)
+		_emit_tri(
+			st,
+			t4, t2, t3,
+			Vector2(t4.x * 1.5, t4.z * 1.5),
+			Vector2(t2.x * 1.5, t2.z * 1.5),
+			Vector2(t3.x * 1.5, t3.z * 1.5),
+			c_mark_top, c_mark_top, c_mark_top,
+			Vector3.UP,
+			-1
+		)
+
+		# 5 paredes laterais apoiadas em y = 0.0
+		var ring_bot: Array[Vector3] = [b0, b1, b2, b3, b4]
+		var ring_top: Array[Vector3] = [t0, t1, t2, t3, t4]
+		var poly_center: Vector3 = (b0 + b1 + b2 + b3 + b4) * 0.2
+		for e_idx: int in range(5):
+			var next_idx: int = (e_idx + 1) % 5
+			var eb0: Vector3 = ring_bot[e_idx]
+			var eb1: Vector3 = ring_bot[next_idx]
+			var et1: Vector3 = ring_top[next_idx]
+			var et0: Vector3 = ring_top[e_idx]
+			var edge_vec: Vector3 = eb1 - eb0
+			var edge_len: float = maxf(edge_vec.length(), 0.001)
+			var out_n: Vector3 = Vector3(edge_vec.z, 0.0, -edge_vec.x).normalized()
+			var mid_pt: Vector3 = (eb0 + eb1) * 0.5
+			if out_n.dot(mid_pt - poly_center) < 0.0:
+				out_n = -out_n
+			_emit_quad(
+				st,
+				eb0, eb1, et1, et0,
+				Vector2(0.0, 0.0),
+				Vector2(edge_len * 2.0, 0.0),
+				Vector2(edge_len * 2.0, y_top * 2.0),
+				Vector2(0.0, y_top * 2.0),
+				c_mark_side_bot, c_mark_side_bot, c_mark_side_top, c_mark_side_top,
+				out_n,
+				-1
+			)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "floor_compass_ring")
+	return mesh
 
 
 static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
