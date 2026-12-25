@@ -14,7 +14,7 @@ const MATERIAL_TEX_SIZE: int = 256
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
 const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
 const DESK_CLEARANCE_RADIUS: float = 4.6
-const STAGGER_DELAY_SEC: float = 0.06
+const SHELF_CASCADE_INTERVAL_SEC: float = 0.18
 
 const PLAYER_START_POS: Vector3 = Vector3(0.0, 0.0, 1.42)
 const PLAYER_EYE_HEIGHT: float = 1.48
@@ -57,6 +57,15 @@ var _origin_label: String = "indisponível"
 var _shelves_root: Node3D = null
 var _active_shelves: Array[ShelfBlock] = []
 var _retiring_shelves: Array[ShelfBlock] = []
+var _shelf_cascade_token: int = 0
+var _shelf_cascade_active_token: int = 0
+var _shelf_cascade_projections: Array[ShelfProjection] = []
+var _shelf_cascade_slots: Array[Transform3D] = []
+var _shelf_cascade_context: Dictionary = {}
+var _shelf_cascade_detail: String = ""
+var _shelf_cascade_next_index: int = 0
+var _shelf_cascade_elapsed: float = 0.0
+var _shelf_cascade_waiting_for_prewarm: bool = false
 var _hovered_shelf: ShelfBlock = null
 var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
@@ -81,6 +90,7 @@ var _carried_book_size: Vector3 = Vector3(
 var _carried_book_rib_count: int = 4
 var _hand_book_pivot: Node3D = null
 var _hand_book_mesh_node: MeshInstance3D = null
+var _hand_postit_nodes: Array[MeshInstance3D] = []
 var _hand_page_edges_material: StandardMaterial3D = null
 var _material_factory: ProceduralMaterialFactory = null
 var _desk_book_rig: DeskBookRig = null
@@ -149,12 +159,17 @@ func _ready() -> void:
 	_build_reader_overlay()
 	_build_import_overlay()
 	_load_initial_catalog()
+	_material_factory.start_prewarm_library_assets(
+		512,
+		MATERIAL_TEX_SIZE,
+		MATERIAL_TEX_SIZE
+	)
 	print("[BOOT_OK]")
 
 
 func _exit_tree() -> void:
 	if _material_factory != null:
-		_material_factory.clear_cache()
+		_material_factory.shutdown_prewarm()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -236,6 +251,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if _material_factory != null and not _material_factory.is_prewarm_ready():
+		_material_factory.poll_prewarm_step(1)
+	_tick_shelf_cascade(delta)
 	_update_lamp_flicker(delta)
 
 	if _camera_pivot != null:
@@ -1327,6 +1345,58 @@ func _configure_book_in_hand_mesh(group: ShelfBookGroup) -> void:
 		_hand_book_mesh_node.scale = ShelfBlock.get_closed_book_mesh_scale(hand_size)
 		_hand_book_mesh_node.set_surface_override_material(0, cover_material)
 		_hand_book_mesh_node.set_surface_override_material(1, _hand_page_edges_material)
+		_refresh_hand_book_postit_tabs(group, hand_size)
+
+
+func _refresh_hand_book_postit_tabs(group: ShelfBookGroup, hand_size: Vector3) -> void:
+	_clear_hand_postit_tabs()
+	if group == null or _snapshot == null or _hand_book_mesh_node == null:
+		return
+	var context: Dictionary = _build_postit_context()
+	var postit_sources: Dictionary = context.get("postit_sources", {}) as Dictionary
+	var page_locators: Dictionary = context.get("page_locators", {}) as Dictionary
+	var source_key: String = group.source_id.strip_edges()
+	if not postit_sources.has(source_key) or not page_locators.has(source_key):
+		return
+	var tabs: Array[Dictionary] = PostitQuery.build_shelf_tabs(
+		_snapshot,
+		source_key,
+		page_locators[source_key] as Array[String],
+		ShelfBlock.MAX_BOOK_POSTIT_TABS
+	)
+	var mesh_scale: Vector3 = _hand_book_mesh_node.scale
+	var limit: int = mini(tabs.size(), ShelfBlock.MAX_BOOK_POSTIT_TABS)
+	for tab_idx: int in range(limit):
+		var tab: Dictionary = tabs[tab_idx]
+		var edge: String = str(tab.get("edge", "none"))
+		var tab_node: MeshInstance3D = MeshInstance3D.new()
+		tab_node.name = "HandPostitTab_%02d" % tab_idx
+		tab_node.mesh = ShelfBlock.get_postit_tab_mesh()
+		tab_node.material_override = ShelfBlock.get_postit_material(
+			str(tab.get("color", PostitQuery.DEFAULT_COLOR))
+		)
+		tab_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var tab_pos: Vector3 = Postit3DLayout.compute_shelf_tab_local_pos(
+			hand_size,
+			float(tab.get("page_ratio", 0.5)),
+			edge,
+			tab_idx
+		)
+		tab_node.position = Vector3(
+			tab_pos.x / mesh_scale.x,
+			tab_pos.y / mesh_scale.y,
+			tab_pos.z / mesh_scale.z
+		)
+		tab_node.rotation = Postit3DLayout.compute_shelf_tab_local_rotation(edge)
+		_hand_book_mesh_node.add_child(tab_node)
+		_hand_postit_nodes.append(tab_node)
+
+
+func _clear_hand_postit_tabs() -> void:
+	for tab_node: MeshInstance3D in _hand_postit_nodes:
+		if is_instance_valid(tab_node):
+			tab_node.queue_free()
+	_hand_postit_nodes.clear()
 
 
 func _apply_book_in_hand_visuals(group: ShelfBookGroup) -> void:
@@ -1357,6 +1427,7 @@ func _begin_deposit_carried_book() -> void:
 	if not _book_anim_state.begin_deposit():
 		return
 
+	_clear_hand_postit_tabs()
 	var start_global: Transform3D = (
 		_hand_book_mesh_node.global_transform
 		if _hand_book_mesh_node != null
@@ -1478,6 +1549,7 @@ func _open_current_book_in_reader_2d() -> void:
 	if not _book_anim_state.enter_reader_2d():
 		return
 
+	_clear_hand_postit_tabs()
 	var target_index: int = clampi(_book_anim_state.item_index, 0, maxi(_carried_projection.items.size() - 1, 0))
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
@@ -1554,6 +1626,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 		ShelfBlock.BOOK_BASE_DEPTH
 	)
 	_carried_book_rib_count = 4
+	_clear_hand_postit_tabs()
 	pending_postit_color = ""
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
@@ -2127,32 +2200,87 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:
 	_retire_active_shelves()
 
-	var slots: Array[Transform3D] = ShelfQuery.compute_deterministic_slots(
+	_shelf_cascade_projections = projections.duplicate()
+	_shelf_cascade_slots = ShelfQuery.compute_deterministic_slots(
 		projections.size(),
 		LAYOUT_SEED,
 		DESK_CLEARANCE_RADIUS
 	)
+	_shelf_cascade_context = _build_postit_context()
+	_shelf_cascade_detail = detail
+	_shelf_cascade_next_index = 0
+	_shelf_cascade_elapsed = 0.0
+	_shelf_cascade_active_token = _shelf_cascade_token
+	_shelf_cascade_waiting_for_prewarm = (
+		not projections.is_empty()
+		and _material_factory != null
+		and not _material_factory.is_prewarm_ready()
+	)
+	if _shelf_cascade_waiting_for_prewarm:
+		_hud.set_status(_origin_label, 0, 0, "Preparando estantes...")
+	elif projections.is_empty():
+		_hud.set_status(_origin_label, 0, 0, detail)
+	else:
+		_spawn_next_shelf(_shelf_cascade_token)
 
-	var postit_context: Dictionary = _build_postit_context()
-	var total_items: int = 0
-	for idx: int in range(projections.size()):
-		var projection: ShelfProjection = projections[idx]
-		var slot: Transform3D = slots[idx]
-		total_items += projection.items.size()
 
-		var shelf: ShelfBlock = ShelfBlock.new()
-		shelf.configure(projection, _material_factory)
-		var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
-		shelf.transform = Transform3D(slot.basis, hidden_origin)
-		_shelves_root.add_child(shelf)
-		shelf.rise_to(0.0, float(idx) * STAGGER_DELAY_SEC)
-		_active_shelves.append(shelf)
-		_refresh_shelf_postit_tabs(shelf, postit_context)
+func _tick_shelf_cascade(delta: float) -> void:
+	if _shelf_cascade_projections.is_empty():
+		return
+	var token: int = _shelf_cascade_active_token
+	if token != _shelf_cascade_token:
+		return
+	if _shelf_cascade_waiting_for_prewarm:
+		if _material_factory == null:
+			_shelf_cascade_waiting_for_prewarm = false
+		elif not _material_factory.is_prewarm_ready():
+			_material_factory.poll_prewarm_step(2)
+			return
+		_shelf_cascade_waiting_for_prewarm = false
+		_shelf_cascade_elapsed = 0.0
+		_spawn_next_shelf(token)
+		return
 
-	_hud.set_status(_origin_label, _active_shelves.size(), total_items, detail)
+	_shelf_cascade_elapsed += delta
+	if _shelf_cascade_elapsed >= SHELF_CASCADE_INTERVAL_SEC:
+		_shelf_cascade_elapsed = 0.0
+		_spawn_next_shelf(token)
+
+
+func _spawn_next_shelf(token: int) -> void:
+	if token != _shelf_cascade_token:
+		return
+	if _shelf_cascade_next_index < 0 or _shelf_cascade_next_index >= _shelf_cascade_projections.size():
+		return
+	var projection: ShelfProjection = _shelf_cascade_projections[_shelf_cascade_next_index]
+	var slot: Transform3D = _shelf_cascade_slots[_shelf_cascade_next_index]
+	var shelf: ShelfBlock = ShelfBlock.new()
+	shelf.configure(projection, _material_factory)
+	var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
+	shelf.transform = Transform3D(slot.basis, hidden_origin)
+	_shelves_root.add_child(shelf)
+	shelf.rise_to()
+	_active_shelves.append(shelf)
+	_refresh_shelf_postit_tabs(shelf, _shelf_cascade_context)
+	_shelf_cascade_next_index += 1
+	_hud.set_status(
+		_origin_label,
+		_active_shelves.size(),
+		_count_active_items(),
+		_shelf_cascade_detail
+	)
+	if _shelf_cascade_next_index >= _shelf_cascade_projections.size():
+		_shelf_cascade_projections.clear()
+		_shelf_cascade_slots.clear()
+		_shelf_cascade_context.clear()
+		_shelf_cascade_detail = ""
+		_shelf_cascade_next_index = 0
+		_shelf_cascade_elapsed = 0.0
+		_shelf_cascade_waiting_for_prewarm = false
 
 
 func _retire_active_shelves() -> void:
+	_cancel_shelf_cascade()
 	_clear_active_watcher()
 	_cancel_book_interaction(false)
 	_clear_hover_highlight(true)
@@ -2166,6 +2294,17 @@ func _retire_active_shelves() -> void:
 			shelf.sink_and_free(0.0)
 			_retiring_shelves.append(shelf)
 	_active_shelves.clear()
+
+
+func _cancel_shelf_cascade() -> void:
+	_shelf_cascade_token += 1
+	_shelf_cascade_projections.clear()
+	_shelf_cascade_slots.clear()
+	_shelf_cascade_context.clear()
+	_shelf_cascade_detail = ""
+	_shelf_cascade_next_index = 0
+	_shelf_cascade_elapsed = 0.0
+	_shelf_cascade_waiting_for_prewarm = false
 
 
 func _count_active_items() -> int:

@@ -47,6 +47,7 @@ static var _postit_tab_mesh: BoxMesh = null
 static var _postit_materials: Dictionary = {}
 static var _fallback_material_factory: ProceduralMaterialFactory = null
 static var _closed_book_meshes: Dictionary = {}
+static var _shelf_wood_meshes: Dictionary = {}
 
 var projection: ShelfProjection = null
 var _material_factory: ProceduralMaterialFactory = null
@@ -657,16 +658,25 @@ func _build_frame() -> void:
 
 	var mesh_instance: MeshInstance3D = MeshInstance3D.new()
 	mesh_instance.name = "ShelfWoodMesh"
-	mesh_instance.mesh = ProceduralMeshBakery.build_shelf_wood_mesh(
-		SHELF_WIDTH,
-		_shelf_height,
-		SHELF_DEPTH,
-		shelf_y_positions,
-		FRAME_THICKNESS * 0.75,
-		FRAME_THICKNESS,
-		0.03,
-		0.004
-	)
+	var mesh_cache_key: String = "%s:%s:%s" % [
+		str(SHELF_WIDTH),
+		str(_shelf_height),
+		str(SHELF_DEPTH),
+	]
+	for shelf_y: float in shelf_y_positions:
+		mesh_cache_key += ":%s" % str(shelf_y)
+	if not _shelf_wood_meshes.has(mesh_cache_key):
+		_shelf_wood_meshes[mesh_cache_key] = ProceduralMeshBakery.build_shelf_wood_mesh(
+			SHELF_WIDTH,
+			_shelf_height,
+			SHELF_DEPTH,
+			shelf_y_positions,
+			FRAME_THICKNESS * 0.75,
+			FRAME_THICKNESS,
+			0.03,
+			0.004
+		)
+	mesh_instance.mesh = _shelf_wood_meshes[mesh_cache_key] as ArrayMesh
 	mesh_instance.material_override = _frame_material
 	frame_root.add_child(mesh_instance)
 	_frame_meshes.append(mesh_instance)
