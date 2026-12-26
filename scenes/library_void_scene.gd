@@ -15,6 +15,66 @@ const DESK_BOUNCE_STRENGTH_NORMAL: float = 0.16
 const DESK_BOUNCE_STRENGTH_HOVER: float = 0.25
 const DUST_PARTICLE_COUNT: int = 42
 const DUST_TURBULENCE_DECAY_SPEED: float = 1.45
+const PSYCH_GPU_DUST_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_add, unshaded, depth_draw_never, cull_disabled;
+
+uniform vec4 dust_color : source_color = vec4(1.0, 0.90, 0.72, 0.28);
+uniform float flicker_multiplier : hint_range(0.0, 2.0) = 1.0;
+uniform float turbulence_impulse : hint_range(0.0, 2.0) = 0.0;
+uniform float dust_time = 0.0;
+uniform float cone_height = 0.52;
+uniform float cone_top_radius = 0.16;
+uniform float cone_bottom_radius = 0.52;
+
+varying float v_alpha;
+
+void vertex() {
+	float phase = INSTANCE_CUSTOM.x;
+	float radius_seed = clamp(INSTANCE_CUSTOM.y, 0.05, 1.0);
+	float speed = max(INSTANCE_CUSTOM.z, 0.08);
+	float y_offset = INSTANCE_CUSTOM.w;
+
+	float t = dust_time * speed + phase;
+	float turb_amp = 1.0 + turbulence_impulse * 1.35;
+	float y_norm = fract(y_offset + dust_time * speed * 0.045 + sin(t * 0.37) * 0.025);
+	float local_y = -y_norm * max(cone_height, 0.05);
+
+	float max_r = mix(cone_top_radius, cone_bottom_radius, y_norm);
+	float orbit_r = max_r * sqrt(radius_seed);
+	float lx = sin(t * 1.31 + phase * 1.7) * orbit_r * turb_amp + cos(t * 0.53) * 0.02 * turb_amp;
+	float lz = cos(t * 1.13 + phase * 2.3) * orbit_r * turb_amp + sin(t * 0.41) * 0.02 * turb_amp;
+	vec3 drift = vec3(lx, local_y, lz);
+
+	float radial_ratio = length(vec2(lx, lz)) / max(max_r, 0.001);
+	float radial_mask = 1.0 - smoothstep(0.62, 1.02, radial_ratio);
+	float vertical_mask = smoothstep(0.0, 0.16, y_norm) * (1.0 - smoothstep(0.76, 1.0, y_norm));
+	float twinkle = 0.65 + 0.35 * sin(t * 3.1 + phase * 5.3);
+	v_alpha = clamp(radial_mask * vertical_mask * twinkle * flicker_multiplier * (1.0 + turbulence_impulse * 0.35), 0.0, 1.5);
+
+	float sx = length(MODELVIEW_MATRIX[0].xyz);
+	float sy = length(MODELVIEW_MATRIX[1].xyz);
+	float sz = length(MODELVIEW_MATRIX[2].xyz);
+	vec3 center_view = (MODELVIEW_MATRIX * vec4(drift, 1.0)).xyz;
+	MODELVIEW_MATRIX = mat4(
+		vec4(sx, 0.0, 0.0, 0.0),
+		vec4(0.0, sy, 0.0, 0.0),
+		vec4(0.0, 0.0, sz, 0.0),
+		vec4(center_view, 1.0)
+	);
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float r2 = dot(p, p);
+	if (r2 > 1.0) {
+		discard;
+	}
+	float soft_disk = pow(1.0 - r2, 2.0);
+	ALBEDO = dust_color.rgb;
+	ALPHA = clamp(soft_disk * dust_color.a * v_alpha, 0.0, 1.0);
+}
+"""
+static var _psych_dust_shader: Shader = null
 const HAND_BOOK_BASE_POS: Vector3 = Vector3(0.30, -0.25, -0.54)
 const MATERIAL_TEX_SIZE: int = 256
 const MAX_LIVE_PAGE_CACHE: int = 16
@@ -243,6 +303,46 @@ var _active_watcher: ShelfWatcher = null
 var _audio_player: VoidAudioPlayer = null
 var _atmosphere_overlay: AtmosphereOverlay = null
 
+var _idle_elapsed_sec: float = 0.0
+var _lamp_off_elapsed_sec: float = 0.0
+var _last_psych_event_id: String = ""
+var _psych_context_cache: Dictionary = {}
+
+var _psych_lamp_override_factor: float = 1.0
+var _psych_lamp_mode: String = ""
+var _psych_lamp_elapsed: float = 0.0
+var _psych_lamp_duration: float = 0.0
+var _psych_lamp_magnitude: float = 0.0
+
+var _psych_fog_scale: float = 1.0
+var _psych_fog_target_scale: float = 1.0
+var _psych_fog_remaining: float = 0.0
+
+var _psych_camera_fov_offset: float = 0.0
+var _psych_camera_fov_target: float = 0.0
+var _psych_camera_roll_rad: float = 0.0
+var _psych_camera_roll_target: float = 0.0
+var _psych_camera_remaining: float = 0.0
+
+var _psych_dust_time: float = 0.0
+var _psych_dust_time_scale: float = 1.0
+var _psych_dust_scale_target: float = 1.0
+var _psych_dust_scale_remaining: float = 0.0
+
+var _psych_taygeta_dim_factor: float = 1.0
+var _psych_taygeta_dim_target: float = 1.0
+var _psych_taygeta_dim_remaining: float = 0.0
+
+var _psych_rain_override_active: bool = false
+var _psych_rain_override_remaining: float = 0.0
+var _psych_rain_restore_intensity: float = 0.0
+
+var _psych_watcher_zoom_vanish: bool = false
+var _psych_postit_curl_color: String = ""
+var _psych_postit_curl_remaining: float = 0.0
+var _psych_lectern_creep_offset: Vector3 = Vector3.ZERO
+var _psych_lectern_creep_remaining: float = 0.0
+
 var _hud: DeskHud = null
 var _preview_panel: BookPreviewPanel = null
 var _reader_panel: BookReaderPanel = null
@@ -375,6 +475,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_active_watcher()
+	_reset_psychological_transients()
 	_kill_lectern_tween()
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
@@ -411,6 +513,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_hold_zoom_key_active = false
 			return
 		if key_event.pressed and not key_event.echo:
+			if not _is_modal_open():
+				_idle_elapsed_sec = 0.0
 			if key_event.keycode == KEY_F1:
 				_on_help_toggle_requested()
 				_mark_input_handled()
@@ -486,6 +590,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_button.pressed:
+			_idle_elapsed_sec = 0.0
 		if mouse_button.pressed and mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_scroll_zoom_level = DeskTactileMath.step_scroll_zoom(_scroll_zoom_level, 1, ZOOM_SCROLL_STEP)
 			_mark_input_handled()
@@ -537,6 +643,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						_handle_primary_interact(mouse_button.position)
 	elif event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
+		if motion.relative.length_squared() > 4.0:
+			_idle_elapsed_sec = 0.0
 		if _mouse_captured or _is_looking:
 			var base_sens: float = _user_settings.mouse_sensitivity if _user_settings != null else CAMERA_LOOK_SENSITIVITY
 			var base_fov: float = _get_base_fov_deg()
@@ -579,6 +687,7 @@ func _process(delta: float) -> void:
 
 	_update_optical_zoom(delta)
 	_update_camera_micro_physics(delta)
+	_step_psychological_transients(delta)
 	_update_temporal_events(delta)
 
 
@@ -713,7 +822,11 @@ func _start_lamp_flicker(sound_enabled: bool) -> void:
 
 
 func _apply_effective_lamp_lighting() -> void:
-	var eff: float = clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0)
+	var eff: float = (
+		clampf(_lamp_switch_factor, 0.0, 1.0)
+		* clampf(_lamp_flicker_factor, 0.0, 2.0)
+		* clampf(_psych_lamp_override_factor, 0.0, 2.0)
+	)
 	var lit: bool = eff > 0.005
 	if _desk_light != null:
 		_desk_light.light_energy = _lamp_base_energy * eff
@@ -746,14 +859,18 @@ func _apply_effective_lamp_lighting() -> void:
 		if _bulb_base_emission_enabled:
 			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * eff
 	if _taygeta_rig != null:
-		_taygeta_rig.set_lamp_factor(eff)
+		_taygeta_rig.set_lamp_factor(eff * clampf(_psych_taygeta_dim_factor, 0.0, 2.0))
 	_sync_desk_page_lamp_bounce()
 
 
 func _sync_desk_page_lamp_bounce() -> void:
 	if _desk_book_rig == null:
 		return
-	var eff: float = clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0)
+	var eff: float = (
+		clampf(_lamp_switch_factor, 0.0, 1.0)
+		* clampf(_lamp_flicker_factor, 0.0, 2.0)
+		* clampf(_psych_lamp_override_factor, 0.0, 2.0)
+	)
 	if eff <= 0.001:
 		_desk_book_rig.set_page_lamp_bounce(0.0)
 		return
@@ -797,10 +914,10 @@ func _get_base_fov_deg() -> float:
 
 func _apply_camera_zoom_fov() -> void:
 	var base_fov: float = _get_base_fov_deg()
-	var cur_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, ZOOM_MIN_FOV_DEG)
+	var zoom_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, ZOOM_MIN_FOV_DEG)
 	if _camera != null:
-		_camera.fov = cur_fov
-	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, cur_fov)
+		_camera.fov = clampf(zoom_fov + _psych_camera_fov_offset, 18.0, 90.0)
+	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, zoom_fov)
 	if absf(mag - _last_hud_zoom_mag) > 0.02 or (mag <= 1.05 and _last_hud_zoom_mag > 1.05):
 		_last_hud_zoom_mag = mag
 		if _hud != null:
@@ -856,7 +973,7 @@ func _update_camera_micro_physics(delta: float) -> void:
 	)
 	if _camera != null:
 		_camera.position = mp.get("camera_offset", Vector3.ZERO) as Vector3
-		_camera.rotation = Vector3(0.0, 0.0, float(mp.get("camera_roll_rad", 0.0)))
+		_camera.rotation = Vector3(0.0, 0.0, float(mp.get("camera_roll_rad", 0.0)) + _psych_camera_roll_rad)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.position = HAND_BOOK_BASE_POS + (mp.get("hand_sway_offset", Vector3.ZERO) as Vector3)
 	if (
@@ -880,10 +997,671 @@ func _sync_atmosphere_overlay_intensity() -> void:
 	_atmosphere_overlay.set_intensity_scale(effective)
 
 
+func _get_safe_camera_world_pos() -> Vector3:
+	if _camera != null and is_instance_valid(_camera):
+		if _camera.is_inside_tree():
+			return _camera.global_position
+		var cam_pos: Vector3 = _camera.position
+		if _camera_pivot != null and is_instance_valid(_camera_pivot):
+			cam_pos += _camera_pivot.position
+		if _player_body != null and is_instance_valid(_player_body):
+			cam_pos += _player_body.position
+		return cam_pos
+	return PLAYER_START_POS + Vector3(0.0, PLAYER_EYE_HEIGHT, 0.0)
+
+
+func _get_safe_camera_world_basis() -> Basis:
+	if _camera != null and is_instance_valid(_camera):
+		if _camera.is_inside_tree():
+			return _camera.global_transform.basis
+		var basis: Basis = Basis.IDENTITY
+		if _camera_pivot != null and is_instance_valid(_camera_pivot):
+			basis = Basis.from_euler(_camera_pivot.rotation)
+		return basis * Basis.from_euler(_camera.rotation)
+	return Basis.from_euler(Vector3(CAMERA_INITIAL_PITCH_RAD, 0.0, 0.0))
+
+
+func _get_safe_node_world_pos(node: Node3D) -> Vector3:
+	if node == null or not is_instance_valid(node):
+		return Vector3.ZERO
+	if node.is_inside_tree():
+		return node.global_position
+	return node.position
+
+
+func _is_taygeta_active() -> bool:
+	if _taygeta_rig == null or not is_instance_valid(_taygeta_rig):
+		return false
+	return _taygeta_rig.get_current_tier() >= 1 and _taygeta_rig.is_emerged()
+
+
+func _update_behavioral_telemetry(delta: float) -> void:
+	if _is_modal_open():
+		return
+	var safe_delta: float = maxf(delta, 0.0)
+	if _last_planar_speed > 0.15:
+		_idle_elapsed_sec = 0.0
+	else:
+		_idle_elapsed_sec += safe_delta
+	if _lamp_on:
+		_lamp_off_elapsed_sec = 0.0
+	else:
+		_lamp_off_elapsed_sec += safe_delta
+
+
+func _update_psychological_context(include_shelf_scans: bool) -> Dictionary:
+	var modal_open: bool = _is_modal_open()
+	var events_enabled: bool = _scheduler.is_enabled()
+	var sound_enabled: bool = _audio_player != null and not _audio_player.is_muted()
+	var shelf_count: int = _active_shelves.size()
+	var has_shelves: bool = _has_live_shelves()
+	var has_fall_cand: bool = false
+	var has_nudge_cand: bool = false
+	if include_shelf_scans and has_shelves:
+		has_fall_cand = _has_any_fall_candidate()
+		var nudge_candidates: Array[Dictionary] = _collect_nudge_candidates()
+		has_nudge_cand = _has_out_of_view_nudge_candidate(nudge_candidates)
+	var taygeta_tier: int = get_current_architecture_tier()
+	var taygeta_active: bool = _is_taygeta_active()
+	var cam_fwd: Vector3 = -_get_safe_camera_world_basis().z
+	var looking_up: bool = cam_fwd.y > 0.28
+
+	_psych_context_cache["events_enabled"] = events_enabled
+	_psych_context_cache["sound_enabled"] = sound_enabled
+	_psych_context_cache["modal_open"] = modal_open
+	_psych_context_cache["lamp_on"] = _lamp_on
+	_psych_context_cache["lamp_off"] = not _lamp_on
+	_psych_context_cache["lamp_off_sec"] = _lamp_off_elapsed_sec
+	_psych_context_cache["has_shelves"] = has_shelves
+	_psych_context_cache["shelf_count"] = shelf_count
+	_psych_context_cache["active_shelf_count"] = shelf_count
+	_psych_context_cache["has_fall_candidate"] = has_fall_cand
+	_psych_context_cache["has_fall_candidates"] = has_fall_cand
+	_psych_context_cache["has_nudge_candidate"] = has_nudge_cand
+	_psych_context_cache["taygeta_active"] = taygeta_active
+	_psych_context_cache["taygeta_tier"] = taygeta_tier
+	_psych_context_cache["zooming"] = _current_zoom_level > 0.08
+	_psych_context_cache["desk_book_open"] = _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+	_psych_context_cache["has_postits"] = not _postit_pads.is_empty()
+	_psych_context_cache["lectern_pulled"] = _lectern_pulled
+	_psych_context_cache["idle_sec"] = _idle_elapsed_sec
+	_psych_context_cache["walking"] = _last_planar_speed > 0.15
+	_psych_context_cache["looking_up"] = looking_up
+	return _psych_context_cache
+
+
+func _build_psychological_context() -> Dictionary:
+	return _update_psychological_context(true).duplicate(true)
+
+
+func get_psychological_context_snapshot() -> Dictionary:
+	return _build_psychological_context()
+
+
+func get_last_triggered_psychological_event_id() -> String:
+	return _last_psych_event_id
+
+
+func get_psychological_tension() -> float:
+	return _scheduler.get_tension()
+
+
+func get_active_psychological_transients() -> Dictionary:
+	return {
+		"fog_scale": _psych_fog_scale,
+		"camera_roll_rad": _psych_camera_roll_rad,
+		"camera_fov_offset": _psych_camera_fov_offset,
+		"dust_time_scale": _psych_dust_time_scale,
+		"lamp_override_factor": _psych_lamp_override_factor,
+		"taygeta_dim_factor": _psych_taygeta_dim_factor,
+	}
+
+
+func trigger_psychological_event_by_id(event_id: String) -> bool:
+	var event_def: Dictionary = PsychologicalEventCatalog.get_event_by_id(event_id)
+	if event_def.is_empty():
+		return false
+	if not event_def.has("seed"):
+		event_def["seed"] = _scheduler.pick_next_seed()
+	if not event_def.has("tension_at_trigger"):
+		event_def["tension_at_trigger"] = _scheduler.get_tension()
+	if not event_def.has("effective_intensity"):
+		event_def["effective_intensity"] = int(event_def.get("intensity", 1))
+	_execute_psychological_event(event_def)
+	return true
+
+
+func _start_psych_lamp_override(mode: String, duration_sec: float, magnitude: float) -> void:
+	_psych_lamp_mode = mode
+	_psych_lamp_elapsed = 0.0
+	_psych_lamp_duration = maxf(duration_sec, 0.15)
+	_psych_lamp_magnitude = clampf(magnitude, 0.0, 1.0)
+	if mode == "blackout_blink":
+		_psych_lamp_override_factor = 0.02
+	elif mode == "lean_dim":
+		_psych_lamp_override_factor = clampf(1.0 - _psych_lamp_magnitude * 0.45, 0.42, 1.0)
+	else:
+		_psych_lamp_override_factor = clampf(1.0 - _psych_lamp_magnitude * 0.28, 0.55, 1.0)
+	_apply_effective_lamp_lighting()
+
+
+func _trigger_psych_fog_scale(target_scale: float, duration_sec: float) -> void:
+	_psych_fog_target_scale = clampf(target_scale, 0.45, 2.2)
+	_psych_fog_scale = _psych_fog_target_scale
+	_psych_fog_remaining = maxf(duration_sec, 0.2)
+	_apply_environment_atmosphere()
+
+
+func _trigger_psych_camera_offset(fov_deg_offset: float, roll_rad: float, duration_sec: float) -> void:
+	_psych_camera_fov_target = clampf(fov_deg_offset, -4.5, 4.5)
+	_psych_camera_fov_offset = _psych_camera_fov_target
+	_psych_camera_roll_target = clampf(roll_rad, -deg_to_rad(1.4), deg_to_rad(1.4))
+	_psych_camera_roll_rad = _psych_camera_roll_target
+	_psych_camera_remaining = maxf(duration_sec, 0.2)
+	_apply_camera_zoom_fov()
+	if _camera != null:
+		_camera.rotation = Vector3(0.0, 0.0, _camera.rotation.z + _psych_camera_roll_rad)
+
+
+func _trigger_psych_dust_time_scale(scale: float, duration_sec: float) -> void:
+	_psych_dust_scale_target = clampf(scale, -1.5, 2.0)
+	_psych_dust_time_scale = _psych_dust_scale_target
+	_psych_dust_scale_remaining = maxf(duration_sec, 0.2)
+
+
+func _trigger_psych_taygeta_dim(target_factor: float, duration_sec: float) -> void:
+	_psych_taygeta_dim_target = clampf(target_factor, 0.25, 1.0)
+	_psych_taygeta_dim_factor = _psych_taygeta_dim_target
+	_psych_taygeta_dim_remaining = maxf(duration_sec, 0.2)
+	_apply_effective_lamp_lighting()
+
+
+func _trigger_psych_phantom_rain(intensity: float, duration_sec: float) -> void:
+	if _audio_player == null:
+		return
+	if not _psych_rain_override_active:
+		_psych_rain_restore_intensity = _audio_player.get_rain_intensity()
+	_psych_rain_override_active = true
+	_psych_rain_override_remaining = maxf(duration_sec, 0.5)
+	_audio_player.set_rain_intensity(clampf(maxf(_psych_rain_restore_intensity, intensity), 0.0, 0.85))
+
+
+func _reset_psychological_transients() -> void:
+	var lamp_changed: bool = (not is_equal_approx(_psych_lamp_override_factor, 1.0) or not _psych_lamp_mode.is_empty())
+	var taygeta_changed: bool = not is_equal_approx(_psych_taygeta_dim_factor, 1.0)
+	_psych_lamp_override_factor = 1.0
+	_psych_lamp_mode = ""
+	_psych_lamp_elapsed = 0.0
+	_psych_lamp_duration = 0.0
+	_psych_lamp_magnitude = 0.0
+	_psych_taygeta_dim_factor = 1.0
+	_psych_taygeta_dim_target = 1.0
+	_psych_taygeta_dim_remaining = 0.0
+	if lamp_changed or taygeta_changed:
+		_apply_effective_lamp_lighting()
+
+	var fog_changed: bool = not is_equal_approx(_psych_fog_scale, 1.0)
+	_psych_fog_scale = 1.0
+	_psych_fog_target_scale = 1.0
+	_psych_fog_remaining = 0.0
+	if fog_changed:
+		_apply_environment_atmosphere()
+
+	var cam_changed: bool = (
+		not is_equal_approx(_psych_camera_fov_offset, 0.0)
+		or not is_equal_approx(_psych_camera_roll_rad, 0.0)
+	)
+	_psych_camera_fov_offset = 0.0
+	_psych_camera_fov_target = 0.0
+	_psych_camera_roll_rad = 0.0
+	_psych_camera_roll_target = 0.0
+	_psych_camera_remaining = 0.0
+	if cam_changed:
+		_apply_camera_zoom_fov()
+		if _camera != null:
+			_camera.rotation = Vector3(0.0, 0.0, 0.0)
+
+	_psych_dust_time_scale = 1.0
+	_psych_dust_scale_target = 1.0
+	_psych_dust_scale_remaining = 0.0
+
+	if _psych_rain_override_active:
+		_psych_rain_override_active = false
+		_psych_rain_override_remaining = 0.0
+		if _audio_player != null:
+			_audio_player.set_rain_intensity(_psych_rain_restore_intensity)
+
+	if not _psych_postit_curl_color.is_empty():
+		_restore_psych_postit_curl()
+	if _psych_lectern_creep_remaining > 0.0 or not _psych_lectern_creep_offset.is_zero_approx():
+		_restore_psych_lectern_creep()
+
+	_psych_watcher_zoom_vanish = false
+	if _atmosphere_overlay != null:
+		_atmosphere_overlay.clear_visual_pulses()
+	if _hud != null:
+		_hud.clear_psychological_glitches()
+
+
+func _restore_psych_postit_curl() -> void:
+	var color_key: String = _psych_postit_curl_color
+	_psych_postit_curl_color = ""
+	_psych_postit_curl_remaining = 0.0
+	if color_key.is_empty() or _dragging_postit_color == color_key:
+		return
+	var pad_var: Variant = _postit_pads.get(color_key, null)
+	if pad_var is StaticBody3D and is_instance_valid(pad_var):
+		var pad: StaticBody3D = pad_var as StaticBody3D
+		var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
+		pad.position.y = base_y + (POSTIT_PAD_HOVER_LIFT_Y if _hovered_postit_color == color_key else 0.0)
+		pad.rotation = Vector3(0.0, base_yaw, 0.0)
+
+
+func _restore_psych_lectern_creep() -> void:
+	_psych_lectern_creep_offset = Vector3.ZERO
+	_psych_lectern_creep_remaining = 0.0
+	if _desk_lectern_root != null and is_instance_valid(_desk_lectern_root) and (_lectern_tween == null or not _lectern_tween.is_valid()):
+		_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+
+
+func _step_psychological_transients(delta: float) -> void:
+	var safe_delta: float = maxf(delta, 0.0)
+	if safe_delta <= 0.0:
+		return
+
+	var needs_lamp_refresh: bool = false
+
+	# 1. Abajur transitório
+	if not _psych_lamp_mode.is_empty():
+		_psych_lamp_elapsed += safe_delta
+		if _psych_lamp_elapsed >= _psych_lamp_duration:
+			_psych_lamp_mode = ""
+			_psych_lamp_elapsed = 0.0
+			_psych_lamp_duration = 0.0
+			_psych_lamp_override_factor = 1.0
+			needs_lamp_refresh = true
+		elif _psych_lamp_mode == "blackout_blink":
+			var p: float = clampf(_psych_lamp_elapsed / maxf(_psych_lamp_duration, 0.05), 0.0, 1.0)
+			_psych_lamp_override_factor = 0.02 if p < 0.72 else lerpf(0.02, 1.0, (p - 0.72) / 0.28)
+			needs_lamp_refresh = true
+		elif _psych_lamp_mode == "lean_dim":
+			var p_lean: float = clampf(_psych_lamp_elapsed / maxf(_psych_lamp_duration, 0.05), 0.0, 1.0)
+			_psych_lamp_override_factor = lerpf(1.0 - _psych_lamp_magnitude * 0.45, 1.0, p_lean)
+			needs_lamp_refresh = true
+		else:
+			var p_br: float = clampf(_psych_lamp_elapsed / maxf(_psych_lamp_duration, 0.05), 0.0, 1.0)
+			var wave: float = sin(p_br * PI)
+			_psych_lamp_override_factor = clampf(1.0 - wave * _psych_lamp_magnitude * 0.30, 0.50, 1.0)
+			needs_lamp_refresh = true
+
+	# 2. Dimming transitório das galerias de Taygeta
+	if _psych_taygeta_dim_remaining > 0.0:
+		_psych_taygeta_dim_remaining = maxf(_psych_taygeta_dim_remaining - safe_delta, 0.0)
+		if _psych_taygeta_dim_remaining <= 0.0:
+			_psych_taygeta_dim_target = 1.0
+	if not is_equal_approx(_psych_taygeta_dim_factor, _psych_taygeta_dim_target):
+		_psych_taygeta_dim_factor = move_toward(_psych_taygeta_dim_factor, _psych_taygeta_dim_target, safe_delta * 1.4)
+		needs_lamp_refresh = true
+	if needs_lamp_refresh:
+		_apply_effective_lamp_lighting()
+
+	# 3. Névoa transitória
+	if _psych_fog_remaining > 0.0:
+		_psych_fog_remaining = maxf(_psych_fog_remaining - safe_delta, 0.0)
+		if _psych_fog_remaining <= 0.0:
+			_psych_fog_target_scale = 1.0
+	if not is_equal_approx(_psych_fog_scale, _psych_fog_target_scale):
+		_psych_fog_scale = move_toward(_psych_fog_scale, _psych_fog_target_scale, safe_delta * 1.35)
+		_apply_environment_atmosphere()
+
+	# 4. Micro-vertigem de câmera (FOV + roll)
+	if _psych_camera_remaining > 0.0:
+		_psych_camera_remaining = maxf(_psych_camera_remaining - safe_delta, 0.0)
+		if _psych_camera_remaining <= 0.0:
+			_psych_camera_fov_target = 0.0
+			_psych_camera_roll_target = 0.0
+	var cam_dirty: bool = false
+	if not is_equal_approx(_psych_camera_fov_offset, _psych_camera_fov_target):
+		_psych_camera_fov_offset = move_toward(_psych_camera_fov_offset, _psych_camera_fov_target, safe_delta * 5.2)
+		cam_dirty = true
+	if not is_equal_approx(_psych_camera_roll_rad, _psych_camera_roll_target):
+		_psych_camera_roll_rad = move_toward(_psych_camera_roll_rad, _psych_camera_roll_target, safe_delta * deg_to_rad(2.2))
+		cam_dirty = true
+	if cam_dirty:
+		_apply_camera_zoom_fov()
+		if _camera != null and (_camera_micro_physics == null or not is_inside_tree()):
+			_camera.rotation = Vector3(0.0, 0.0, _psych_camera_roll_rad)
+
+	# 5. Poeira GPU controlada por dust_time
+	if _psych_dust_scale_remaining > 0.0:
+		_psych_dust_scale_remaining = maxf(_psych_dust_scale_remaining - safe_delta, 0.0)
+		if _psych_dust_scale_remaining <= 0.0:
+			_psych_dust_scale_target = 1.0
+	if not is_equal_approx(_psych_dust_time_scale, _psych_dust_scale_target):
+		_psych_dust_time_scale = move_toward(_psych_dust_time_scale, _psych_dust_scale_target, safe_delta * 2.2)
+	_psych_dust_time += safe_delta * _psych_dust_time_scale
+	if _dust_material != null:
+		_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
+
+	# 6. Chuva fantasma temporária
+	if _psych_rain_override_active:
+		_psych_rain_override_remaining -= safe_delta
+		if _psych_rain_override_remaining <= 0.0:
+			_psych_rain_override_active = false
+			_psych_rain_override_remaining = 0.0
+			if _audio_player != null:
+				_audio_player.set_rain_intensity(_psych_rain_restore_intensity)
+
+	# 7. Curl temporário de bloquinho e micro-creep do atril
+	if _psych_postit_curl_remaining > 0.0:
+		_psych_postit_curl_remaining -= safe_delta
+		if _psych_postit_curl_remaining <= 0.0:
+			_restore_psych_postit_curl()
+	if _psych_lectern_creep_remaining > 0.0:
+		_psych_lectern_creep_remaining -= safe_delta
+		if _psych_lectern_creep_remaining <= 0.0:
+			_restore_psych_lectern_creep()
+
+	# Em testes headless fora da SceneTree, avança overlay e HUD manualmente para convergência determinística
+	if _atmosphere_overlay != null and not _atmosphere_overlay.is_inside_tree():
+		_atmosphere_overlay.step_visual_pulses(safe_delta)
+	if _hud != null and not _hud.is_inside_tree():
+		_hud.step_psychological_glitches(safe_delta)
+
+
+func _compute_psychological_sfx_position(ev_id: String, channel: String, ev_seed: int) -> Vector3:
+	var cam_pos: Vector3 = _get_safe_camera_world_pos()
+	var cam_basis: Basis = _get_safe_camera_world_basis()
+	var side_sign: float = -1.0 if (ev_seed & 1) == 0 else 1.0
+	if ev_id == "phono_knock_under_desk":
+		return Vector3(0.0, DESK_SURFACE_Y - 0.36, 0.0)
+	if ev_id == "phono_close_ear_exhale" or ev_id == "scopo_behind_breath" or ev_id == "scopo_silent_neck_chill":
+		return cam_pos + cam_basis.x * (side_sign * 0.65) + cam_basis.z * 0.75
+	if channel == "taygeta":
+		return Vector3(side_sign * 3.5, 16.0 + float(posmod(ev_seed, 9)), -4.0)
+	if channel == "desk":
+		return Vector3(side_sign * 0.32, DESK_SURFACE_Y + 0.10, 0.04)
+	if channel == "lamp":
+		return Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.35, LAMP_POS_XZ.y)
+	if channel == "shelf" or channel == "watcher":
+		return cam_pos + cam_basis.x * (side_sign * 5.2) - cam_basis.z * 4.5
+	if ev_id == "mega_distant_vault_hum" or ev_id == "mega_pendulum_void_echo" or ev_id == "mega_infinite_bell_toll" or ev_id == "chrono_midnight_bell_loop":
+		return cam_pos + cam_basis.x * (side_sign * 6.5) - cam_basis.z * 9.0 + Vector3(0.0, 5.0, 0.0)
+	return cam_pos + cam_basis.x * (side_sign * 3.2) + cam_basis.z * 2.8
+
+
+func _execute_psychological_event(event_def: Dictionary) -> void:
+	if event_def.is_empty():
+		return
+	var ev_id: String = str(event_def.get("id", "")).strip_edges()
+	var channel: String = str(event_def.get("channel", "")).strip_edges().to_lower()
+	var intensity: int = clampi(int(event_def.get("intensity", 1)), 1, 3)
+	var ev_seed: int = int(event_def.get("seed", 0))
+	var side_sign: float = -1.0 if (ev_seed & 1) == 0 else 1.0
+	var params: Dictionary = event_def.get("params", {}) as Dictionary
+	var duration_sec: float = maxf(float(params.get("duration_sec", 1.5)), 0.15)
+	var magnitude: float = clampf(float(params.get("magnitude", 0.45)), 0.05, 1.0)
+	var legacy_type: String = str(params.get("legacy_type", ""))
+	var sound_enabled: bool = _audio_player != null and not _audio_player.is_muted()
+
+	_last_psych_event_id = ev_id
+
+	# 1. Parâmetros secundários universais
+	var overlay_effect: String = str(params.get("overlay_effect", "")).strip_edges().to_lower()
+	if not overlay_effect.is_empty() and _atmosphere_overlay != null:
+		_atmosphere_overlay.trigger_visual_pulse(
+			overlay_effect,
+			clampf(magnitude * 0.85, 0.18, 0.95),
+			duration_sec
+		)
+
+	var duck_sec: float = float(params.get("duck_ambient_sec", 0.0))
+	if duck_sec > 0.0 and _audio_player != null:
+		_audio_player.duck_ambient(duck_sec, 0.0)
+
+	if params.has("dust_time_scale"):
+		_trigger_psych_dust_time_scale(float(params["dust_time_scale"]), duration_sec)
+
+	var text_pool_var: Variant = params.get("text_pool", null)
+	if text_pool_var is Array and _hud != null:
+		var pool: Array = text_pool_var as Array
+		if not pool.is_empty():
+			var phrase: String = str(pool[posmod(ev_seed, pool.size())])
+			_hud.trigger_subliminal_whisper(phrase, duration_sec)
+
+	var sfx_cue: String = str(params.get("sfx_cue", "")).strip_edges().to_lower()
+	if not sfx_cue.is_empty() and sound_enabled and ev_id != "phono_distant_rustle":
+		if sfx_cue == "heartbeat":
+			_audio_player.play_psychological_sfx_2d(sfx_cue, clampf(0.55 + magnitude * 0.50, 0.35, 1.15))
+		else:
+			var sfx_pos: Vector3 = _compute_psychological_sfx_position(ev_id, channel, ev_seed)
+			_audio_player.play_psychological_sfx_3d(sfx_cue, sfx_pos, clampf(0.55 + magnitude * 0.45, 0.35, 1.10))
+
+	# 2. Dispatch específico dos 10 canais
+	if channel == "lamp":
+		if ev_id == "nycto_blackout_blink":
+			_start_psych_lamp_override("blackout_blink", clampf(duration_sec * 0.16, 0.18, 0.35), magnitude)
+		elif ev_id == "nycto_unlit_switch_click":
+			if not _lamp_on and (ev_seed & 1) == 1:
+				set_lamp_on(true, sound_enabled, false)
+			else:
+				if sound_enabled:
+					_audio_player.play_lamp_switch_3d(Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y), true)
+				if _lamp_on:
+					_start_psych_lamp_override("breathe", duration_sec, magnitude * 0.5)
+		elif ev_id == "auto_living_lamp_lean":
+			_start_psych_lamp_override("lean_dim", duration_sec, magnitude)
+			if _lamp_on and intensity >= 3 and posmod(ev_seed, 3) == 0:
+				set_lamp_on(false, sound_enabled, false)
+		else:
+			if legacy_type == "lamp_flicker":
+				_start_lamp_flicker(sound_enabled)
+			_start_psych_lamp_override("breathe", duration_sec, magnitude)
+
+	elif channel == "watcher":
+		if ev_id == "scopo_zoom_vanish":
+			_trigger_shelf_watcher_event(true, false)
+		elif ev_id == "scopo_twin_aisle_gaze":
+			_trigger_shelf_watcher_event(false, _is_taygeta_active())
+		else:
+			_trigger_shelf_watcher_event(false, false)
+
+	elif channel == "shelf":
+		if legacy_type == "book_fall":
+			_trigger_book_fall_event()
+		elif ev_id == "auto_shelf_chorus_nudge":
+			_trigger_book_nudge_event()
+			_trigger_book_nudge_event()
+			_pulse_dust_turbulence(0.55)
+		elif legacy_type == "book_nudge":
+			_trigger_book_nudge_event()
+		elif ev_id == "mega_monolith_shift_groan":
+			if sound_enabled:
+				_audio_player.play_shelf_rumble_3d(_compute_psychological_sfx_position(ev_id, channel, ev_seed), false)
+			_pulse_dust_turbulence(0.45)
+			_trigger_psych_camera_offset(0.0, deg_to_rad(0.55) * side_sign, duration_sec * 0.7)
+		elif ev_id == "claustro_shelves_lean_illusion":
+			if sound_enabled:
+				_audio_player.play_shelf_rumble_3d(_compute_psychological_sfx_position(ev_id, channel, ev_seed), true)
+			_trigger_psych_fog_scale(1.18, duration_sec)
+			_trigger_psych_camera_offset(-2.2, deg_to_rad(0.60) * side_sign, duration_sec)
+
+	elif channel == "desk":
+		if ev_id == "auto_postit_relocate":
+			_perform_non_destructive_postit_relocate(ev_seed)
+		elif ev_id == "auto_postit_corner_curl":
+			_perform_reversible_postit_curl(ev_seed, duration_sec)
+		elif ev_id == "auto_lectern_micro_creep":
+			_perform_reversible_lectern_creep(side_sign, duration_sec, sound_enabled)
+		elif ev_id == "auto_page_flutter_draft":
+			_pulse_dust_turbulence(0.35)
+			if sound_enabled:
+				_audio_player.play_page_turn_foley(1)
+		elif ev_id == "auto_ghost_page_turn":
+			var dir: int = 1 if (ev_seed & 1) == 0 else -1
+			if _desk_book_rig != null and _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
+				_desk_book_rig.play_page_turn(dir)
+			if sound_enabled:
+				_audio_player.play_page_turn_foley(dir)
+			if _hud != null:
+				_hud.trigger_page_label_flicker(0.70)
+		elif ev_id == "scopo_desk_shoulder_shadow":
+			_start_psych_lamp_override("breathe", duration_sec, magnitude * 0.65)
+			_pulse_dust_turbulence(0.45)
+			_trigger_psych_camera_offset(0.0, deg_to_rad(0.75) * side_sign, duration_sec * 0.8)
+		elif ev_id == "phono_knock_under_desk":
+			_pulse_dust_turbulence(0.65)
+			_trigger_psych_camera_offset(0.0, deg_to_rad(0.65) * side_sign, minf(duration_sec, 1.1))
+
+	elif channel == "audio":
+		if ev_id == "phono_distant_rustle":
+			_trigger_distant_sound_event()
+		elif ev_id == "phono_single_water_drop":
+			_trigger_psych_phantom_rain(0.18, duration_sec + 1.6)
+		elif ev_id == "phono_phantom_extra_step" and sound_enabled:
+			var behind_pos: Vector3 = _get_safe_camera_world_pos() + _get_safe_camera_world_basis().z * 1.4
+			_audio_player.play_footstep_3d(behind_pos, posmod(ev_seed, 4))
+		elif ev_id == "claustro_aisle_hush":
+			if _audio_player != null:
+				_audio_player.duck_ambient(duration_sec * 0.7, 0.25)
+			_trigger_psych_fog_scale(1.12, duration_sec)
+		elif ev_id == "chrono_pendulum_stutter":
+			_trigger_psych_dust_time_scale(0.35, duration_sec * 0.5)
+		elif ev_id == "chrono_midnight_bell_loop" and _audio_player != null:
+			_audio_player.duck_ambient(1.6, 0.30)
+
+	elif channel == "environment":
+		if ev_id.begins_with("mega_"):
+			_trigger_psych_fog_scale(clampf(0.82 - magnitude * 0.24, 0.58, 0.80), duration_sec)
+		elif ev_id == "nycto_abyss_swallow" or ev_id == "claustro_walls_closing_pulse":
+			_trigger_psych_fog_scale(1.72, duration_sec)
+		elif ev_id == "claustro_fog_crush":
+			_trigger_psych_fog_scale(1.52, duration_sec)
+		else:
+			_trigger_psych_fog_scale(clampf(1.12 + magnitude * 0.32, 1.18, 1.60), duration_sec)
+
+	elif channel == "camera":
+		if ev_id == "scopo_silent_neck_chill":
+			_trigger_psych_camera_offset(1.8, deg_to_rad(0.65) * side_sign, duration_sec)
+		elif ev_id == "scopo_mirror_stare_freeze":
+			_trigger_psych_camera_offset(-2.6, deg_to_rad(0.95) * side_sign, duration_sec)
+		elif ev_id == "mega_vertigo_fov_stretch":
+			_trigger_psych_camera_offset(4.2, deg_to_rad(1.2) * side_sign, duration_sec)
+		elif ev_id == "claustro_zoom_tunnel_lock":
+			_trigger_psych_camera_offset(-3.2, deg_to_rad(0.8) * side_sign, duration_sec)
+		elif ev_id == "claustro_heartbeat_suffocation":
+			_trigger_psych_camera_offset(-2.5, deg_to_rad(1.0) * side_sign, duration_sec)
+		elif ev_id == "chrono_idle_time_dilation":
+			_trigger_psych_camera_offset(2.8, deg_to_rad(0.75) * side_sign, duration_sec)
+			_trigger_psych_dust_time_scale(0.35, duration_sec)
+		else:
+			_trigger_psych_camera_offset(2.4 * side_sign, deg_to_rad(0.75) * side_sign, duration_sec)
+
+	elif channel == "hud":
+		if _hud != null:
+			if ev_id == "cog_wrong_page_number_blink" or ev_id == "cog_whisper_margin_note":
+				_hud.trigger_page_label_flicker(minf(duration_sec, 0.95))
+			else:
+				_hud.trigger_reticle_glitch(clampf(0.45 + magnitude * 0.45, 0.45, 0.90))
+
+	elif channel == "dust":
+		if ev_id == "chrono_reverse_dust_vortex":
+			_pulse_dust_turbulence(1.45)
+
+	elif channel == "taygeta":
+		if ev_id == "scopo_gallery_silhouette":
+			_trigger_shelf_watcher_event(false, true)
+			_trigger_psych_taygeta_dim(0.72, duration_sec)
+		elif ev_id == "mega_tower_creak_high":
+			_trigger_psych_taygeta_dim(0.78, duration_sec)
+		elif ev_id == "mega_abyss_infrasound":
+			_trigger_psych_taygeta_dim(0.58, duration_sec)
+			_trigger_psych_camera_offset(2.6, deg_to_rad(0.7) * side_sign, duration_sec)
+		elif ev_id == "mega_drum_tremor_descent":
+			_trigger_psych_taygeta_dim(0.42, duration_sec)
+			_pulse_dust_turbulence(0.95)
+			_trigger_psych_camera_offset(3.6, deg_to_rad(1.1) * side_sign, duration_sec)
+		elif ev_id == "claustro_ceiling_drop_dread":
+			_trigger_psych_taygeta_dim(0.45, duration_sec)
+			_trigger_psych_fog_scale(1.38, duration_sec)
+			_trigger_psych_camera_offset(-3.0, deg_to_rad(0.9) * side_sign, duration_sec)
+
+
+func _perform_non_destructive_postit_relocate(ev_seed: int) -> void:
+	if _postit_pads.is_empty():
+		return
+	var colors: Array = _postit_pads.keys()
+	colors.sort()
+	var start_idx: int = posmod(ev_seed, colors.size())
+	var target_color: String = ""
+	for offset: int in range(colors.size()):
+		var candidate_color: String = str(colors[(start_idx + offset) % colors.size()])
+		if candidate_color != _dragging_postit_color and candidate_color != _hovered_postit_color:
+			target_color = candidate_color
+			break
+	if target_color.is_empty():
+		return
+	var pad_var: Variant = _postit_pads.get(target_color, null)
+	if not (pad_var is StaticBody3D) or not is_instance_valid(pad_var):
+		return
+	var pad: StaticBody3D = pad_var as StaticBody3D
+	var cur_xz: Vector2 = Vector2(pad.position.x, pad.position.z)
+	var base_angle: float = float(posmod(ev_seed, 8)) * (TAU / 8.0)
+	for step_idx: int in range(4):
+		var angle: float = base_angle + float(step_idx) * (PI * 0.5)
+		var candidate_xz: Vector2 = cur_xz + Vector2(cos(angle), sin(angle)) * 0.11
+		# persist = false: apenas visual em memória, nunca grava em ReadingStateStore
+		_apply_postit_pad_position_internal(target_color, candidate_xz, false)
+		var after_xz: Vector2 = Vector2(pad.position.x, pad.position.z)
+		if after_xz.distance_to(cur_xz) >= 0.025:
+			return
+
+
+func _perform_reversible_postit_curl(ev_seed: int, duration_sec: float) -> void:
+	if _postit_pads.is_empty():
+		return
+	if not _psych_postit_curl_color.is_empty():
+		_restore_psych_postit_curl()
+	var colors: Array = _postit_pads.keys()
+	colors.sort()
+	var start_idx: int = posmod(ev_seed, colors.size())
+	for offset: int in range(colors.size()):
+		var candidate_color: String = str(colors[(start_idx + offset) % colors.size()])
+		if candidate_color == _dragging_postit_color:
+			continue
+		var pad_var: Variant = _postit_pads.get(candidate_color, null)
+		if pad_var is StaticBody3D and is_instance_valid(pad_var):
+			var pad: StaticBody3D = pad_var as StaticBody3D
+			var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+			var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
+			pad.position.y = base_y + 0.004
+			pad.rotation = Vector3(deg_to_rad(6.5), base_yaw, 0.0)
+			_psych_postit_curl_color = candidate_color
+			_psych_postit_curl_remaining = maxf(duration_sec, 0.35)
+			return
+
+
+func _perform_reversible_lectern_creep(side_sign: float, duration_sec: float, sound_enabled: bool) -> void:
+	if _desk_lectern_root == null or not is_instance_valid(_desk_lectern_root):
+		return
+	if _lectern_tween != null and _lectern_tween.is_valid():
+		return
+	var base_pose: Transform3D = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+	_psych_lectern_creep_offset = Vector3(side_sign * 0.018, 0.0, 0.022)
+	_desk_lectern_root.position = base_pose.origin + _psych_lectern_creep_offset
+	_psych_lectern_creep_remaining = maxf(duration_sec, 0.45)
+	if sound_enabled and _audio_player != null:
+		_audio_player.play_lectern_slide_3d(_desk_lectern_root.position, true)
+
+
 func _update_temporal_events(delta: float) -> void:
+	_update_behavioral_telemetry(delta)
 	var modal_open: bool = _is_modal_open()
 	if modal_open or not _scheduler.is_enabled():
 		_restore_lamp_flicker()
+		if modal_open:
+			_reset_psychological_transients()
 	_sync_atmosphere_overlay_intensity()
 
 	if _active_watcher != null:
@@ -895,44 +1673,31 @@ func _update_temporal_events(delta: float) -> void:
 			var expired: bool = _active_watcher.advance_lifetime(delta)
 			var spotted: bool = false
 			if _camera != null:
-				var cam_forward: Vector3 = -_camera.global_transform.basis.z
+				var cam_forward: Vector3 = -_get_safe_camera_world_basis().z
+				var cone_angle: float = WATCHER_CONE_ANGLE_DEG + (18.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
+				var cone_dist: float = WATCHER_CONE_DISTANCE + (8.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
 				spotted = AtmosphereScheduler.is_point_in_camera_cone(
-					_camera.global_position,
+					_get_safe_camera_world_pos(),
 					cam_forward,
-					_active_watcher.get_peek_world_position(),
-					WATCHER_CONE_ANGLE_DEG,
-					WATCHER_CONE_DISTANCE
+					_get_safe_node_world_pos(_active_watcher),
+					cone_angle,
+					cone_dist
 				)
 			if spotted or expired:
-				_active_watcher.retreat_and_free()
+				_psych_watcher_zoom_vanish = false
 				if _audio_player != null:
 					_audio_player.play_watcher_retreat()
+				if _active_watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
+					_active_watcher.retreat_and_free()
+				else:
+					_clear_active_watcher()
 		return
 
-	var has_fall_candidates: bool = _has_any_fall_candidate()
-	var sound_enabled: bool = _audio_player != null and not _audio_player.is_muted()
-	var has_shelves: bool = _has_live_shelves()
-	var nudge_candidates: Array[Dictionary] = _collect_nudge_candidates()
-	var has_nudge_candidate: bool = _has_out_of_view_nudge_candidate(nudge_candidates)
-	var context: Dictionary = {
-		"events_enabled": _scheduler.is_enabled(),
-		"sound_enabled": sound_enabled,
-		"modal_open": modal_open,
-		"has_shelves": has_shelves,
-		"has_fall_candidates": has_fall_candidates,
-		"has_nudge_candidate": has_nudge_candidate,
-	}
-	var event_kind: String = _scheduler.step_contextual(delta, context)
-	if event_kind == AtmosphereScheduler.EVENT_BOOK_FALL:
-		_trigger_book_fall_event()
-	elif event_kind == AtmosphereScheduler.EVENT_SHELF_WATCHER:
-		_trigger_shelf_watcher_event()
-	elif event_kind == AtmosphereScheduler.EVENT_LAMP_FLICKER:
-		_start_lamp_flicker(sound_enabled)
-	elif event_kind == AtmosphereScheduler.EVENT_DISTANT_SOUND:
-		_trigger_distant_sound_event()
-	elif event_kind == AtmosphereScheduler.EVENT_BOOK_NUDGE:
-		_trigger_book_nudge_event()
+	var need_shelf_scan: bool = _scheduler._psych_cooldown_remaining <= maxf(delta, 0.0) + 0.1
+	var context: Dictionary = _update_psychological_context(need_shelf_scan)
+	var event_def: Dictionary = _scheduler.step_psychological(delta, context)
+	if not event_def.is_empty():
+		_execute_psychological_event(event_def)
 
 
 func _has_live_shelves() -> bool:
@@ -967,8 +1732,8 @@ func _has_out_of_view_nudge_candidate(candidates: Array[Dictionary]) -> bool:
 		return false
 	var picked: Dictionary = AtmosphereEventFx.pick_out_of_view_book(
 		candidates,
-		_camera.global_position,
-		-_camera.global_transform.basis.z,
+		_get_safe_camera_world_pos(),
+		-_get_safe_camera_world_basis().z,
 		_get_carried_nudge_key()
 	)
 	return not picked.is_empty()
@@ -980,9 +1745,9 @@ func _trigger_distant_sound_event() -> void:
 	var cue: Dictionary = AtmosphereEventFx.pick_distant_sound_cue(_scheduler.get_rng())
 	var pan: float = clampf(float(cue.get("pan", 0.0)), -0.85, 0.85)
 	var cue_world_pos: Vector3 = Vector3(pan * 7.5, 1.5, -5.5)
-	if _camera != null and _camera.is_inside_tree():
-		var cam_basis: Basis = _camera.global_transform.basis
-		cue_world_pos = _camera.global_position + cam_basis.x * (pan * 7.0) - cam_basis.z * 6.5
+	if _camera != null:
+		var cam_basis: Basis = _get_safe_camera_world_basis()
+		cue_world_pos = _get_safe_camera_world_pos() + cam_basis.x * (pan * 7.0) - cam_basis.z * 6.5
 	_audio_player.play_distant_sound_cue_3d(cue, cue_world_pos)
 
 
@@ -992,8 +1757,8 @@ func _trigger_book_nudge_event() -> void:
 	var candidates: Array[Dictionary] = _collect_nudge_candidates()
 	var chosen: Dictionary = AtmosphereEventFx.pick_out_of_view_book(
 		candidates,
-		_camera.global_position,
-		-_camera.global_transform.basis.z,
+		_get_safe_camera_world_pos(),
+		-_get_safe_camera_world_basis().z,
 		_get_carried_nudge_key(),
 		AtmosphereEventFx.DEFAULT_NUDGE_MAX_DOT,
 		_scheduler.get_rng()
@@ -1053,12 +1818,33 @@ func _on_book_fall_impact(thickness_factor: float = 1.0, world_pos: Vector3 = Ve
 		_audio_player.play_book_thud_3d(world_pos, thickness_factor)
 
 
-func _trigger_shelf_watcher_event() -> void:
-	if _active_shelves.is_empty() or _camera == null:
+func _trigger_shelf_watcher_event(zoom_vanish: bool = false, elevated_gallery: bool = false) -> void:
+	_clear_active_watcher()
+	if _camera == null:
 		return
 
-	var cam_pos: Vector3 = _camera.global_position
-	var cam_fwd: Vector3 = -_camera.global_transform.basis.z
+	_psych_watcher_zoom_vanish = zoom_vanish
+	if elevated_gallery and _is_taygeta_active() and _shelves_root != null:
+		var drum_radius: float = float(_current_architecture_tier_info.get("drum_radius", 10.6))
+		var gallery_radius: float = maxf(drum_radius - TaygetaArchitecture.BALCONY_DECK_DEPTH - 0.35, 4.0)
+		var angle: float = _event_rng.randf_range(-PI, PI)
+		var side_sign_g: float = -1.0 if _event_rng.randi_range(0, 1) == 0 else 1.0
+		var gallery_watcher: ShelfWatcher = ShelfWatcher.new()
+		gallery_watcher.name = "TaygetaGalleryWatcher"
+		gallery_watcher.configure(side_sign_g, 0.35, 0.20, 3.65)
+		gallery_watcher.position = Vector3(sin(angle) * gallery_radius, 3.65, -cos(angle) * gallery_radius)
+		gallery_watcher.rotation = Vector3(0.0, atan2(-gallery_watcher.position.x, -gallery_watcher.position.z), 0.0)
+		_shelves_root.add_child(gallery_watcher)
+		if gallery_watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
+			gallery_watcher.appear()
+		_active_watcher = gallery_watcher
+		return
+
+	if _active_shelves.is_empty():
+		return
+
+	var cam_pos: Vector3 = _get_safe_camera_world_pos()
+	var cam_fwd: Vector3 = -_get_safe_camera_world_basis().z
 	var peripheral_candidates: Array[ShelfBlock] = []
 	var most_peripheral: ShelfBlock = null
 	var lowest_dot: float = 2.0
@@ -1066,7 +1852,7 @@ func _trigger_shelf_watcher_event() -> void:
 	for shelf: ShelfBlock in _active_shelves:
 		if not is_instance_valid(shelf) or shelf.is_rising():
 			continue
-		var shelf_mid: Vector3 = shelf.global_position + Vector3(0.0, shelf.get_watcher_peek_y(), 0.0)
+		var shelf_mid: Vector3 = _get_safe_node_world_pos(shelf) + Vector3(0.0, shelf.get_watcher_peek_y(), 0.0)
 		var to_shelf: Vector3 = shelf_mid - cam_pos
 		if to_shelf.is_zero_approx():
 			continue
@@ -1099,13 +1885,21 @@ func _trigger_shelf_watcher_event() -> void:
 		host_shelf.get_watcher_peek_y()
 	)
 	host_shelf.add_child(watcher)
-	watcher.appear()
+	if watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
+		watcher.appear()
 	_active_watcher = watcher
 
 
 func _clear_active_watcher() -> void:
+	_psych_watcher_zoom_vanish = false
 	if _active_watcher != null and is_instance_valid(_active_watcher):
-		_active_watcher.cancel_immediately()
+		if _active_watcher.is_inside_tree():
+			_active_watcher.cancel_immediately()
+		else:
+			var parent_node: Node = _active_watcher.get_parent()
+			if parent_node != null:
+				parent_node.remove_child(_active_watcher)
+			_active_watcher.free()
 	_active_watcher = null
 
 
@@ -1204,6 +1998,7 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_restore_lamp_flicker()
+	_reset_psychological_transients()
 	if _hud != null and target_modal != null:
 		_hud.set_gameplay_hud_visible(false)
 	_sync_atmosphere_overlay_intensity()
@@ -1246,6 +2041,8 @@ func _return_to_desk() -> void:
 		_cancel_book_interaction(true)
 
 	_reset_walk_state()
+	_reset_psychological_transients()
+	_idle_elapsed_sec = 0.0
 	if _player_body != null:
 		_player_body.position = PLAYER_START_POS
 		_player_body.velocity = Vector3.ZERO
@@ -1582,7 +2379,12 @@ func _build_gpu_dust_multimesh(desk_root: StaticBody3D, origin: Vector3) -> void
 			)
 		)
 
+	if _psych_dust_shader == null:
+		_psych_dust_shader = Shader.new()
+		_psych_dust_shader.code = PSYCH_GPU_DUST_SHADER_CODE
 	_dust_material = _material_factory.get_gpu_dust_multimesh_material().duplicate() as ShaderMaterial
+	_dust_material.shader = _psych_dust_shader
+	_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
 	_dust_multimesh_node.multimesh = mm
 	_dust_multimesh_node.material_override = _dust_material
 	desk_root.add_child(_dust_multimesh_node)
@@ -2050,6 +2852,7 @@ func _apply_environment_atmosphere() -> void:
 		BASE_FOG_DENSITY
 		* float(mood_profile.get("fog_density_scale", 1.0))
 		* arch_fog_scale
+		* clampf(_psych_fog_scale, 0.35, 2.6)
 	)
 	_void_environment.ambient_light_energy = (
 		BASE_AMBIENT_ENERGY
@@ -2103,11 +2906,16 @@ func _apply_user_settings() -> void:
 
 	var sched_profile_id: String = map_event_profile_to_scheduler_id(_user_settings.event_profile)
 	var events_on: bool = sched_profile_id != AtmosphereScheduler.PROFILE_OFF
+	_psych_rain_override_active = false
+	_psych_rain_override_remaining = 0.0
 	_scheduler.set_profile(sched_profile_id)
 	_scheduler.set_enabled(events_on)
+	_scheduler.set_horror_intensity(_user_settings.horror_intensity)
+	_scheduler.set_enabled_phobias(_user_settings.enabled_phobias)
 	if not events_on:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
+		_reset_psychological_transients()
 
 	if _hud != null:
 		_hud.set_events_enabled(events_on)
@@ -2290,6 +3098,7 @@ func _on_events_toggle_requested() -> void:
 	if not next_state:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
+		_reset_psychological_transients()
 	if _hud != null:
 		_hud.set_events_enabled(next_state)
 	if _pause_menu != null:

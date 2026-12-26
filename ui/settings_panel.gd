@@ -16,6 +16,12 @@ const EVENT_PROFILE_OPTIONS: Array[Dictionary] = [
 	{"id": "full_liminal", "label": "Liminal Completo"},
 ]
 
+const HORROR_INTENSITY_OPTIONS: Array[Dictionary] = [
+	{"id": "1", "value": 1, "label": "1 — Sutil"},
+	{"id": "2", "value": 2, "label": "2 — Equilibrado"},
+	{"id": "3", "value": 3, "label": "3 — Intenso"},
+]
+
 const ARCHITECTURE_MODE_OPTIONS: Array[Dictionary] = [
 	{"id": "organic", "label": "Orgânica (Vazio → Taygeta)"},
 	{"id": "tier_0", "label": "Vazio Puro"},
@@ -42,7 +48,11 @@ var _syncing_ui: bool = false
 
 var _mood_selector: OptionButton = null
 var _event_profile_selector: OptionButton = null
+var _horror_intensity_selector: OptionButton = null
+var _phobia_checkboxes: Dictionary = {}
 var _architecture_mode_selector: OptionButton = null
+var _checkbox_icon_unchecked: ImageTexture = null
+var _checkbox_icon_checked: ImageTexture = null
 var _grain_slider: HSlider = null
 var _grain_value_label: Label = null
 var _reader_theme_selector: OptionButton = null
@@ -135,6 +145,28 @@ func set_event_profile(profile: String) -> void:
 	settings_changed.emit(_working_settings)
 
 
+func set_horror_intensity(level: int) -> void:
+	_working_settings.horror_intensity = level
+	_working_settings.clamp_all()
+	_sync_controls_from_settings()
+	settings_changed.emit(_working_settings)
+
+
+func set_phobia_enabled(phobia_id: String, enabled: bool) -> void:
+	_working_settings.set_phobia_enabled(phobia_id, enabled)
+	_working_settings.clamp_all()
+	_sync_controls_from_settings()
+	settings_changed.emit(_working_settings)
+
+
+func get_phobia_checkbox(phobia_id: String) -> CheckBox:
+	var clean_id: String = phobia_id.strip_edges().to_lower()
+	var cb_var: Variant = _phobia_checkboxes.get(clean_id, null)
+	if cb_var is CheckBox:
+		return cb_var as CheckBox
+	return null
+
+
 func set_architecture_mode(mode: String) -> void:
 	_working_settings.architecture_mode = mode
 	_working_settings.clamp_all()
@@ -208,6 +240,11 @@ func _sync_controls_from_settings() -> void:
 
 	_select_option_by_id(_mood_selector, MOOD_OPTIONS, _working_settings.mood_preset)
 	_select_option_by_id(_event_profile_selector, EVENT_PROFILE_OPTIONS, _working_settings.event_profile)
+	_select_option_by_id(_horror_intensity_selector, HORROR_INTENSITY_OPTIONS, str(_working_settings.horror_intensity))
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		var cb_var: Variant = _phobia_checkboxes.get(phobia_id, null)
+		if cb_var is CheckBox:
+			(cb_var as CheckBox).button_pressed = _working_settings.is_phobia_enabled(phobia_id)
 	_select_option_by_id(_architecture_mode_selector, ARCHITECTURE_MODE_OPTIONS, _working_settings.architecture_mode)
 	_select_option_by_id(_reader_theme_selector, READER_THEME_OPTIONS, _working_settings.reader_theme)
 	_select_option_by_id(_render_scale_selector, RENDER_SCALE_OPTIONS, _working_settings.render_scale_profile)
@@ -273,6 +310,20 @@ func _on_event_profile_selected(index: int) -> void:
 	if _syncing_ui or index < 0 or index >= EVENT_PROFILE_OPTIONS.size():
 		return
 	_working_settings.event_profile = str(EVENT_PROFILE_OPTIONS[index]["id"])
+	_emit_changed()
+
+
+func _on_horror_intensity_selected(index: int) -> void:
+	if _syncing_ui or index < 0 or index >= HORROR_INTENSITY_OPTIONS.size():
+		return
+	_working_settings.horror_intensity = int(HORROR_INTENSITY_OPTIONS[index]["value"])
+	_emit_changed()
+
+
+func _on_phobia_toggled(pressed: bool, phobia_id: String) -> void:
+	if _syncing_ui:
+		return
+	_working_settings.set_phobia_enabled(phobia_id, pressed)
 	_emit_changed()
 
 
@@ -408,12 +459,14 @@ func _style_checkbox(cb: CheckBox) -> void:
 	cb.add_theme_color_override("font_hover_color", Color(1.0, 0.92, 0.72, 1.0))
 	cb.add_theme_color_override("font_hover_pressed_color", Color(1.0, 0.92, 0.72, 1.0))
 
-	var unchecked_tex: ImageTexture = _build_checkbox_icon(false)
-	var checked_tex: ImageTexture = _build_checkbox_icon(true)
-	cb.add_theme_icon_override("unchecked", unchecked_tex)
-	cb.add_theme_icon_override("checked", checked_tex)
-	cb.add_theme_icon_override("unchecked_disabled", unchecked_tex)
-	cb.add_theme_icon_override("checked_disabled", checked_tex)
+	if _checkbox_icon_unchecked == null:
+		_checkbox_icon_unchecked = _build_checkbox_icon(false)
+	if _checkbox_icon_checked == null:
+		_checkbox_icon_checked = _build_checkbox_icon(true)
+	cb.add_theme_icon_override("unchecked", _checkbox_icon_unchecked)
+	cb.add_theme_icon_override("checked", _checkbox_icon_checked)
+	cb.add_theme_icon_override("unchecked_disabled", _checkbox_icon_unchecked)
+	cb.add_theme_icon_override("checked_disabled", _checkbox_icon_checked)
 
 	var cb_style: StyleBoxFlat = StyleBoxFlat.new()
 	cb_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
@@ -577,6 +630,42 @@ func _build_ui() -> void:
 		EVENT_PROFILE_OPTIONS,
 		_on_event_profile_selected
 	)
+	_horror_intensity_selector = _create_option_row(
+		form,
+		"Intensidade Psicológica",
+		"HorrorIntensitySelector",
+		HORROR_INTENSITY_OPTIONS,
+		_on_horror_intensity_selected
+	)
+
+	var phobias_header: Label = Label.new()
+	phobias_header.text = "Fobias & Gatilhos"
+	phobias_header.add_theme_font_size_override("font_size", 12)
+	phobias_header.add_theme_color_override("font_color", Color(0.84, 0.75, 0.58, 1.0))
+	form.add_child(phobias_header)
+
+	var phobias_grid: GridContainer = GridContainer.new()
+	phobias_grid.name = "PhobiasGrid"
+	phobias_grid.columns = 2
+	phobias_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	phobias_grid.add_theme_constant_override("h_separation", 12)
+	phobias_grid.add_theme_constant_override("v_separation", 4)
+	form.add_child(phobias_grid)
+
+	_phobia_checkboxes.clear()
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		var cb: CheckBox = CheckBox.new()
+		cb.name = "PhobiaCheckBox_%s" % phobia_id
+		var label_text: String = PsychologicalEventCatalog.get_phobia_label(phobia_id)
+		cb.text = label_text
+		cb.tooltip_text = label_text
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_checkbox(cb)
+		cb.add_theme_font_size_override("font_size", 12)
+		cb.toggled.connect(_on_phobia_toggled.bind(phobia_id))
+		phobias_grid.add_child(cb)
+		_phobia_checkboxes[phobia_id] = cb
+
 	_architecture_mode_selector = _create_option_row(
 		form,
 		"Arquitetura do Vazio",

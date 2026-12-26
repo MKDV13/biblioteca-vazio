@@ -33,6 +33,8 @@ const COLOR_ERROR: Color = Color(0.92, 0.44, 0.38, 1.0)
 const COLOR_KEY_GUIDE: Color = Color(0.74, 0.67, 0.57, 0.48)
 const COLOR_CROSSHAIR_DOT: Color = Color(0.95, 0.90, 0.81, 0.58)
 const COLOR_CROSSHAIR_RING: Color = Color(0.90, 0.72, 0.40, 0.65)
+const COLOR_WHISPER: Color = Color(0.90, 0.84, 0.74, 0.78)
+const COLOR_RETICLE_GLITCH: Color = Color(0.92, 0.34, 0.24, 0.88)
 const TOAST_HOLD_SEC: float = 3.2
 const TOAST_FADE_SEC: float = 0.45
 
@@ -43,6 +45,21 @@ var _gameplay_hud_visible: bool = true
 var _crosshair_container: Control = null
 var _crosshair_dot: Panel = null
 var _crosshair_ring: Panel = null
+var _crosshair_dot_style: StyleBoxFlat = null
+var _crosshair_ring_style: StyleBoxFlat = null
+var _subliminal_whisper_label: Label = null
+
+var _whisper_active: bool = false
+var _whisper_text: String = ""
+var _whisper_elapsed: float = 0.0
+var _whisper_duration: float = 1.4
+var _reticle_glitch_active: bool = false
+var _reticle_glitch_elapsed: float = 0.0
+var _reticle_glitch_duration: float = 0.55
+var _page_flicker_active: bool = false
+var _page_flicker_elapsed: float = 0.0
+var _page_flicker_duration: float = 0.65
+var _page_flicker_original_text: String = ""
 
 var _interaction_hint_banner: PanelContainer = null
 var _interaction_hint_label: Label = null
@@ -104,6 +121,15 @@ var _style_shelf_btn_hover: StyleBoxFlat = null
 
 func _ready() -> void:
 	_ensure_ui_built()
+	set_process(false)
+
+
+func _process(delta: float) -> void:
+	step_psychological_glitches(delta)
+
+
+func _sync_psych_process_state() -> void:
+	set_process(_whisper_active or _reticle_glitch_active or _page_flicker_active)
 
 
 func _ensure_ui_built() -> void:
@@ -221,6 +247,8 @@ func set_gameplay_hud_visible(visible_flag: bool) -> void:
 	_gameplay_hud_visible = visible_flag
 	if _gameplay_root != null:
 		_gameplay_root.visible = visible_flag
+	if not visible_flag:
+		clear_psychological_glitches()
 
 
 func set_hud_dimmed(dimmed: bool) -> void:
@@ -336,6 +364,7 @@ func set_desk_book_mode(
 	_desk_book_label.text = clean_title
 	_desk_book_label.tooltip_text = clean_title
 
+	_restore_page_label_visuals()
 	var clean_pos: String = position_text.strip_edges()
 	if not clean_pos.is_empty():
 		_desk_position_label.text = "Pág. %s" % clean_pos
@@ -592,6 +621,7 @@ func _build_ui() -> void:
 	ring_style.border_color = COLOR_CROSSHAIR_RING
 	ring_style.set_border_width_all(1)
 	ring_style.set_corner_radius_all(7)
+	_crosshair_ring_style = ring_style
 	_crosshair_ring.add_theme_stylebox_override("panel", ring_style)
 	_crosshair_container.add_child(_crosshair_ring)
 
@@ -609,8 +639,31 @@ func _build_ui() -> void:
 	var dot_style: StyleBoxFlat = StyleBoxFlat.new()
 	dot_style.bg_color = COLOR_CROSSHAIR_DOT
 	dot_style.set_corner_radius_all(2)
+	_crosshair_dot_style = dot_style
 	_crosshair_dot.add_theme_stylebox_override("panel", dot_style)
 	_crosshair_container.add_child(_crosshair_dot)
+
+	_subliminal_whisper_label = Label.new()
+	_subliminal_whisper_label.name = "SubliminalWhisperLabel"
+	_subliminal_whisper_label.visible = false
+	_subliminal_whisper_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subliminal_whisper_label.anchor_left = 0.5
+	_subliminal_whisper_label.anchor_right = 0.5
+	_subliminal_whisper_label.anchor_top = 0.0
+	_subliminal_whisper_label.anchor_bottom = 0.0
+	_subliminal_whisper_label.offset_left = -260.0
+	_subliminal_whisper_label.offset_right = 260.0
+	_subliminal_whisper_label.offset_top = 104.0
+	_subliminal_whisper_label.offset_bottom = 132.0
+	_subliminal_whisper_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var whisper_font: SystemFont = _build_serif_font()
+	whisper_font.font_italic = true
+	_subliminal_whisper_label.add_theme_font_override("font", whisper_font)
+	_subliminal_whisper_label.add_theme_font_size_override("font_size", 13)
+	_subliminal_whisper_label.add_theme_color_override("font_color", COLOR_WHISPER)
+	_subliminal_whisper_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.65))
+	_subliminal_whisper_label.add_theme_constant_override("shadow_offset_y", 1)
+	_gameplay_root.add_child(_subliminal_whisper_label)
 
 	# 2. Dica contextual flutuante
 	_interaction_hint_banner = PanelContainer.new()
@@ -1025,3 +1078,155 @@ func _on_tag_input_submitted(new_text: String) -> void:
 
 func _on_collapse_pressed() -> void:
 	collapse_requested.emit()
+
+
+func trigger_subliminal_whisper(text: String, duration_sec: float = 1.4) -> void:
+	_ensure_ui_built()
+	if not _gameplay_hud_visible:
+		return
+	var clean: String = text.strip_edges()
+	if clean.is_empty() or _subliminal_whisper_label == null:
+		return
+	var safe_dur: float = 1.4 if (is_nan(duration_sec) or is_inf(duration_sec)) else clampf(duration_sec, 0.15, 8.0)
+	_whisper_active = true
+	_whisper_text = clean
+	_whisper_elapsed = 0.0
+	_whisper_duration = safe_dur
+	_subliminal_whisper_label.text = clean
+	_subliminal_whisper_label.modulate = Color(1.0, 1.0, 1.0, 0.85)
+	_subliminal_whisper_label.visible = true
+	_sync_psych_process_state()
+
+
+func trigger_reticle_glitch(duration_sec: float = 0.55) -> void:
+	_ensure_ui_built()
+	if not _gameplay_hud_visible:
+		return
+	var safe_dur: float = 0.55 if (is_nan(duration_sec) or is_inf(duration_sec)) else clampf(duration_sec, 0.10, 4.0)
+	_reticle_glitch_active = true
+	_reticle_glitch_elapsed = 0.0
+	_reticle_glitch_duration = safe_dur
+	if _crosshair_dot_style != null:
+		_crosshair_dot_style.bg_color = COLOR_RETICLE_GLITCH
+	if _crosshair_ring_style != null:
+		_crosshair_ring_style.border_color = COLOR_RETICLE_GLITCH
+	if _crosshair_container != null:
+		_crosshair_container.offset_left = -8.0 + 1.5
+		_crosshair_container.offset_right = 8.0 + 1.5
+	_sync_psych_process_state()
+
+
+func trigger_page_label_flicker(duration_sec: float = 0.65) -> void:
+	_ensure_ui_built()
+	if not _gameplay_hud_visible or not _has_desk_book or _desk_position_label == null or not _desk_position_label.visible:
+		return
+	var safe_dur: float = 0.65 if (is_nan(duration_sec) or is_inf(duration_sec)) else clampf(duration_sec, 0.10, 4.0)
+	if not _page_flicker_active:
+		_page_flicker_original_text = _desk_position_label.text
+	_page_flicker_active = true
+	_page_flicker_elapsed = 0.0
+	_page_flicker_duration = safe_dur
+	_desk_position_label.modulate = Color(1.0, 1.0, 1.0, 0.55)
+	_sync_psych_process_state()
+
+
+func step_psychological_glitches(delta: float) -> void:
+	var safe_delta: float = maxf(delta, 0.0)
+
+	if _whisper_active:
+		_whisper_elapsed += safe_delta
+		if _whisper_elapsed >= _whisper_duration:
+			_whisper_active = false
+			_whisper_text = ""
+			_whisper_elapsed = 0.0
+			if _subliminal_whisper_label != null:
+				_subliminal_whisper_label.visible = false
+				_subliminal_whisper_label.modulate = Color.WHITE
+				_subliminal_whisper_label.text = ""
+		elif _subliminal_whisper_label != null:
+			var progress: float = clampf(_whisper_elapsed / maxf(_whisper_duration, 0.01), 0.0, 1.0)
+			var alpha: float = 0.85
+			if progress > 0.70:
+				alpha = 0.85 * clampf((1.0 - progress) / 0.30, 0.0, 1.0)
+			_subliminal_whisper_label.modulate = Color(1.0, 1.0, 1.0, alpha)
+
+	if _reticle_glitch_active:
+		_reticle_glitch_elapsed += safe_delta
+		if _reticle_glitch_elapsed >= _reticle_glitch_duration:
+			_reticle_glitch_active = false
+			_reticle_glitch_elapsed = 0.0
+			_restore_reticle_visuals()
+		else:
+			var jx: float = sin(_reticle_glitch_elapsed * 95.0) * 1.5
+			var jy: float = cos(_reticle_glitch_elapsed * 73.0) * 1.5
+			if _crosshair_container != null:
+				_crosshair_container.offset_left = -8.0 + jx
+				_crosshair_container.offset_right = 8.0 + jx
+				_crosshair_container.offset_top = -8.0 + jy
+				_crosshair_container.offset_bottom = 8.0 + jy
+			var glitch_phase: bool = fmod(_reticle_glitch_elapsed, 0.14) < 0.08
+			if _crosshair_dot_style != null:
+				_crosshair_dot_style.bg_color = COLOR_RETICLE_GLITCH if glitch_phase else COLOR_CROSSHAIR_DOT
+			if _crosshair_ring_style != null:
+				_crosshair_ring_style.border_color = COLOR_RETICLE_GLITCH if glitch_phase else COLOR_CROSSHAIR_RING
+
+	if _page_flicker_active:
+		_page_flicker_elapsed += safe_delta
+		if _page_flicker_elapsed >= _page_flicker_duration:
+			_restore_page_label_visuals()
+		elif _desk_position_label != null:
+			var p: float = clampf(_page_flicker_elapsed / maxf(_page_flicker_duration, 0.01), 0.0, 1.0)
+			var blink_wrong: bool = p >= 0.18 and p <= 0.62
+			_desk_position_label.text = "Pág. 0 / 0" if blink_wrong else _page_flicker_original_text
+			var flick_a: float = 0.45 + 0.55 * absf(sin(_page_flicker_elapsed * 38.0))
+			_desk_position_label.modulate = Color(1.0, 1.0, 1.0, clampf(flick_a, 0.35, 1.0))
+
+	_sync_psych_process_state()
+
+
+func clear_psychological_glitches() -> void:
+	_whisper_active = false
+	_whisper_text = ""
+	_whisper_elapsed = 0.0
+	if _subliminal_whisper_label != null:
+		_subliminal_whisper_label.visible = false
+		_subliminal_whisper_label.modulate = Color.WHITE
+		_subliminal_whisper_label.text = ""
+	_reticle_glitch_active = false
+	_reticle_glitch_elapsed = 0.0
+	_restore_reticle_visuals()
+	_restore_page_label_visuals()
+	set_process(false)
+
+
+func _restore_reticle_visuals() -> void:
+	if _crosshair_container != null:
+		_crosshair_container.offset_left = -8.0
+		_crosshair_container.offset_right = 8.0
+		_crosshair_container.offset_top = -8.0
+		_crosshair_container.offset_bottom = 8.0
+	if _crosshair_dot_style != null:
+		_crosshair_dot_style.bg_color = COLOR_CROSSHAIR_DOT
+	if _crosshair_ring_style != null:
+		_crosshair_ring_style.border_color = COLOR_CROSSHAIR_RING
+
+
+func _restore_page_label_visuals() -> void:
+	if _page_flicker_active and _desk_position_label != null:
+		_desk_position_label.text = _page_flicker_original_text
+		_desk_position_label.modulate = Color.WHITE
+	_page_flicker_active = false
+	_page_flicker_elapsed = 0.0
+	_page_flicker_original_text = ""
+
+
+func is_subliminal_whisper_visible() -> bool:
+	return _gameplay_hud_visible and _whisper_active and _subliminal_whisper_label != null and _subliminal_whisper_label.visible
+
+
+func get_subliminal_whisper_text() -> String:
+	return _whisper_text if is_subliminal_whisper_visible() else ""
+
+
+func is_reticle_glitch_active() -> bool:
+	return _gameplay_hud_visible and _reticle_glitch_active

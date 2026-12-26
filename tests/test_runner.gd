@@ -121,6 +121,9 @@ func _initialize() -> void:
 	var lote28a_suite: TestLote28aPsychologicalEngineCore = TestLote28aPsychologicalEngineCore.new()
 	_run_suite("TestLote28aPsychologicalEngineCore", lote28a_suite.get_tests())
 
+	var lote28b_suite: TestLote28bPsychologicalSceneIntegration = TestLote28bPsychologicalSceneIntegration.new()
+	_run_suite("TestLote28bPsychologicalSceneIntegration", lote28b_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed
