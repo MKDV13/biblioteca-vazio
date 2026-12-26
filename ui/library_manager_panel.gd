@@ -50,6 +50,41 @@ func _ready() -> void:
 	_build_ui()
 
 
+static func format_source_type_label(raw_type: String) -> String:
+	var key: String = raw_type.strip_edges().to_lower()
+	match key:
+		"pdf_doc":
+			return "PDF"
+		"docx_doc":
+			return "DOCX"
+		"xlsx_doc", "xlsx_workbook":
+			return "Planilha"
+		"pptx_doc", "pptx_deck":
+			return "Apresentação"
+		"image_folder":
+			return "Pasta de Imagens"
+		"image_file":
+			return "Imagem"
+		"notebook_scan":
+			return "Caderno"
+		"notion_table", "notion_zip":
+			return "Notion"
+		"text_file", "text_doc":
+			return "Texto"
+		"csv_table":
+			return "CSV"
+		"folder_shelf", "shelf_folder":
+			return "Estante"
+		"":
+			return "Desconhecido"
+		_:
+			return key.replace("_", " ").capitalize()
+
+
+static func format_count_label(count: int, singular: String, plural: String) -> String:
+	return "%d %s" % [count, singular if count == 1 else plural]
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
@@ -184,7 +219,8 @@ func _rebuild_source_list() -> void:
 		if src == null:
 			continue
 		if not filter_text.is_empty():
-			var haystack: String = ("%s %s %s %s" % [src.title, src.id, src.type, src.path]).to_lower()
+			var type_label: String = format_source_type_label(src.type)
+			var haystack: String = ("%s %s %s %s %s" % [src.title, src.id, src.type, type_label, src.path]).to_lower()
 			if not haystack.contains(filter_text):
 				continue
 		_filtered_sources.append(src)
@@ -194,11 +230,11 @@ func _rebuild_source_list() -> void:
 		var src: SourceRecord = _filtered_sources[idx]
 		var n_items: int = int(item_counts.get(src.id, src.item_count))
 		var n_postits: int = int(postit_counts.get(src.id, 0))
-		var label: String = "%s  [%s · %d itens · %d post-its]" % [
+		var label: String = "%s  [%s · %s · %s]" % [
 			src.title if not src.title.is_empty() else src.id,
-			src.type,
-			n_items,
-			n_postits,
+			format_source_type_label(src.type),
+			format_count_label(n_items, "item", "itens"),
+			format_count_label(n_postits, "post-it", "post-its"),
 		]
 		if _source_list != null:
 			var row_idx: int = _source_list.add_item(label)
@@ -209,7 +245,7 @@ func _rebuild_source_list() -> void:
 			preserved_idx = idx
 
 	if _count_label != null:
-		_count_label.text = "%d fonte(s)" % _filtered_sources.size()
+		_count_label.text = format_count_label(_filtered_sources.size(), "fonte", "fontes")
 	if _empty_label != null:
 		_empty_label.visible = _filtered_sources.is_empty()
 
@@ -254,7 +290,7 @@ func _populate_inspector(source: SourceRecord) -> void:
 		if _info_path_label != null:
 			_info_path_label.text = "Caminho: —"
 		if _info_counts_label != null:
-			_info_counts_label.text = "Itens: 0 | Post-its: 0"
+			_info_counts_label.text = "0 itens · 0 post-its"
 		_update_color_preview("")
 		return
 
@@ -263,11 +299,14 @@ func _populate_inspector(source: SourceRecord) -> void:
 	if _info_id_label != null:
 		_info_id_label.text = "ID: %s" % source.id
 	if _info_type_label != null:
-		_info_type_label.text = "Tipo: %s" % source.type
+		_info_type_label.text = "Tipo: %s" % format_source_type_label(source.type)
 	if _info_path_label != null:
 		_info_path_label.text = "Caminho: %s" % source.path
 	if _info_counts_label != null:
-		_info_counts_label.text = "Itens: %d | Post-its: %d" % [n_items, n_postits]
+		_info_counts_label.text = "%s · %s" % [
+			format_count_label(n_items, "item", "itens"),
+			format_count_label(n_postits, "post-it", "post-its"),
+		]
 	_update_color_preview(source.dominant_color)
 
 
@@ -401,7 +440,23 @@ func _build_ui() -> void:
 	list_style.set_corner_radius_all(4)
 	list_style.set_content_margin_all(4)
 	_source_list.add_theme_stylebox_override("panel", list_style)
+	var selected_style: StyleBoxFlat = StyleBoxFlat.new()
+	selected_style.bg_color = Color(0.24, 0.18, 0.11, 0.96)
+	selected_style.border_color = Color(0.90, 0.72, 0.40, 0.85)
+	selected_style.border_width_left = 3
+	selected_style.border_width_top = 1
+	selected_style.border_width_right = 1
+	selected_style.border_width_bottom = 1
+	selected_style.set_corner_radius_all(4)
+	selected_style.content_margin_left = 8
+	selected_style.content_margin_right = 8
+	selected_style.content_margin_top = 4
+	selected_style.content_margin_bottom = 4
+	_source_list.add_theme_stylebox_override("selected", selected_style)
+	_source_list.add_theme_stylebox_override("selected_focus", selected_style)
+	_source_list.add_theme_constant_override("v_separation", 4)
 	_source_list.add_theme_color_override("font_color", Color(0.92, 0.87, 0.78, 1.0))
+	_source_list.add_theme_color_override("font_selected_color", Color(1.0, 0.92, 0.72, 1.0))
 	_source_list.item_selected.connect(_on_source_list_selected)
 	left_col.add_child(_source_list)
 
@@ -457,7 +512,7 @@ func _build_ui() -> void:
 	insp_col.add_child(_info_path_label)
 
 	_info_counts_label = Label.new()
-	_info_counts_label.text = "Itens: 0 | Post-its: 0"
+	_info_counts_label.text = "0 itens · 0 post-its"
 	_info_counts_label.add_theme_font_size_override("font_size", 12)
 	_info_counts_label.add_theme_color_override("font_color", Color(0.92, 0.84, 0.68, 1.0))
 	insp_col.add_child(_info_counts_label)

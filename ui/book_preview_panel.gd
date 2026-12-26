@@ -212,6 +212,61 @@ func _kill_fade_tween() -> void:
 	_fade_tween = null
 
 
+static func format_display_subtitle(raw_subtitle: String) -> String:
+	var clean: String = raw_subtitle.strip_edges()
+	if clean.is_empty():
+		return ""
+	var parts: PackedStringArray = clean.split(" · ", false)
+	var out_parts: PackedStringArray = PackedStringArray()
+	for part: String in parts:
+		var formatted: String = _format_locator_token(part.strip_edges())
+		if not formatted.is_empty():
+			out_parts.append(formatted)
+	return " · ".join(out_parts)
+
+
+static func _format_locator_token(raw_token: String) -> String:
+	if raw_token.is_empty():
+		return ""
+	if raw_token.begins_with("file:"):
+		var body: String = raw_token.substr(5).strip_edges()
+		var hash_idx: int = body.rfind("#")
+		if hash_idx != -1:
+			var fragment: String = body.substr(hash_idx + 1).strip_edges()
+			var frag_label: String = _format_locator_fragment(fragment)
+			if not frag_label.is_empty():
+				return frag_label
+			body = body.substr(0, hash_idx).strip_edges()
+		var normalized_path: String = body.replace("\\", "/")
+		var base_name: String = normalized_path.get_file()
+		return base_name if not base_name.is_empty() else body
+	if raw_token.begins_with("page:"):
+		return "Página %s" % raw_token.substr(5).strip_edges()
+	if raw_token.begins_with("section:"):
+		return "Seção %s" % raw_token.substr(8).strip_edges()
+	if raw_token.begins_with("sheet:"):
+		return "Planilha %s" % raw_token.substr(6).strip_edges()
+	if raw_token.begins_with("slide:"):
+		return "Slide %s" % raw_token.substr(6).strip_edges()
+	if raw_token.begins_with("row:"):
+		return "Registro %s" % raw_token.substr(4).strip_edges()
+	return raw_token
+
+
+static func _format_locator_fragment(fragment: String) -> String:
+	if fragment.begins_with("page="):
+		return "Página %s" % fragment.substr(5).strip_edges()
+	if fragment.begins_with("section="):
+		return "Seção %s" % fragment.substr(8).strip_edges()
+	if fragment.begins_with("sheet="):
+		return "Planilha %s" % fragment.substr(6).strip_edges()
+	if fragment.begins_with("slide="):
+		return "Slide %s" % fragment.substr(6).strip_edges()
+	if fragment.begins_with("row="):
+		return "Registro %s" % fragment.substr(4).strip_edges()
+	return ""
+
+
 func _apply_preview_data(data: Dictionary) -> void:
 	if _panel == null:
 		return
@@ -224,10 +279,8 @@ func _apply_preview_data(data: Dictionary) -> void:
 
 	var src_text: String = str(data.get("source_title", ""))
 	var loc_text: String = str(data.get("locator", ""))
-	if not loc_text.is_empty():
-		_source_locator_label.text = "%s · %s" % [src_text, loc_text]
-	else:
-		_source_locator_label.text = src_text
+	var raw_subtitle: String = "%s · %s" % [src_text, loc_text] if not loc_text.is_empty() else src_text
+	_source_locator_label.text = format_display_subtitle(raw_subtitle)
 
 	var row_text: String = str(data.get("shelf_row", "")).strip_edges()
 	if not row_text.is_empty():

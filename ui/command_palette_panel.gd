@@ -42,7 +42,7 @@ const QUICK_ACTIONS: Array[Dictionary] = [
 	{
 		"action_id": "open_settings",
 		"command": "/config",
-		"title": "Configurações (Esc)",
+		"title": "Configurações",
 		"description": "Humor, eventos, tema, áudio, FOV e escala 3D",
 	},
 	{
@@ -255,7 +255,7 @@ func _refresh_entries() -> void:
 				"action_id": action_id,
 			})
 			if _result_list != null:
-				var row_text: String = "%s  —  %s\n%s" % [cmd, title, desc]
+				var row_text: String = "%s  ·  %s  —  %s" % [cmd, title, desc]
 				var row_idx: int = _result_list.add_item(row_text)
 				_result_list.set_item_tooltip(row_idx, desc)
 		if _hint_label != null:
@@ -323,7 +323,7 @@ func _format_search_result(res: Dictionary) -> String:
 
 	if detail_parts.is_empty():
 		return line1
-	return "%s\n%s" % [line1, " · ".join(detail_parts)]
+	return "%s  —  %s" % [line1, " · ".join(detail_parts)]
 
 
 func _collect_tags_preview(source_id: String, anchor_id: String) -> String:
@@ -459,6 +459,21 @@ func _build_ui() -> void:
 	list_style.set_corner_radius_all(4)
 	list_style.set_content_margin_all(4)
 	_result_list.add_theme_stylebox_override("panel", list_style)
+	var selected_style: StyleBoxFlat = StyleBoxFlat.new()
+	selected_style.bg_color = Color(0.24, 0.18, 0.11, 0.96)
+	selected_style.border_color = Color(0.90, 0.72, 0.40, 0.85)
+	selected_style.border_width_left = 3
+	selected_style.border_width_top = 1
+	selected_style.border_width_right = 1
+	selected_style.border_width_bottom = 1
+	selected_style.set_corner_radius_all(4)
+	selected_style.content_margin_left = 8
+	selected_style.content_margin_right = 8
+	selected_style.content_margin_top = 4
+	selected_style.content_margin_bottom = 4
+	_result_list.add_theme_stylebox_override("selected", selected_style)
+	_result_list.add_theme_stylebox_override("selected_focus", selected_style)
+	_result_list.add_theme_constant_override("v_separation", 6)
 	_result_list.add_theme_color_override("font_color", Color(0.92, 0.87, 0.78, 1.0))
 	_result_list.add_theme_color_override("font_selected_color", Color(1.0, 0.92, 0.72, 1.0))
 	_result_list.item_selected.connect(_on_result_selected)

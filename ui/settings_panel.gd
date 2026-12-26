@@ -49,6 +49,7 @@ var _fov_value_label: Label = null
 var _headbob_checkbox: CheckBox = null
 var _restore_button: Button = null
 var _close_button: Button = null
+var _scroll_container: ScrollContainer = null
 
 
 func _ready() -> void:
@@ -77,6 +78,20 @@ func open_settings(settings: UserSettings) -> void:
 	_working_settings.clamp_all()
 	_sync_controls_from_settings()
 	visible = true
+	_reset_scroll_to_top()
+	if is_inside_tree():
+		call_deferred("_reset_scroll_to_top")
+
+
+func get_scroll_vertical() -> int:
+	if _scroll_container == null:
+		return 0
+	return _scroll_container.scroll_vertical
+
+
+func _reset_scroll_to_top() -> void:
+	if _scroll_container != null:
+		_scroll_container.scroll_vertical = 0
 
 
 func close_settings() -> void:
@@ -315,14 +330,78 @@ func _on_headbob_toggled(pressed: bool) -> void:
 	_emit_changed()
 
 
-func _add_section_header(parent: VBoxContainer, text: String) -> void:
-	var sep: HSeparator = HSeparator.new()
-	parent.add_child(sep)
+func _add_section_header(parent: VBoxContainer, text: String, add_separator: bool = true) -> void:
+	if add_separator:
+		var sep: HSeparator = HSeparator.new()
+		parent.add_child(sep)
 	var lbl: Label = Label.new()
 	lbl.text = text
 	lbl.add_theme_font_size_override("font_size", 14)
 	lbl.add_theme_color_override("font_color", Color(0.95, 0.84, 0.62, 1.0))
 	parent.add_child(lbl)
+
+
+func _build_checkbox_icon(checked: bool) -> ImageTexture:
+	var size: int = 18
+	var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var bg_col: Color = Color(0.84, 0.64, 0.32, 1.0) if checked else Color(0.08, 0.065, 0.052, 1.0)
+	var border_col: Color = Color(0.96, 0.82, 0.52, 1.0) if checked else Color(0.76, 0.62, 0.40, 0.95)
+	var mark_col: Color = Color(0.06, 0.045, 0.032, 1.0)
+
+	for y: int in range(size):
+		for x: int in range(size):
+			var on_border: bool = (x < 2 or x >= size - 2 or y < 2 or y >= size - 2)
+			var is_corner: bool = (x == 0 or x == size - 1) and (y == 0 or y == size - 1)
+			if is_corner:
+				img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+			elif on_border:
+				img.set_pixel(x, y, border_col)
+			else:
+				img.set_pixel(x, y, bg_col)
+
+	if checked:
+		var mark_points: Array[Vector2i] = [
+			Vector2i(4, 9), Vector2i(5, 10), Vector2i(6, 11), Vector2i(7, 12),
+			Vector2i(8, 11), Vector2i(9, 10), Vector2i(10, 9), Vector2i(11, 8),
+			Vector2i(12, 7), Vector2i(13, 6),
+		]
+		for pt: Vector2i in mark_points:
+			img.set_pixel(pt.x, pt.y, mark_col)
+			if pt.y + 1 < size - 2:
+				img.set_pixel(pt.x, pt.y + 1, mark_col)
+			if pt.x + 1 < size - 2 and pt.y > 6:
+				img.set_pixel(pt.x + 1, pt.y, mark_col)
+
+	return ImageTexture.create_from_image(img)
+
+
+func _style_checkbox(cb: CheckBox) -> void:
+	cb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.add_theme_constant_override("h_separation", 10)
+	cb.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
+	cb.add_theme_color_override("font_pressed_color", Color(0.96, 0.91, 0.82, 1.0))
+	cb.add_theme_color_override("font_hover_color", Color(1.0, 0.92, 0.72, 1.0))
+	cb.add_theme_color_override("font_hover_pressed_color", Color(1.0, 0.92, 0.72, 1.0))
+
+	var unchecked_tex: ImageTexture = _build_checkbox_icon(false)
+	var checked_tex: ImageTexture = _build_checkbox_icon(true)
+	cb.add_theme_icon_override("unchecked", unchecked_tex)
+	cb.add_theme_icon_override("checked", checked_tex)
+	cb.add_theme_icon_override("unchecked_disabled", unchecked_tex)
+	cb.add_theme_icon_override("checked_disabled", checked_tex)
+
+	var cb_style: StyleBoxFlat = StyleBoxFlat.new()
+	cb_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	cb_style.content_margin_left = 2
+	cb_style.content_margin_right = 2
+	cb_style.content_margin_top = 3
+	cb_style.content_margin_bottom = 3
+	cb.add_theme_stylebox_override("normal", cb_style)
+	cb.add_theme_stylebox_override("pressed", cb_style)
+	cb.add_theme_stylebox_override("hover", cb_style)
+	cb.add_theme_stylebox_override("hover_pressed", cb_style)
+	cb.add_theme_stylebox_override("focus", cb_style)
 
 
 func _create_option_row(
@@ -448,18 +527,18 @@ func _build_ui() -> void:
 	_close_button.pressed.connect(close_settings)
 	top_bar.add_child(_close_button)
 
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root_vbox.add_child(scroll)
+	_scroll_container = ScrollContainer.new()
+	_scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root_vbox.add_child(_scroll_container)
 
 	var form: VBoxContainer = VBoxContainer.new()
 	form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	form.add_theme_constant_override("separation", 10)
-	scroll.add_child(form)
+	_scroll_container.add_child(form)
 
-	_add_section_header(form, "Atmosfera")
+	_add_section_header(form, "Atmosfera", false)
 	_mood_selector = _create_option_row(
 		form,
 		"Humor do vazio",
@@ -518,8 +597,7 @@ func _build_ui() -> void:
 	_footsteps_checkbox = CheckBox.new()
 	_footsteps_checkbox.name = "FootstepsCheckBox"
 	_footsteps_checkbox.text = "Passos 3D ao caminhar"
-	_footsteps_checkbox.focus_mode = Control.FOCUS_NONE
-	_footsteps_checkbox.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
+	_style_checkbox(_footsteps_checkbox)
 	_footsteps_checkbox.toggled.connect(_on_footsteps_toggled)
 	form.add_child(_footsteps_checkbox)
 
@@ -538,8 +616,7 @@ func _build_ui() -> void:
 	_invert_y_checkbox = CheckBox.new()
 	_invert_y_checkbox.name = "InvertYCheckBox"
 	_invert_y_checkbox.text = "Inverter eixo vertical (Y)"
-	_invert_y_checkbox.focus_mode = Control.FOCUS_NONE
-	_invert_y_checkbox.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
+	_style_checkbox(_invert_y_checkbox)
 	_invert_y_checkbox.toggled.connect(_on_invert_y_toggled)
 	form.add_child(_invert_y_checkbox)
 
@@ -558,8 +635,7 @@ func _build_ui() -> void:
 	_headbob_checkbox = CheckBox.new()
 	_headbob_checkbox.name = "HeadbobCheckBox"
 	_headbob_checkbox.text = "Headbob / Micro-física da câmera"
-	_headbob_checkbox.focus_mode = Control.FOCUS_NONE
-	_headbob_checkbox.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
+	_style_checkbox(_headbob_checkbox)
 	_headbob_checkbox.toggled.connect(_on_headbob_toggled)
 	form.add_child(_headbob_checkbox)
 

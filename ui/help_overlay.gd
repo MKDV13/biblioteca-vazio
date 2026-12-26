@@ -103,7 +103,7 @@ func _build_ui() -> void:
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "HelpMainPanel"
-	main_panel.custom_minimum_size = Vector2(820.0, 440.0)
+	main_panel.custom_minimum_size = Vector2(820.0, 460.0)
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.120, 0.100, 0.084, 0.98)
 	panel_style.border_color = Color(0.46, 0.37, 0.27, 1.0)
@@ -149,16 +149,17 @@ func _build_ui() -> void:
 		["Tab", "Alternar modo olhar / cursor"],
 		["Botão Dir.", "Girar câmera no modo cursor"],
 		["Clique / E", "Pegar livro, pousar ou interagir"],
+		["Q", "Erguer ou recolher estantes"],
 		["R", "Voltar rapidamente à mesa"],
 		["Ctrl+K", "Busca global e ações rápidas"],
 		["M", "Gerenciar acervo"],
-		["Esc", "Fechar modal / abrir Configurações"],
+		["Esc", "Fechar modal / Menu de Pausa"],
 		["F1", "Mostrar ou ocultar esta ajuda"],
 	])
 
 	_add_shortcut_section(columns, "Mesa de Leitura", [
 		["Clique páginas", "Virar folha (esq. / dir.)"],
-		["← / →", "Folhear páginas no livro 3D"],
+		["Esq / Dir", "Folhear páginas no livro 3D"],
 		["Abas post-it", "Saltar direto à página marcada"],
 		["Centro / vinco", "Abrir livro no Leitor 2D"],
 		["Blocos de cor", "Armar post-it e abrir leitor"],
@@ -166,8 +167,8 @@ func _build_ui() -> void:
 	])
 
 	_add_shortcut_section(columns, "Leitor 2D", [
-		["PageUp / ←", "Página anterior"],
-		["PageDown / →", "Próxima página"],
+		["PageUp / Esq", "Página anterior"],
+		["PageDown / Dir", "Próxima página"],
 		["+ / -", "Aumentar ou reduzir zoom (imagem)"],
 		["F", "Alternar modo foco"],
 		["Esc", "Cancelar arrasto / fechar leitor"],

@@ -347,6 +347,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _is_modal_open() or _is_text_input_focused():
 				return
 
+			if key_event.keycode == KEY_Q:
+				if not _book_anim_state.is_animating():
+					_on_shelf_toggle_requested()
+				_mark_input_handled()
+				return
+
 			if key_event.keycode == KEY_M:
 				_on_open_library_manager_requested()
 				_mark_input_handled()
@@ -1486,6 +1492,8 @@ func _build_hud() -> void:
 	_hud.settings_requested.connect(_on_open_settings_requested)
 	_hud.help_requested.connect(_on_help_toggle_requested)
 	_hud.desk_favorite_toggle_requested.connect(_on_desk_favorite_toggle_requested)
+	_hud.shelf_toggle_requested.connect(_on_shelf_toggle_requested)
+	_hud.set_shelves_raised(false)
 	_hud.set_events_enabled(_scheduler.is_enabled())
 	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 
@@ -1627,7 +1635,7 @@ func _sync_pause_menu_state() -> void:
 		_pause_menu.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	else:
 		_pause_menu.set_available_tags([])
-	_pause_menu.set_has_active_shelves(not _active_shelves.is_empty())
+	_sync_shelves_raised_ui()
 	_pause_menu.set_events_enabled(_scheduler.is_enabled())
 	_pause_menu.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 	if _audio_player != null:
@@ -1800,6 +1808,7 @@ func _load_initial_catalog() -> void:
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_hud.set_status(_origin_label, 0, 0, "WASD anda · Tab alterna mira · clique em um livro para pegar")
+	_sync_shelves_raised_ui()
 	_sync_pause_menu_state()
 	_refresh_recent_books_stack()
 
@@ -1942,6 +1951,27 @@ func _on_audio_mute_toggle_requested() -> void:
 		_pause_menu.set_audio_muted(next_muted)
 	if not next_muted:
 		_audio_player.play_ui_click()
+
+
+func _has_raised_shelves() -> bool:
+	return not _active_shelves.is_empty() or not _shelf_cascade_projections.is_empty()
+
+
+func _sync_shelves_raised_ui() -> void:
+	var has_active: bool = _has_raised_shelves()
+	if _hud != null:
+		_hud.set_shelves_raised(has_active)
+	if _pause_menu != null:
+		_pause_menu.set_has_active_shelves(has_active)
+
+
+func _on_shelf_toggle_requested() -> void:
+	if _snapshot == null or _is_modal_open() or _book_anim_state.is_animating():
+		return
+	if _has_raised_shelves():
+		_on_collapse_requested()
+	else:
+		_on_raise_all_requested()
 
 
 func _on_raise_all_requested() -> void:
@@ -3665,6 +3695,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 		_hud.set_status(_origin_label, 0, 0, detail)
 	else:
 		_spawn_next_shelf(_shelf_cascade_token)
+	_sync_shelves_raised_ui()
 
 
 func _tick_shelf_cascade(delta: float) -> void:
@@ -3710,6 +3741,7 @@ func _spawn_next_shelf(token: int) -> void:
 	_shelves_root.add_child(shelf)
 	shelf.rise_to()
 	_active_shelves.append(shelf)
+	_sync_shelves_raised_ui()
 	if not _search_highlight_source_ids.is_empty():
 		shelf.apply_search_highlight(_search_highlight_source_ids)
 	_refresh_shelf_postit_tabs(shelf, _shelf_cascade_context)
@@ -3757,6 +3789,7 @@ func _retire_active_shelves() -> void:
 			shelf.sink_and_free(0.0)
 			_retiring_shelves.append(shelf)
 	_active_shelves.clear()
+	_sync_shelves_raised_ui()
 
 
 func _cancel_shelf_cascade() -> void:

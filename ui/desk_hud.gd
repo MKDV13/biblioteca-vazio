@@ -18,6 +18,7 @@ signal library_manager_requested
 signal settings_requested
 signal help_requested
 signal desk_favorite_toggle_requested
+signal shelf_toggle_requested
 
 const COLOR_PANEL_BG: Color = Color(0.055, 0.044, 0.036, 0.84)
 const COLOR_HINT_BG: Color = Color(0.055, 0.044, 0.036, 0.74)
@@ -64,6 +65,9 @@ var _desk_next_button: Button = null
 var _desk_reader_2d_button: Button = null
 var _desk_close_book_button: Button = null
 
+var _shelf_action_banner: PanelContainer = null
+var _shelf_action_button: Button = null
+
 var _key_guide_label: Label = null
 
 var _tag_values: Array[String] = []
@@ -71,6 +75,7 @@ var _controls_enabled: bool = true
 var _mouse_captured: bool = false
 var _events_enabled: bool = true
 var _audio_muted: bool = false
+var _shelves_raised: bool = false
 var _last_origin_label: String = ""
 var _last_shelf_count: int = 0
 var _last_item_count: int = 0
@@ -82,6 +87,11 @@ var _desk_book_favorite: bool = false
 var _style_pill_btn_normal: StyleBoxFlat = null
 var _style_pill_btn_hover: StyleBoxFlat = null
 var _style_pill_btn_disabled: StyleBoxFlat = null
+var _style_nav_btn_normal: StyleBoxFlat = null
+var _style_nav_btn_hover: StyleBoxFlat = null
+var _style_nav_btn_disabled: StyleBoxFlat = null
+var _style_shelf_btn_normal: StyleBoxFlat = null
+var _style_shelf_btn_hover: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -137,6 +147,56 @@ func _build_styles() -> void:
 	_style_pill_btn_disabled.content_margin_top = 4
 	_style_pill_btn_disabled.content_margin_bottom = 4
 
+	_style_nav_btn_normal = StyleBoxFlat.new()
+	_style_nav_btn_normal.bg_color = Color(0.115, 0.092, 0.070, 0.88)
+	_style_nav_btn_normal.border_color = Color(0.71, 0.56, 0.34, 0.52)
+	_style_nav_btn_normal.set_border_width_all(1)
+	_style_nav_btn_normal.set_corner_radius_all(4)
+	_style_nav_btn_normal.content_margin_left = 9
+	_style_nav_btn_normal.content_margin_right = 9
+	_style_nav_btn_normal.content_margin_top = 3
+	_style_nav_btn_normal.content_margin_bottom = 3
+
+	_style_nav_btn_hover = StyleBoxFlat.new()
+	_style_nav_btn_hover.bg_color = COLOR_SURFACE_HOVER
+	_style_nav_btn_hover.border_color = COLOR_ACCENT
+	_style_nav_btn_hover.set_border_width_all(1)
+	_style_nav_btn_hover.set_corner_radius_all(4)
+	_style_nav_btn_hover.content_margin_left = 9
+	_style_nav_btn_hover.content_margin_right = 9
+	_style_nav_btn_hover.content_margin_top = 3
+	_style_nav_btn_hover.content_margin_bottom = 3
+
+	_style_nav_btn_disabled = StyleBoxFlat.new()
+	_style_nav_btn_disabled.bg_color = Color(0.08, 0.064, 0.050, 0.48)
+	_style_nav_btn_disabled.border_color = Color(0.58, 0.45, 0.28, 0.22)
+	_style_nav_btn_disabled.set_border_width_all(1)
+	_style_nav_btn_disabled.set_corner_radius_all(4)
+	_style_nav_btn_disabled.content_margin_left = 9
+	_style_nav_btn_disabled.content_margin_right = 9
+	_style_nav_btn_disabled.content_margin_top = 3
+	_style_nav_btn_disabled.content_margin_bottom = 3
+
+	_style_shelf_btn_normal = StyleBoxFlat.new()
+	_style_shelf_btn_normal.bg_color = COLOR_PANEL_BG
+	_style_shelf_btn_normal.border_color = COLOR_BRASS_BORDER
+	_style_shelf_btn_normal.set_border_width_all(1)
+	_style_shelf_btn_normal.set_corner_radius_all(8)
+	_style_shelf_btn_normal.content_margin_left = 12
+	_style_shelf_btn_normal.content_margin_right = 12
+	_style_shelf_btn_normal.content_margin_top = 6
+	_style_shelf_btn_normal.content_margin_bottom = 6
+
+	_style_shelf_btn_hover = StyleBoxFlat.new()
+	_style_shelf_btn_hover.bg_color = COLOR_SURFACE_HOVER
+	_style_shelf_btn_hover.border_color = COLOR_ACCENT
+	_style_shelf_btn_hover.set_border_width_all(1)
+	_style_shelf_btn_hover.set_corner_radius_all(8)
+	_style_shelf_btn_hover.content_margin_left = 12
+	_style_shelf_btn_hover.content_margin_right = 12
+	_style_shelf_btn_hover.content_margin_top = 6
+	_style_shelf_btn_hover.content_margin_bottom = 6
+
 
 func set_gameplay_hud_visible(visible_flag: bool) -> void:
 	_ensure_ui_built()
@@ -163,6 +223,28 @@ func is_carried_badge_visible() -> bool:
 
 func is_hint_visible() -> bool:
 	return _gameplay_hud_visible and _interaction_hint_banner != null and _interaction_hint_banner.visible
+
+
+func is_shelf_action_badge_visible() -> bool:
+	return _gameplay_hud_visible and _shelf_action_banner != null and _shelf_action_banner.visible
+
+
+func set_shelves_raised(raised: bool) -> void:
+	_ensure_ui_built()
+	_shelves_raised = raised
+	if _shelf_action_button != null:
+		_shelf_action_button.text = "[Q] Recolher estantes" if raised else "[Q] Erguer estantes"
+		_shelf_action_button.tooltip_text = "Recolher estantes (Q)" if raised else "Erguer estantes (Q)"
+
+
+func are_shelves_raised() -> bool:
+	return _shelves_raised
+
+
+func get_shelf_action_text() -> String:
+	if _shelf_action_button != null:
+		return _shelf_action_button.text
+	return "[Q] Recolher estantes" if _shelves_raised else "[Q] Erguer estantes"
 
 
 func set_available_tags(tags: Array[String]) -> void:
@@ -226,6 +308,7 @@ func set_desk_book_mode(
 		return
 	_desk_book_banner.visible = active
 	_refresh_hint_layout()
+	_refresh_shelf_action_visibility()
 	if not active:
 		return
 
@@ -233,6 +316,7 @@ func set_desk_book_mode(
 	if clean_title.is_empty():
 		clean_title = "Livro aberto"
 	_desk_book_label.text = clean_title
+	_desk_book_label.tooltip_text = clean_title
 
 	var clean_pos: String = position_text.strip_edges()
 	if not clean_pos.is_empty():
@@ -304,6 +388,8 @@ func set_controls_enabled(enabled: bool) -> void:
 		_desk_favorite_button.disabled = not enabled
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.disabled = not enabled
+	if _shelf_action_button != null:
+		_shelf_action_button.disabled = not enabled
 
 
 func _show_toast(text: String) -> void:
@@ -366,6 +452,26 @@ func _refresh_hint_layout() -> void:
 		_interaction_hint_banner.offset_bottom = bottom_y
 		_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 		_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+func _refresh_shelf_action_visibility() -> void:
+	if _shelf_action_banner == null:
+		return
+	_shelf_action_banner.visible = not _has_desk_book
+
+
+func _style_nav_pill_button(btn: Button) -> void:
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 18)
+	btn.add_theme_color_override("font_color", Color(0.98, 0.94, 0.86, 1.0))
+	btn.add_theme_color_override("font_hover_color", COLOR_ACCENT)
+	btn.add_theme_color_override("font_pressed_color", COLOR_ACCENT)
+	btn.add_theme_color_override("font_disabled_color", Color(0.76, 0.69, 0.59, 0.48))
+	btn.add_theme_stylebox_override("normal", _style_nav_btn_normal)
+	btn.add_theme_stylebox_override("hover", _style_nav_btn_hover)
+	btn.add_theme_stylebox_override("focus", _style_nav_btn_hover)
+	btn.add_theme_stylebox_override("pressed", _style_nav_btn_hover)
+	btn.add_theme_stylebox_override("disabled", _style_nav_btn_disabled)
 
 
 func _style_pill_button(btn: Button) -> void:
@@ -504,8 +610,11 @@ func _build_ui() -> void:
 
 	_desk_book_label = Label.new()
 	_desk_book_label.name = "DeskBookTitleLabel"
-	_desk_book_label.custom_minimum_size = Vector2(120.0, 0.0)
-	_desk_book_label.clip_text = false
+	_desk_book_label.custom_minimum_size = Vector2(260.0, 0.0)
+	_desk_book_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_desk_book_label.clip_text = true
+	_desk_book_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_desk_book_label.max_lines_visible = 1
 	_desk_book_label.add_theme_font_override("font", _build_serif_font())
 	_desk_book_label.add_theme_font_size_override("font_size", 14)
 	_desk_book_label.add_theme_color_override("font_color", COLOR_TITLE)
@@ -538,20 +647,18 @@ func _build_ui() -> void:
 	_desk_prev_button = Button.new()
 	_desk_prev_button.name = "DeskPrevButton"
 	_desk_prev_button.text = "‹"
-	_desk_prev_button.custom_minimum_size = Vector2(28.0, 0.0)
-	_desk_prev_button.tooltip_text = "Página anterior (←)"
-	_style_pill_button(_desk_prev_button)
-	_desk_prev_button.add_theme_font_size_override("font_size", 16)
+	_desk_prev_button.custom_minimum_size = Vector2(30.0, 26.0)
+	_desk_prev_button.tooltip_text = "Página anterior (Esq)"
+	_style_nav_pill_button(_desk_prev_button)
 	_desk_prev_button.pressed.connect(_on_desk_prev_pressed)
 	desk_row.add_child(_desk_prev_button)
 
 	_desk_next_button = Button.new()
 	_desk_next_button.name = "DeskNextButton"
 	_desk_next_button.text = "›"
-	_desk_next_button.custom_minimum_size = Vector2(28.0, 0.0)
-	_desk_next_button.tooltip_text = "Próxima página (→)"
-	_style_pill_button(_desk_next_button)
-	_desk_next_button.add_theme_font_size_override("font_size", 16)
+	_desk_next_button.custom_minimum_size = Vector2(30.0, 26.0)
+	_desk_next_button.tooltip_text = "Próxima página (Dir)"
+	_style_nav_pill_button(_desk_next_button)
 	_desk_next_button.pressed.connect(_on_desk_next_pressed)
 	desk_row.add_child(_desk_next_button)
 
@@ -602,6 +709,40 @@ func _build_ui() -> void:
 	_carry_label.add_theme_font_size_override("font_size", 12)
 	_carry_label.add_theme_color_override("font_color", COLOR_ACCENT)
 	_carry_banner.add_child(_carry_label)
+
+	# 4b. Indicador/atalho clicável [Q] de estantes (canto inferior direito)
+	_shelf_action_banner = PanelContainer.new()
+	_shelf_action_banner.name = "ShelfActionBanner"
+	_shelf_action_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shelf_action_banner.anchor_left = 1.0
+	_shelf_action_banner.anchor_right = 1.0
+	_shelf_action_banner.anchor_top = 1.0
+	_shelf_action_banner.anchor_bottom = 1.0
+	_shelf_action_banner.offset_left = -210.0
+	_shelf_action_banner.offset_right = -20.0
+	_shelf_action_banner.offset_top = -54.0
+	_shelf_action_banner.offset_bottom = -22.0
+	_shelf_action_banner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_shelf_action_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_shelf_action_banner.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	_gameplay_root.add_child(_shelf_action_banner)
+
+	_shelf_action_button = Button.new()
+	_shelf_action_button.name = "ShelfActionButton"
+	_shelf_action_button.focus_mode = Control.FOCUS_NONE
+	_shelf_action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shelf_action_button.add_theme_font_size_override("font_size", 12)
+	_shelf_action_button.add_theme_color_override("font_color", COLOR_TITLE)
+	_shelf_action_button.add_theme_color_override("font_hover_color", COLOR_ACCENT)
+	_shelf_action_button.add_theme_color_override("font_pressed_color", COLOR_ACCENT)
+	_shelf_action_button.add_theme_color_override("font_disabled_color", Color(0.74, 0.67, 0.57, 0.42))
+	_shelf_action_button.add_theme_stylebox_override("normal", _style_shelf_btn_normal)
+	_shelf_action_button.add_theme_stylebox_override("hover", _style_shelf_btn_hover)
+	_shelf_action_button.add_theme_stylebox_override("focus", _style_shelf_btn_hover)
+	_shelf_action_button.add_theme_stylebox_override("pressed", _style_shelf_btn_hover)
+	_shelf_action_button.add_theme_stylebox_override("disabled", _style_shelf_btn_normal)
+	_shelf_action_button.pressed.connect(_on_shelf_action_pressed)
+	_shelf_action_banner.add_child(_shelf_action_button)
 
 	# 5. Micro-toast transitório de status + banner de erro (topo central)
 	var top_anchor: CenterContainer = CenterContainer.new()
@@ -686,6 +827,8 @@ func _build_ui() -> void:
 	_key_guide_label.add_theme_constant_override("shadow_offset_y", 1)
 	_gameplay_root.add_child(_key_guide_label)
 	_refresh_key_guide()
+	set_shelves_raised(_shelves_raised)
+	_refresh_shelf_action_visibility()
 
 
 func _on_raise_all_pressed() -> void:
@@ -750,6 +893,10 @@ func _on_help_pressed() -> void:
 
 func _on_desk_favorite_pressed() -> void:
 	desk_favorite_toggle_requested.emit()
+
+
+func _on_shelf_action_pressed() -> void:
+	shelf_toggle_requested.emit()
 
 
 func _on_filter_pressed() -> void:

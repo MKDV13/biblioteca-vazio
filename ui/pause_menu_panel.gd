@@ -37,7 +37,10 @@ var _events_enabled: bool = true
 var _audio_muted: bool = false
 var _tag_values: Array[String] = []
 var _catalog_summary_text: String = "0 estantes · 0 itens · carregando..."
+var _catalog_display_summary_text: String = "0 estantes · 0 itens"
 
+var _scroll_container: ScrollContainer = null
+var _content_vbox: VBoxContainer = null
 var _action_buttons: Array[Button] = []
 var _summary_label: Label = null
 var _resume_button: Button = null
@@ -100,8 +103,8 @@ func _build_styles() -> void:
 	_style_btn_normal.set_corner_radius_all(3)
 	_style_btn_normal.content_margin_left = 12
 	_style_btn_normal.content_margin_right = 12
-	_style_btn_normal.content_margin_top = 8
-	_style_btn_normal.content_margin_bottom = 8
+	_style_btn_normal.content_margin_top = 5
+	_style_btn_normal.content_margin_bottom = 5
 
 	_style_btn_selected = StyleBoxFlat.new()
 	_style_btn_selected.bg_color = COLOR_SURFACE_HOVER
@@ -113,8 +116,8 @@ func _build_styles() -> void:
 	_style_btn_selected.set_corner_radius_all(3)
 	_style_btn_selected.content_margin_left = 12
 	_style_btn_selected.content_margin_right = 12
-	_style_btn_selected.content_margin_top = 8
-	_style_btn_selected.content_margin_bottom = 8
+	_style_btn_selected.content_margin_top = 5
+	_style_btn_selected.content_margin_bottom = 5
 
 	_style_btn_pressed = StyleBoxFlat.new()
 	_style_btn_pressed.bg_color = Color(0.18, 0.14, 0.095, 0.96)
@@ -123,8 +126,8 @@ func _build_styles() -> void:
 	_style_btn_pressed.set_corner_radius_all(3)
 	_style_btn_pressed.content_margin_left = 12
 	_style_btn_pressed.content_margin_right = 12
-	_style_btn_pressed.content_margin_top = 8
-	_style_btn_pressed.content_margin_bottom = 8
+	_style_btn_pressed.content_margin_top = 5
+	_style_btn_pressed.content_margin_bottom = 5
 
 	_style_btn_secondary_normal = StyleBoxFlat.new()
 	_style_btn_secondary_normal.bg_color = Color(0.095, 0.075, 0.058, 0.72)
@@ -133,8 +136,8 @@ func _build_styles() -> void:
 	_style_btn_secondary_normal.set_corner_radius_all(4)
 	_style_btn_secondary_normal.content_margin_left = 10
 	_style_btn_secondary_normal.content_margin_right = 10
-	_style_btn_secondary_normal.content_margin_top = 5
-	_style_btn_secondary_normal.content_margin_bottom = 5
+	_style_btn_secondary_normal.content_margin_top = 4
+	_style_btn_secondary_normal.content_margin_bottom = 4
 
 	_style_btn_secondary_hover = StyleBoxFlat.new()
 	_style_btn_secondary_hover.bg_color = COLOR_SURFACE_HOVER
@@ -143,8 +146,8 @@ func _build_styles() -> void:
 	_style_btn_secondary_hover.set_corner_radius_all(4)
 	_style_btn_secondary_hover.content_margin_left = 10
 	_style_btn_secondary_hover.content_margin_right = 10
-	_style_btn_secondary_hover.content_margin_top = 5
-	_style_btn_secondary_hover.content_margin_bottom = 5
+	_style_btn_secondary_hover.content_margin_top = 4
+	_style_btn_secondary_hover.content_margin_bottom = 4
 
 
 func _build_ui() -> void:
@@ -162,10 +165,10 @@ func _build_ui() -> void:
 	panel_style.border_color = COLOR_PANEL_BORDER
 	panel_style.set_border_width_all(1)
 	panel_style.set_corner_radius_all(6)
-	panel_style.content_margin_left = 26
-	panel_style.content_margin_right = 26
-	panel_style.content_margin_top = 24
-	panel_style.content_margin_bottom = 22
+	panel_style.content_margin_left = 22
+	panel_style.content_margin_right = 22
+	panel_style.content_margin_top = 16
+	panel_style.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", panel_style)
 	add_child(panel)
 
@@ -175,42 +178,41 @@ func _build_ui() -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 48.0
 	panel.offset_right = 488.0
-	panel.offset_top = 28.0
-	panel.offset_bottom = -28.0
+	panel.offset_top = 20.0
+	panel.offset_bottom = -20.0
 
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	_scroll_container = ScrollContainer.new()
+	_scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(_scroll_container)
 
 	var root_vbox: VBoxContainer = VBoxContainer.new()
+	_content_vbox = root_vbox
 	root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_vbox.add_theme_constant_override("separation", 6)
-	scroll.add_child(root_vbox)
+	root_vbox.add_theme_constant_override("separation", 4)
+	_scroll_container.add_child(root_vbox)
 
 	# Cabeçalho serifado
 	var title_label: Label = Label.new()
 	title_label.name = "PauseTitleLabel"
 	title_label.text = "A BIBLIOTECA DO VAZIO"
 	title_label.add_theme_font_override("font", _build_serif_font())
-	title_label.add_theme_font_size_override("font_size", 20)
+	title_label.add_theme_font_size_override("font_size", 19)
 	title_label.add_theme_color_override("font_color", COLOR_TITLE)
 	root_vbox.add_child(title_label)
 
 	_summary_label = Label.new()
 	_summary_label.name = "CatalogSummaryLabel"
-	_summary_label.text = _catalog_summary_text
+	_summary_label.text = _catalog_display_summary_text
 	_summary_label.clip_text = true
 	_summary_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_summary_label.add_theme_font_size_override("font_size", 12)
 	_summary_label.add_theme_color_override("font_color", COLOR_SECONDARY)
 	root_vbox.add_child(_summary_label)
 
-	root_vbox.add_child(_make_spacer(6.0))
 	root_vbox.add_child(_make_divider())
-	root_vbox.add_child(_make_spacer(4.0))
 
 	# Coluna vertical de ações principais
 	_action_buttons.clear()
@@ -271,9 +273,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(_quit_button)
 	_register_action_button(_quit_button)
 
-	root_vbox.add_child(_make_spacer(6.0))
 	root_vbox.add_child(_make_divider())
-	root_vbox.add_child(_make_spacer(4.0))
 
 	# Filtro rápido por tag
 	var tag_header: Label = Label.new()
@@ -312,11 +312,10 @@ func _build_ui() -> void:
 	# Espaço flexível antes do rodapé
 	var flex_spacer: Control = Control.new()
 	flex_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	flex_spacer.custom_minimum_size = Vector2(0.0, 12.0)
+	flex_spacer.custom_minimum_size = Vector2(0.0, 4.0)
 	root_vbox.add_child(flex_spacer)
 
 	root_vbox.add_child(_make_divider())
-	root_vbox.add_child(_make_spacer(4.0))
 
 	# Rodapé compacto de sessão
 	var footer_row: HBoxContainer = HBoxContainer.new()
@@ -382,7 +381,7 @@ func _create_menu_button(node_name: String, label_text: String, shortcut_hint: S
 	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.text = label_text if shortcut_hint.is_empty() else "%s   (%s)" % [label_text, shortcut_hint]
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_font_size_override("font_size", 13)
 	btn.add_theme_color_override("font_color", COLOR_QUIT_ACCENT if is_quit else COLOR_TITLE)
 	btn.add_theme_color_override("font_hover_color", COLOR_QUIT_ACCENT if is_quit else COLOR_TITLE)
 	btn.add_theme_color_override("font_pressed_color", COLOR_ACCENT if not is_quit else COLOR_QUIT_ACCENT)
@@ -526,12 +525,17 @@ func set_catalog_summary(origin_label: String, shelf_count: int, item_count: int
 	if clean_origin.is_empty():
 		clean_origin = "desconhecida"
 	_catalog_summary_text = "%d %s · %d %s · %s" % [shelf_count, shelf_word, item_count, item_word, clean_origin]
+	_catalog_display_summary_text = "%d %s · %d %s" % [shelf_count, shelf_word, item_count, item_word]
 	if _summary_label != null:
-		_summary_label.text = _catalog_summary_text
+		_summary_label.text = _catalog_display_summary_text
 
 
 func get_catalog_summary_text() -> String:
 	return _catalog_summary_text
+
+
+func get_catalog_display_summary_text() -> String:
+	return _catalog_display_summary_text
 
 
 func set_available_tags(tags: Array[String]) -> void:
