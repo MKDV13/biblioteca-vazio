@@ -8,6 +8,9 @@ const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
 const DEFAULT_CONTACT_SHADOW_SIZE: int = ProceduralTextureBakery.DEFAULT_CONTACT_SHADOW_SIZE
 const BOOK_VARIANT_COUNT: int = 8
 const COVER_NEUTRAL_ALBEDO_GAIN: float = 1.18
+const LIVE_PAGE_NORMAL_SCALE: float = 0.08
+const LIVE_PAGE_ROUGHNESS: float = 0.96
+const LIVE_PAGE_METALLIC_SPECULAR: float = 0.06
 
 const SEED_DESK_WOOD: int = 101
 const SEED_SHELF_WOOD: int = 131
@@ -663,7 +666,8 @@ func get_paper_material(
 
 func create_live_page_material(
 	page_image: Image,
-	base_paper_tex_size: int = DEFAULT_TEX_SIZE
+	base_paper_tex_size: int = DEFAULT_TEX_SIZE,
+	reading_normal_scale: float = -1.0
 ) -> StandardMaterial3D:
 	var base_mat: StandardMaterial3D = get_paper_material(
 		ProceduralTextureBakery.PAPER_KIND_OPEN_PAGE,
@@ -684,6 +688,12 @@ func create_live_page_material(
 	live_mat.albedo_texture = ImageTexture.create_from_image(upload_img)
 	live_mat.vertex_color_use_as_albedo = true
 	live_mat.vertex_color_is_srgb = false
+	live_mat.metallic = 0.0
+	live_mat.metallic_specular = LIVE_PAGE_METALLIC_SPECULAR
+	live_mat.roughness = maxf(base_mat.roughness, LIVE_PAGE_ROUGHNESS)
+	live_mat.normal_enabled = true
+	if reading_normal_scale >= 0.0:
+		live_mat.normal_scale = clampf(reading_normal_scale, 0.0, 0.25)
 	live_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return live_mat
 

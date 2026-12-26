@@ -19,6 +19,7 @@ signal settings_requested
 signal help_requested
 signal desk_favorite_toggle_requested
 signal shelf_toggle_requested
+signal desk_lectern_toggle_requested
 
 const COLOR_PANEL_BG: Color = Color(0.055, 0.044, 0.036, 0.84)
 const COLOR_HINT_BG: Color = Color(0.055, 0.044, 0.036, 0.74)
@@ -62,11 +63,15 @@ var _desk_position_label: Label = null
 var _desk_favorite_button: Button = null
 var _desk_prev_button: Button = null
 var _desk_next_button: Button = null
+var _desk_lectern_button: Button = null
 var _desk_reader_2d_button: Button = null
 var _desk_close_book_button: Button = null
 
 var _shelf_action_banner: PanelContainer = null
 var _shelf_action_button: Button = null
+
+var _zoom_indicator_banner: PanelContainer = null
+var _zoom_indicator_label: Label = null
 
 var _key_guide_label: Label = null
 
@@ -83,9 +88,12 @@ var _has_carried_book: bool = false
 var _has_desk_book: bool = false
 var _interaction_hint_text: String = ""
 var _desk_book_favorite: bool = false
+var _desk_lectern_active: bool = false
+var _zoom_magnification: float = 1.0
 
 var _style_pill_btn_normal: StyleBoxFlat = null
 var _style_pill_btn_hover: StyleBoxFlat = null
+var _style_pill_btn_active: StyleBoxFlat = null
 var _style_pill_btn_disabled: StyleBoxFlat = null
 var _style_nav_btn_normal: StyleBoxFlat = null
 var _style_nav_btn_hover: StyleBoxFlat = null
@@ -136,6 +144,16 @@ func _build_styles() -> void:
 	_style_pill_btn_hover.content_margin_right = 8
 	_style_pill_btn_hover.content_margin_top = 4
 	_style_pill_btn_hover.content_margin_bottom = 4
+
+	_style_pill_btn_active = StyleBoxFlat.new()
+	_style_pill_btn_active.bg_color = Color(0.22, 0.16, 0.08, 0.92)
+	_style_pill_btn_active.border_color = COLOR_ACCENT
+	_style_pill_btn_active.set_border_width_all(1)
+	_style_pill_btn_active.set_corner_radius_all(4)
+	_style_pill_btn_active.content_margin_left = 8
+	_style_pill_btn_active.content_margin_right = 8
+	_style_pill_btn_active.content_margin_top = 4
+	_style_pill_btn_active.content_margin_bottom = 4
 
 	_style_pill_btn_disabled = StyleBoxFlat.new()
 	_style_pill_btn_disabled.bg_color = Color(0.0, 0.0, 0.0, 0.0)
@@ -328,10 +346,54 @@ func set_desk_book_mode(
 
 	_desk_prev_button.disabled = turning or not can_prev
 	_desk_next_button.disabled = turning or not can_next
+	if _desk_lectern_button != null:
+		_desk_lectern_button.disabled = not _controls_enabled
 	_desk_reader_2d_button.disabled = not _controls_enabled
 	_desk_close_book_button.disabled = false
 	if _desk_favorite_button != null:
 		_desk_favorite_button.disabled = not _controls_enabled
+
+
+func set_desk_lectern_active(active: bool) -> void:
+	_ensure_ui_built()
+	_desk_lectern_active = active
+	if _desk_lectern_button == null:
+		return
+	if active:
+		_desk_lectern_button.tooltip_text = "Recuar atril de leitura (T)"
+		_desk_lectern_button.add_theme_color_override("font_color", COLOR_ACCENT)
+		_desk_lectern_button.add_theme_stylebox_override("normal", _style_pill_btn_active)
+	else:
+		_desk_lectern_button.tooltip_text = "Puxar atril de leitura (T)"
+		_desk_lectern_button.add_theme_color_override("font_color", COLOR_TITLE)
+		_desk_lectern_button.add_theme_stylebox_override("normal", _style_pill_btn_normal)
+
+
+func is_desk_lectern_active() -> bool:
+	return _desk_lectern_active
+
+
+func set_zoom_magnification(mag: float) -> void:
+	_ensure_ui_built()
+	var safe_mag: float = 1.0
+	if not (is_nan(mag) or is_inf(mag)):
+		safe_mag = maxf(mag, 1.0)
+	_zoom_magnification = safe_mag
+	if _zoom_indicator_banner == null or _zoom_indicator_label == null:
+		return
+	var should_show: bool = safe_mag > 1.05
+	_zoom_indicator_banner.visible = should_show
+	_zoom_indicator_label.text = ("%.1f×" % safe_mag) if should_show else ""
+
+
+func is_zoom_indicator_visible() -> bool:
+	return _gameplay_hud_visible and _zoom_indicator_banner != null and _zoom_indicator_banner.visible
+
+
+func get_zoom_indicator_text() -> String:
+	if _zoom_indicator_label != null:
+		return _zoom_indicator_label.text
+	return ""
 
 
 func set_desk_book_favorite(is_favorite: bool) -> void:
@@ -386,6 +448,8 @@ func set_controls_enabled(enabled: bool) -> void:
 	_controls_enabled = enabled
 	if _desk_favorite_button != null:
 		_desk_favorite_button.disabled = not enabled
+	if _desk_lectern_button != null:
+		_desk_lectern_button.disabled = not enabled
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.disabled = not enabled
 	if _shelf_action_button != null:
@@ -662,6 +726,15 @@ func _build_ui() -> void:
 	_desk_next_button.pressed.connect(_on_desk_next_pressed)
 	desk_row.add_child(_desk_next_button)
 
+	_desk_lectern_button = Button.new()
+	_desk_lectern_button.name = "DeskLecternButton"
+	_desk_lectern_button.text = "Atril"
+	_desk_lectern_button.tooltip_text = "Puxar atril de leitura (T)"
+	_style_pill_button(_desk_lectern_button)
+	_desk_lectern_button.pressed.connect(_on_desk_lectern_pressed)
+	desk_row.add_child(_desk_lectern_button)
+	set_desk_lectern_active(_desk_lectern_active)
+
 	_desk_reader_2d_button = Button.new()
 	_desk_reader_2d_button.name = "DeskReader2DButton"
 	_desk_reader_2d_button.text = "Leitor 2D"
@@ -743,6 +816,42 @@ func _build_ui() -> void:
 	_shelf_action_button.add_theme_stylebox_override("disabled", _style_shelf_btn_normal)
 	_shelf_action_button.pressed.connect(_on_shelf_action_pressed)
 	_shelf_action_banner.add_child(_shelf_action_button)
+
+	# 4c. Indicador mínimo de zoom óptico (visível apenas quando em zoom > 1.05x)
+	_zoom_indicator_banner = PanelContainer.new()
+	_zoom_indicator_banner.name = "ZoomIndicatorBanner"
+	_zoom_indicator_banner.visible = false
+	_zoom_indicator_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zoom_indicator_banner.anchor_left = 1.0
+	_zoom_indicator_banner.anchor_right = 1.0
+	_zoom_indicator_banner.anchor_top = 1.0
+	_zoom_indicator_banner.anchor_bottom = 1.0
+	_zoom_indicator_banner.offset_left = -92.0
+	_zoom_indicator_banner.offset_right = -20.0
+	_zoom_indicator_banner.offset_top = -86.0
+	_zoom_indicator_banner.offset_bottom = -60.0
+	_zoom_indicator_banner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_zoom_indicator_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var zoom_style: StyleBoxFlat = StyleBoxFlat.new()
+	zoom_style.bg_color = COLOR_HINT_BG
+	zoom_style.border_color = COLOR_BRASS_BORDER
+	zoom_style.set_border_width_all(1)
+	zoom_style.set_corner_radius_all(6)
+	zoom_style.content_margin_left = 8
+	zoom_style.content_margin_right = 8
+	zoom_style.content_margin_top = 2
+	zoom_style.content_margin_bottom = 2
+	_zoom_indicator_banner.add_theme_stylebox_override("panel", zoom_style)
+	_gameplay_root.add_child(_zoom_indicator_banner)
+
+	_zoom_indicator_label = Label.new()
+	_zoom_indicator_label.name = "ZoomIndicatorLabel"
+	_zoom_indicator_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zoom_indicator_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zoom_indicator_label.add_theme_font_size_override("font_size", 12)
+	_zoom_indicator_label.add_theme_color_override("font_color", COLOR_ACCENT)
+	_zoom_indicator_banner.add_child(_zoom_indicator_label)
+	set_zoom_magnification(_zoom_magnification)
 
 	# 5. Micro-toast transitório de status + banner de erro (topo central)
 	var top_anchor: CenterContainer = CenterContainer.new()
@@ -865,6 +974,10 @@ func _on_desk_prev_pressed() -> void:
 
 func _on_desk_next_pressed() -> void:
 	desk_page_turn_requested.emit(1)
+
+
+func _on_desk_lectern_pressed() -> void:
+	desk_lectern_toggle_requested.emit()
 
 
 func _on_desk_reader_2d_pressed() -> void:

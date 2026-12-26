@@ -112,6 +112,9 @@ func _initialize() -> void:
 	var lote25c_suite: TestLote25cUiPolish = TestLote25cUiPolish.new()
 	_run_suite("TestLote25cUiPolish", lote25c_suite.get_tests())
 
+	var lote26_suite: TestLote26TactileDeskAndZoom = TestLote26TactileDeskAndZoom.new()
+	_run_suite("TestLote26TactileDeskAndZoom", lote26_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

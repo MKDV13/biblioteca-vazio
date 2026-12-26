@@ -1866,6 +1866,180 @@ static func build_floor_compass_ring_mesh(
 	return mesh
 
 
+static func build_desk_lectern_mesh(
+	width: float = 0.44,
+	depth: float = 0.28,
+	board_height: float = 0.28,
+	tilt_deg: float = 26.0
+) -> Dictionary:
+	var safe_w: float = maxf(width, 0.22)
+	var safe_d: float = maxf(depth, 0.16)
+	var safe_bh: float = maxf(board_height, 0.16)
+	var tilt_rad: float = deg_to_rad(clampf(tilt_deg, 15.0, 65.0))
+	var base_h: float = 0.018
+	var board_t: float = 0.014
+	var pivot: Vector3 = Vector3(0.0, base_h, safe_d * 0.5 - 0.022)
+	var board_basis: Basis = Basis(Vector3.RIGHT, tilt_rad)
+	var board_xf: Transform3D = Transform3D(board_basis, pivot)
+
+	# --- MADEIRA NOBRE (base chanfrada + placa inclinada + travessa + escoras) ---
+	var st_wood: SurfaceTool = SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wood.set_smooth_group(-1)
+
+	var base_ao: Dictionary = {
+		"top": 0.90,
+		"bottom": 0.42,
+		"left": 0.84,
+		"right": 0.84,
+		"front": 0.88,
+		"back": 0.72,
+		"bevel_top": 0.88,
+		"bevel_bottom": 0.46,
+	}
+	_add_beveled_box(
+		st_wood,
+		Vector3(0.0, base_h * 0.5, 0.0),
+		Vector3(safe_w, base_h, safe_d),
+		0.003,
+		0,
+		base_ao,
+		Vector2(0.05, 0.11)
+	)
+
+	var board_ao: Dictionary = {
+		"top": 0.96,
+		"bottom": 0.54,
+		"left": 0.84,
+		"right": 0.84,
+		"front": 0.80,
+		"back": 0.82,
+		"bevel_top": 0.94,
+		"bevel_bottom": 0.58,
+	}
+	_add_transformed_beveled_box(
+		st_wood,
+		board_xf,
+		Vector3(0.0, board_t * 0.5, -safe_bh * 0.5),
+		Vector3(safe_w, board_t, safe_bh),
+		0.0028,
+		0,
+		board_ao,
+		Vector2(0.23, 0.37)
+	)
+
+	# Travessa horizontal traseira apoiada na base
+	var bar_h: float = 0.012
+	var bar_d: float = 0.022
+	var bar_z: float = -safe_d * 0.36
+	var bar_y: float = base_h + bar_h * 0.5
+	_add_simple_box(
+		st_wood,
+		Vector3(0.0, bar_y, bar_z),
+		Vector3(safe_w * 0.76, bar_h, bar_d),
+		0,
+		0.48,
+		0.76,
+		Vector2(0.13, 0.41)
+	)
+
+	# Duas escoras traseiras ligando a travessa ao verso da placa a 62% da altura
+	var attach_local: Vector3 = Vector3(0.0, 0.0, -safe_bh * 0.62)
+	var attach_pos: Vector3 = board_xf * attach_local
+	var foot_pos: Vector3 = Vector3(0.0, base_h + bar_h * 0.8, bar_z)
+	var strut_vec: Vector3 = attach_pos - foot_pos
+	var strut_len: float = maxf(strut_vec.length(), 0.04)
+	var strut_mid_yz: Vector3 = (foot_pos + attach_pos) * 0.5
+	var strut_y_axis: Vector3 = strut_vec / strut_len
+	var strut_z_axis: Vector3 = Vector3.RIGHT.cross(strut_y_axis).normalized()
+	var strut_basis: Basis = Basis(Vector3.RIGHT, strut_y_axis, strut_z_axis)
+	var strut_size: Vector3 = Vector3(0.020, strut_len, 0.016)
+	for side_sign: float in [-1.0, 1.0]:
+		var strut_x: float = side_sign * safe_w * 0.30
+		var strut_xf: Transform3D = Transform3D(
+			strut_basis,
+			Vector3(strut_x, strut_mid_yz.y, strut_mid_yz.z)
+		)
+		_add_transformed_simple_box(
+			st_wood,
+			strut_xf,
+			Vector3.ZERO,
+			strut_size,
+			1,
+			0.50,
+			0.78,
+			Vector2(0.31 + side_sign * 0.07, 0.19)
+		)
+
+	var wood_mesh: ArrayMesh = _finalize_surface(st_wood)
+	wood_mesh.surface_set_name(0, "lectern_wood")
+
+	# --- LATÃO (friso/batente inferior + 2 prendedores laterais) ---
+	var st_brass: SurfaceTool = SurfaceTool.new()
+	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_brass.set_smooth_group(-1)
+
+	var lip_h: float = board_t + 0.018
+	var lip_y_min: float = 0.004
+	var lip_size: Vector3 = Vector3(safe_w - 0.008, lip_h, 0.010)
+	var lip_center_local: Vector3 = Vector3(0.0, lip_y_min + lip_h * 0.5, 0.003)
+	var lip_ao: Dictionary = {
+		"top": 0.98,
+		"bottom": 0.64,
+		"left": 0.88,
+		"right": 0.88,
+		"front": 0.96,
+		"back": 0.82,
+		"bevel_top": 0.96,
+		"bevel_bottom": 0.68,
+	}
+	_add_transformed_beveled_box(
+		st_brass,
+		board_xf,
+		lip_center_local,
+		lip_size,
+		0.0018,
+		0,
+		lip_ao,
+		Vector2(0.0, 0.0)
+	)
+
+	# Dois prendedores laterais de latão presos ao batente
+	var retainer_y_base: float = lip_y_min + lip_h - 0.004
+	for side_sign: float in [-1.0, 1.0]:
+		var rx: float = side_sign * safe_w * 0.30
+		# Poste vertical sobre o friso
+		_add_transformed_simple_box(
+			st_brass,
+			board_xf,
+			Vector3(rx, retainer_y_base + 0.008, 0.003),
+			Vector3(0.016, 0.020, 0.008),
+			1,
+			0.78,
+			0.96,
+			Vector2(0.11, 0.23)
+		)
+		# Haste inclinada voltada sobre a margem inferior das páginas
+		_add_transformed_simple_box(
+			st_brass,
+			board_xf,
+			Vector3(rx, retainer_y_base + 0.018, -0.024),
+			Vector3(0.012, 0.006, 0.056),
+			2,
+			0.82,
+			0.98,
+			Vector2(0.29, 0.17)
+		)
+
+	var brass_mesh: ArrayMesh = _finalize_surface(st_brass)
+	brass_mesh.surface_set_name(0, "lectern_brass")
+
+	return {
+		"wood_mesh": wood_mesh,
+		"brass_mesh": brass_mesh,
+	}
+
+
 static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
 	st.generate_normals()
 	st.generate_tangents()
@@ -2091,6 +2265,198 @@ static func _add_beveled_box(
 	_emit_projected_tri(st, b10, f10, r00, Vector3(1.0, -1.0, -1.0).normalized(), grain_axis, uv_offset, c_bb, c_front, c_right)
 	_emit_projected_tri(st, b11, r01, k10, Vector3(1.0, -1.0, 1.0).normalized(), grain_axis, uv_offset, c_bb, c_right, c_back)
 	_emit_projected_tri(st, b01, k00, l01, Vector3(-1.0, -1.0, 1.0).normalized(), grain_axis, uv_offset, c_bb, c_back, c_left)
+
+
+static func _add_transformed_simple_box(
+	st: SurfaceTool,
+	xform: Transform3D,
+	center: Vector3,
+	size: Vector3,
+	grain_axis: int,
+	ao_dark: float,
+	ao_light: float,
+	uv_offset: Vector2 = Vector2.ZERO
+) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var x0: float = center.x - hx
+	var x1: float = center.x + hx
+	var y0: float = center.y - hy
+	var y1: float = center.y + hy
+	var z0: float = center.z - hz
+	var z1: float = center.z + hz
+
+	var cd: Color = Color(ao_dark, ao_dark, ao_dark, 1.0)
+	var cl: Color = Color(ao_light, ao_light, ao_light, 1.0)
+
+	_emit_transformed_projected_quad(st, xform, Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x0, y1, z1), Vector3.UP, grain_axis, uv_offset, cl, cl, cl, cl)
+	_emit_transformed_projected_quad(st, xform, Vector3(x0, y0, z1), Vector3(x1, y0, z1), Vector3(x1, y0, z0), Vector3(x0, y0, z0), Vector3.DOWN, grain_axis, uv_offset, cd, cd, cd, cd)
+	_emit_transformed_projected_quad(st, xform, Vector3(x0, y0, z0), Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y0, z0), Vector3(0.0, 0.0, -1.0), grain_axis, uv_offset, cd, cl, cl, cd)
+	_emit_transformed_projected_quad(st, xform, Vector3(x1, y0, z1), Vector3(x1, y1, z1), Vector3(x0, y1, z1), Vector3(x0, y0, z1), Vector3(0.0, 0.0, 1.0), grain_axis, uv_offset, cd, cd, cd, cd)
+	_emit_transformed_projected_quad(st, xform, Vector3(x0, y0, z1), Vector3(x0, y1, z1), Vector3(x0, y1, z0), Vector3(x0, y0, z0), Vector3.LEFT, grain_axis, uv_offset, cd, cl, cl, cd)
+	_emit_transformed_projected_quad(st, xform, Vector3(x1, y0, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x1, y0, z1), Vector3.RIGHT, grain_axis, uv_offset, cd, cl, cl, cd)
+
+
+static func _add_transformed_beveled_box(
+	st: SurfaceTool,
+	xform: Transform3D,
+	center: Vector3,
+	size: Vector3,
+	bevel: float,
+	grain_axis: int,
+	ao: Dictionary,
+	uv_offset: Vector2 = Vector2.ZERO
+) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var b: float = clampf(bevel, 0.0005, minf(minf(hx, hy), hz) * 0.45)
+
+	var ox0: float = center.x - hx
+	var ox1: float = center.x + hx
+	var oy0: float = center.y - hy
+	var oy1: float = center.y + hy
+	var oz0: float = center.z - hz
+	var oz1: float = center.z + hz
+
+	var ix0: float = ox0 + b
+	var ix1: float = ox1 - b
+	var iy0: float = oy0 + b
+	var iy1: float = oy1 - b
+	var iz0: float = oz0 + b
+	var iz1: float = oz1 - b
+
+	var c_top: Color = _gray(float(ao.get("top", 0.95)))
+	var c_bot: Color = _gray(float(ao.get("bottom", 0.55)))
+	var c_left: Color = _gray(float(ao.get("left", 0.85)))
+	var c_right: Color = _gray(float(ao.get("right", 0.85)))
+	var c_front: Color = _gray(float(ao.get("front", 0.92)))
+	var c_back: Color = _gray(float(ao.get("back", 0.60)))
+	var c_bt: Color = _gray(float(ao.get("bevel_top", 0.88)))
+	var c_bb: Color = _gray(float(ao.get("bevel_bottom", 0.50)))
+
+	var t00: Vector3 = Vector3(ix0, oy1, iz0)
+	var t10: Vector3 = Vector3(ix1, oy1, iz0)
+	var t11: Vector3 = Vector3(ix1, oy1, iz1)
+	var t01: Vector3 = Vector3(ix0, oy1, iz1)
+
+	var b00: Vector3 = Vector3(ix0, oy0, iz0)
+	var b10: Vector3 = Vector3(ix1, oy0, iz0)
+	var b11: Vector3 = Vector3(ix1, oy0, iz1)
+	var b01: Vector3 = Vector3(ix0, oy0, iz1)
+
+	var f00: Vector3 = Vector3(ix0, iy0, oz0)
+	var f10: Vector3 = Vector3(ix1, iy0, oz0)
+	var f11: Vector3 = Vector3(ix1, iy1, oz0)
+	var f01: Vector3 = Vector3(ix0, iy1, oz0)
+
+	var k00: Vector3 = Vector3(ix0, iy0, oz1)
+	var k10: Vector3 = Vector3(ix1, iy0, oz1)
+	var k11: Vector3 = Vector3(ix1, iy1, oz1)
+	var k01: Vector3 = Vector3(ix0, iy1, oz1)
+
+	var l00: Vector3 = Vector3(ox0, iy0, iz0)
+	var l01: Vector3 = Vector3(ox0, iy0, iz1)
+	var l11: Vector3 = Vector3(ox0, iy1, iz1)
+	var l10: Vector3 = Vector3(ox0, iy1, iz0)
+
+	var r00: Vector3 = Vector3(ox1, iy0, iz0)
+	var r01: Vector3 = Vector3(ox1, iy0, iz1)
+	var r11: Vector3 = Vector3(ox1, iy1, iz1)
+	var r10: Vector3 = Vector3(ox1, iy1, iz0)
+
+	_emit_transformed_projected_quad(st, xform, t00, t10, t11, t01, Vector3.UP, grain_axis, uv_offset, c_top, c_top, c_top, c_top)
+	_emit_transformed_projected_quad(st, xform, b01, b11, b10, b00, Vector3.DOWN, grain_axis, uv_offset, c_bot, c_bot, c_bot, c_bot)
+	_emit_transformed_projected_quad(st, xform, f00, f01, f11, f10, Vector3(0.0, 0.0, -1.0), grain_axis, uv_offset, c_front, c_front, c_front, c_front)
+	_emit_transformed_projected_quad(st, xform, k10, k11, k01, k00, Vector3(0.0, 0.0, 1.0), grain_axis, uv_offset, c_back, c_back, c_back, c_back)
+	_emit_transformed_projected_quad(st, xform, l01, l11, l10, l00, Vector3.LEFT, grain_axis, uv_offset, c_left, c_left, c_left, c_left)
+	_emit_transformed_projected_quad(st, xform, r00, r10, r11, r01, Vector3.RIGHT, grain_axis, uv_offset, c_right, c_right, c_right, c_right)
+
+	_emit_transformed_projected_quad(st, xform, t00, t10, f11, f01, Vector3(0.0, 1.0, -1.0).normalized(), grain_axis, uv_offset, c_bt, c_bt, c_front, c_front)
+	_emit_transformed_projected_quad(st, xform, t11, t01, k01, k11, Vector3(0.0, 1.0, 1.0).normalized(), grain_axis, uv_offset, c_bt, c_bt, c_back, c_back)
+	_emit_transformed_projected_quad(st, xform, t01, t00, l10, l11, Vector3(-1.0, 1.0, 0.0).normalized(), grain_axis, uv_offset, c_bt, c_bt, c_left, c_left)
+	_emit_transformed_projected_quad(st, xform, t10, t11, r11, r10, Vector3(1.0, 1.0, 0.0).normalized(), grain_axis, uv_offset, c_bt, c_bt, c_right, c_right)
+
+	_emit_transformed_projected_quad(st, xform, b10, b00, f00, f10, Vector3(0.0, -1.0, -1.0).normalized(), grain_axis, uv_offset, c_bb, c_bb, c_front, c_front)
+	_emit_transformed_projected_quad(st, xform, b01, b11, k10, k00, Vector3(0.0, -1.0, 1.0).normalized(), grain_axis, uv_offset, c_bb, c_bb, c_back, c_back)
+	_emit_transformed_projected_quad(st, xform, b00, b01, l01, l00, Vector3(-1.0, -1.0, 0.0).normalized(), grain_axis, uv_offset, c_bb, c_bb, c_left, c_left)
+	_emit_transformed_projected_quad(st, xform, b11, b10, r00, r01, Vector3(1.0, -1.0, 0.0).normalized(), grain_axis, uv_offset, c_bb, c_bb, c_right, c_right)
+
+	_emit_transformed_projected_quad(st, xform, f00, f01, l10, l00, Vector3(-1.0, 0.0, -1.0).normalized(), grain_axis, uv_offset, c_front, c_front, c_left, c_left)
+	_emit_transformed_projected_quad(st, xform, f10, f11, r10, r00, Vector3(1.0, 0.0, -1.0).normalized(), grain_axis, uv_offset, c_front, c_front, c_right, c_right)
+	_emit_transformed_projected_quad(st, xform, k00, k01, l11, l01, Vector3(-1.0, 0.0, 1.0).normalized(), grain_axis, uv_offset, c_back, c_back, c_left, c_left)
+	_emit_transformed_projected_quad(st, xform, k10, k11, r11, r01, Vector3(1.0, 0.0, 1.0).normalized(), grain_axis, uv_offset, c_back, c_back, c_right, c_right)
+
+	_emit_transformed_projected_tri(st, xform, t00, f01, l10, Vector3(-1.0, 1.0, -1.0).normalized(), grain_axis, uv_offset, c_bt, c_front, c_left)
+	_emit_transformed_projected_tri(st, xform, t10, r10, f11, Vector3(1.0, 1.0, -1.0).normalized(), grain_axis, uv_offset, c_bt, c_right, c_front)
+	_emit_transformed_projected_tri(st, xform, t11, k11, r11, Vector3(1.0, 1.0, 1.0).normalized(), grain_axis, uv_offset, c_bt, c_back, c_right)
+	_emit_transformed_projected_tri(st, xform, t01, l11, k01, Vector3(-1.0, 1.0, 1.0).normalized(), grain_axis, uv_offset, c_bt, c_left, c_back)
+
+	_emit_transformed_projected_tri(st, xform, b00, l00, f00, Vector3(-1.0, -1.0, -1.0).normalized(), grain_axis, uv_offset, c_bb, c_left, c_front)
+	_emit_transformed_projected_tri(st, xform, b10, f10, r00, Vector3(1.0, -1.0, -1.0).normalized(), grain_axis, uv_offset, c_bb, c_front, c_right)
+	_emit_transformed_projected_tri(st, xform, b11, r01, k10, Vector3(1.0, -1.0, 1.0).normalized(), grain_axis, uv_offset, c_bb, c_right, c_back)
+	_emit_transformed_projected_tri(st, xform, b01, k00, l01, Vector3(-1.0, -1.0, 1.0).normalized(), grain_axis, uv_offset, c_bb, c_back, c_left)
+
+
+static func _emit_transformed_projected_quad(
+	st: SurfaceTool,
+	xform: Transform3D,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	v3: Vector3,
+	local_normal: Vector3,
+	grain_axis: int,
+	uv_offset: Vector2,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color
+) -> void:
+	var expected_normal: Vector3 = (xform.basis * local_normal).normalized()
+	_emit_quad(
+		st,
+		xform * v0,
+		xform * v1,
+		xform * v2,
+		xform * v3,
+		_project_uv(v0, local_normal, grain_axis, uv_offset),
+		_project_uv(v1, local_normal, grain_axis, uv_offset),
+		_project_uv(v2, local_normal, grain_axis, uv_offset),
+		_project_uv(v3, local_normal, grain_axis, uv_offset),
+		c0, c1, c2, c3,
+		expected_normal,
+		-1
+	)
+
+
+static func _emit_transformed_projected_tri(
+	st: SurfaceTool,
+	xform: Transform3D,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	local_normal: Vector3,
+	grain_axis: int,
+	uv_offset: Vector2,
+	c0: Color,
+	c1: Color,
+	c2: Color
+) -> void:
+	var expected_normal: Vector3 = (xform.basis * local_normal).normalized()
+	_emit_tri(
+		st,
+		xform * v0,
+		xform * v1,
+		xform * v2,
+		_project_uv(v0, local_normal, grain_axis, uv_offset),
+		_project_uv(v1, local_normal, grain_axis, uv_offset),
+		_project_uv(v2, local_normal, grain_axis, uv_offset),
+		c0, c1, c2,
+		expected_normal,
+		-1
+	)
 
 
 static func _project_uv(

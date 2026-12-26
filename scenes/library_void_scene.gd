@@ -21,6 +21,39 @@ const MAX_LIVE_PAGE_CACHE: int = 16
 const MAX_LIVE_PAGE_MEDIA_CACHE: int = 4
 const LIVE_PAGE_MAX_UPLOADS_PER_FRAME: int = 1
 const LIVE_PAGE_MAX_BODY_CHARS: int = 2400
+const LIVE_PAGE_TEX_WIDTH: int = 384
+const LIVE_PAGE_TEX_HEIGHT: int = 512
+const LIVE_PAGE_MEDIA_MAX_SIDE: int = 1024
+
+const LAMP_POS_XZ: Vector2 = Vector2(0.88, -0.30)
+const LAMP_BASE_HEIGHT: float = 0.04
+const LAMP_STEM_HEIGHT: float = 0.442
+const LAMP_SHADE_HEIGHT: float = 0.15
+const LAMP_SHADE_BOTTOM_RADIUS: float = 0.19
+const LAMP_SWITCH_DURATION_SEC: float = 0.12
+const PAGE_LAMP_BOUNCE_FLAT: float = 0.18
+const PAGE_LAMP_BOUNCE_LECTERN: float = 0.42
+
+const LECTERN_WIDTH: float = 0.44
+const LECTERN_DEPTH: float = 0.28
+const LECTERN_BOARD_HEIGHT: float = 0.28
+const LECTERN_TILT_DEG: float = DeskTactileMath.DEFAULT_LECTERN_TILT_DEG
+const LECTERN_SLIDE_DURATION_SEC: float = 0.24
+const DESK_BOOK_FLAT_POS: Vector3 = Vector3(0.04, 0.82, 0.05)
+const DESK_BOOK_FLAT_YAW_DEG: float = -5.0
+
+const POSTIT_PAD_DRAG_HOLD_SEC: float = 0.18
+const POSTIT_PAD_DRAG_THRESHOLD_PX: float = 6.0
+const POSTIT_PAD_DRAG_LIFT_Y: float = 0.016
+const POSTIT_PAD_DRAG_TILT_RAD: float = deg_to_rad(5.0)
+const POSTIT_PAD_RADIUS: float = 0.040
+const DESK_TOP_MIN_XZ: Vector2 = Vector2(-1.06, -0.49)
+const DESK_TOP_MAX_XZ: Vector2 = Vector2(1.06, 0.49)
+
+const ZOOM_SMOOTH_SPEED: float = 10.0
+const ZOOM_MIN_FOV_DEG: float = DeskTactileMath.DEFAULT_MIN_FOV_DEG
+const ZOOM_SCROLL_STEP: float = DeskTactileMath.DEFAULT_SCROLL_STEP
+const ZOOM_HOLD_TARGET: float = DeskTactileMath.DEFAULT_HOLD_TARGET
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
 const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
@@ -91,8 +124,16 @@ var _hovered_shelf: ShelfBlock = null
 var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
 var _hovered_desk: bool = false
+var _hovered_lamp: bool = false
+var _hovered_lectern: bool = false
 var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
+var _postit_pad_shadows: Dictionary = {}
+var _pending_postit_color: String = ""
+var _pending_postit_press_pos: Vector2 = Vector2.ZERO
+var _pending_postit_hold_sec: float = 0.0
+var _dragging_postit_color: String = ""
+var _dragging_postit_pointer_pos: Vector2 = Vector2.ZERO
 
 # Cor escolhida no bloquinho da mesa; consumida ao abrir o leitor (entra armado com a cor).
 var pending_postit_color: String = ""
@@ -132,6 +173,9 @@ var _live_page_media_cache_order: Array[String] = []
 var _live_page_applied_left_key: String = ""
 var _live_page_applied_right_key: String = ""
 var _desk_book_rig: DeskBookRig = null
+var _desk_lectern_root: Node3D = null
+var _lectern_pulled: bool = false
+var _lectern_tween: Tween = null
 var _recent_books_stack: DeskRecentBooksStack = null
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
@@ -139,6 +183,11 @@ var _desk_bounce_material: ShaderMaterial = null
 var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
+var _lamp_inner_glow_node: MeshInstance3D = null
+var _lamp_inner_glow_material: StandardMaterial3D = null
+var _lamp_inner_glow_base_albedo: Color = Color.WHITE
+var _lamp_inner_glow_base_emission_energy: float = 0.85
+var _lamp_light_cone_node: MeshInstance3D = null
 var _bulb_material: StandardMaterial3D = null
 var _lamp_light_cone_material: ShaderMaterial = null
 var _dust_multimesh_node: MultiMeshInstance3D = null
@@ -146,6 +195,10 @@ var _dust_material: ShaderMaterial = null
 var _dust_turbulence_impulse: float = 0.0
 var _void_environment: Environment = null
 var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
+var _lamp_on: bool = true
+var _lamp_switch_factor: float = 1.0
+var _lamp_target_switch_factor: float = 1.0
+var _lamp_flicker_factor: float = 1.0
 var _bulb_base_albedo: Color = BULB_BASE_COLOR
 var _bulb_base_emission_enabled: bool = false
 var _bulb_base_emission: Color = Color.BLACK
@@ -170,6 +223,11 @@ var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _prev_camera_yaw: float = 0.0
 var _last_planar_speed: float = 0.0
 var _camera_micro_physics: CameraMicroPhysics = CameraMicroPhysics.new()
+var _scroll_zoom_level: float = 0.0
+var _hold_zoom_key_active: bool = false
+var _hold_zoom_rmb_active: bool = false
+var _current_zoom_level: float = 0.0
+var _last_hud_zoom_mag: float = 1.0
 
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _scheduler: AtmosphereScheduler = AtmosphereScheduler.new()
@@ -283,6 +341,7 @@ func _ready() -> void:
 	_build_help_overlay()
 	_build_pause_menu_overlay()
 	_apply_user_settings()
+	_restore_desk_tactile_state()
 	_load_initial_catalog()
 	_material_factory.start_prewarm_library_assets(
 		MATERIAL_TEX_SIZE,
@@ -294,6 +353,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_kill_lectern_tween()
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
 	_async_import_active = false
@@ -325,6 +385,9 @@ func _mark_input_handled() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
+		if key_event.keycode == KEY_Z and not key_event.pressed:
+			_hold_zoom_key_active = false
+			return
 		if key_event.pressed and not key_event.echo:
 			if key_event.keycode == KEY_F1:
 				_on_help_toggle_requested()
@@ -345,6 +408,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 			if _is_modal_open() or _is_text_input_focused():
+				return
+
+			if key_event.keycode == KEY_Z:
+				_hold_zoom_key_active = true
+				_mark_input_handled()
+				return
+
+			if key_event.keycode == KEY_L:
+				toggle_lamp(true)
+				_mark_input_handled()
+				return
+
+			if key_event.keycode == KEY_T:
+				if not _book_anim_state.is_animating():
+					toggle_lectern()
+				_mark_input_handled()
 				return
 
 			if key_event.keycode == KEY_Q:
@@ -385,10 +464,23 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
-		if mouse_button.button_index == MOUSE_BUTTON_RIGHT and not _mouse_captured:
-			_is_looking = mouse_button.pressed
-			if _is_looking:
-				_clear_hover_highlight()
+		if mouse_button.pressed and mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_scroll_zoom_level = DeskTactileMath.step_scroll_zoom(_scroll_zoom_level, 1, ZOOM_SCROLL_STEP)
+			_mark_input_handled()
+			return
+		if mouse_button.pressed and mouse_button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_scroll_zoom_level = DeskTactileMath.step_scroll_zoom(_scroll_zoom_level, -1, ZOOM_SCROLL_STEP)
+			_mark_input_handled()
+			return
+		if mouse_button.button_index == MOUSE_BUTTON_RIGHT:
+			if _mouse_captured:
+				_hold_zoom_rmb_active = mouse_button.pressed
+			else:
+				_hold_zoom_rmb_active = false
+				_is_looking = mouse_button.pressed
+				if _is_looking:
+					_cancel_postit_pad_drag(true)
+					_clear_hover_highlight()
 		elif mouse_button.button_index == MOUSE_BUTTON_LEFT:
 			if _mouse_captured:
 				if mouse_button.pressed:
@@ -397,14 +489,37 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mouse_button.pressed:
 					_left_pressing = true
 					_left_press_pos = mouse_button.position
+					_pending_postit_color = ""
+					_pending_postit_hold_sec = 0.0
+					if (
+						not _book_anim_state.is_animating()
+						and _book_anim_state.state != BookAnimationState.State.CARRYING
+					):
+						var pressed_pad: String = _pick_postit_pad_at(mouse_button.position)
+						if not pressed_pad.is_empty():
+							_pending_postit_color = pressed_pad
+							_pending_postit_press_pos = mouse_button.position
+							_dragging_postit_pointer_pos = mouse_button.position
 				elif _left_pressing:
 					_left_pressing = false
-					if mouse_button.position.distance_to(_left_press_pos) <= CLICK_DRAG_THRESHOLD_PX:
+					if not _dragging_postit_color.is_empty():
+						_finish_postit_pad_drag()
+					elif not _pending_postit_color.is_empty():
+						var clicked_color: String = _pending_postit_color
+						var click_dist: float = mouse_button.position.distance_to(_pending_postit_press_pos)
+						_pending_postit_color = ""
+						_pending_postit_hold_sec = 0.0
+						if click_dist < POSTIT_PAD_DRAG_THRESHOLD_PX:
+							_activate_postit_pad(clicked_color)
+					elif mouse_button.position.distance_to(_left_press_pos) <= CLICK_DRAG_THRESHOLD_PX:
 						_handle_primary_interact(mouse_button.position)
 	elif event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		if _mouse_captured or _is_looking:
-			var sens: float = _user_settings.mouse_sensitivity if _user_settings != null else CAMERA_LOOK_SENSITIVITY
+			var base_sens: float = _user_settings.mouse_sensitivity if _user_settings != null else CAMERA_LOOK_SENSITIVITY
+			var base_fov: float = _get_base_fov_deg()
+			var cur_fov: float = _camera.fov if _camera != null else base_fov
+			var sens: float = base_sens * DeskTactileMath.compute_zoom_sensitivity_scale(base_fov, cur_fov)
 			var y_sign: float = 1.0 if (_user_settings != null and _user_settings.invert_y) else -1.0
 			_target_yaw -= motion.relative.x * sens
 			_target_pitch = clampf(
@@ -412,6 +527,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				CAMERA_PITCH_MIN_RAD,
 				CAMERA_PITCH_MAX_RAD
 			)
+		elif not _dragging_postit_color.is_empty():
+			_dragging_postit_pointer_pos = motion.position
+			_update_postit_pad_drag(motion.position)
+		elif not _pending_postit_color.is_empty():
+			_dragging_postit_pointer_pos = motion.position
+			if motion.position.distance_to(_pending_postit_press_pos) >= POSTIT_PAD_DRAG_THRESHOLD_PX:
+				_begin_postit_pad_drag(_pending_postit_color, motion.position)
 		else:
 			_update_hover_at(motion.position)
 
@@ -422,8 +544,10 @@ func _process(delta: float) -> void:
 	_poll_live_page_jobs()
 	_poll_async_import_worker()
 	_tick_shelf_cascade(delta)
+	_update_lamp_switch_transition(delta)
 	_update_lamp_flicker(delta)
 	_update_dust_turbulence(delta)
+	_update_postit_pad_hold_drag(delta)
 
 	if _camera_pivot != null:
 		var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
@@ -431,6 +555,7 @@ func _process(delta: float) -> void:
 		_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
 
+	_update_optical_zoom(delta)
 	_update_camera_micro_physics(delta)
 	_update_temporal_events(delta)
 
@@ -448,6 +573,9 @@ func _reset_walk_state() -> void:
 	_walk_latched = true
 	_is_looking = false
 	_left_pressing = false
+	_hold_zoom_key_active = false
+	_hold_zoom_rmb_active = false
+	_cancel_postit_pad_drag(true)
 	_last_planar_speed = 0.0
 	if _player_body != null:
 		_player_body.velocity = Vector3.ZERO
@@ -493,10 +621,47 @@ func _physics_process(_delta: float) -> void:
 		_update_hover_at(_get_viewport_center())
 
 
+func is_lamp_on() -> bool:
+	return _lamp_on
+
+
+func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false) -> void:
+	var changed: bool = (_lamp_on != enabled)
+	_lamp_on = enabled
+	_lamp_target_switch_factor = 1.0 if enabled else 0.0
+	if immediate or not is_inside_tree() or DisplayServer.get_name() == "headless":
+		_lamp_switch_factor = _lamp_target_switch_factor
+	if not enabled:
+		_restore_lamp_flicker()
+	else:
+		_apply_effective_lamp_lighting()
+	if play_sound and changed and _audio_player != null:
+		_audio_player.play_lamp_switch_3d(
+			Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y),
+			enabled
+		)
+
+
+func toggle_lamp(play_sound: bool = true) -> void:
+	set_lamp_on(not _lamp_on, play_sound, false)
+
+
+func _update_lamp_switch_transition(delta: float) -> void:
+	if is_equal_approx(_lamp_switch_factor, _lamp_target_switch_factor):
+		return
+	var step_rate: float = 1.0 / maxf(LAMP_SWITCH_DURATION_SEC, 0.01)
+	_lamp_switch_factor = move_toward(
+		_lamp_switch_factor,
+		_lamp_target_switch_factor,
+		maxf(delta, 0.0) * step_rate
+	)
+	_apply_effective_lamp_lighting()
+
+
 func _update_lamp_flicker(delta: float) -> void:
 	if not _lamp_flicker_active:
 		return
-	if not _scheduler.is_enabled() or _is_modal_open():
+	if not _lamp_on or not _scheduler.is_enabled() or _is_modal_open():
 		_restore_lamp_flicker()
 		return
 
@@ -514,7 +679,7 @@ func _update_lamp_flicker(delta: float) -> void:
 
 
 func _start_lamp_flicker(sound_enabled: bool) -> void:
-	if _desk_light == null:
+	if _desk_light == null or not _lamp_on:
 		return
 	_restore_lamp_flicker()
 	_lamp_flicker_duration = AtmosphereEventFx.pick_lamp_flicker_duration(_scheduler.get_rng())
@@ -525,24 +690,56 @@ func _start_lamp_flicker(sound_enabled: bool) -> void:
 		_audio_player.play_lamp_flicker()
 
 
-func _apply_lamp_flicker_factor(factor: float) -> void:
+func _apply_effective_lamp_lighting() -> void:
+	var eff: float = clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0)
+	var lit: bool = eff > 0.005
 	if _desk_light != null:
-		_desk_light.light_energy = _lamp_base_energy * factor
+		_desk_light.light_energy = _lamp_base_energy * eff
 	if _lamp_light_cone_material != null:
-		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", factor)
+		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", eff)
+	if _lamp_light_cone_node != null:
+		_lamp_light_cone_node.visible = lit
 	if _desk_bounce_material != null:
-		_desk_bounce_material.set_shader_parameter("lamp_flicker", factor)
+		_desk_bounce_material.set_shader_parameter("lamp_flicker", eff)
 	if _dust_material != null:
-		_dust_material.set_shader_parameter("flicker_multiplier", factor)
+		_dust_material.set_shader_parameter("flicker_multiplier", eff)
+	if _lamp_inner_glow_node != null:
+		_lamp_inner_glow_node.visible = lit
+	if _lamp_inner_glow_material != null:
+		_lamp_inner_glow_material.albedo_color = Color(
+			_lamp_inner_glow_base_albedo.r * eff,
+			_lamp_inner_glow_base_albedo.g * eff,
+			_lamp_inner_glow_base_albedo.b * eff,
+			_lamp_inner_glow_base_albedo.a
+		)
+		_lamp_inner_glow_material.emission_energy_multiplier = _lamp_inner_glow_base_emission_energy * eff
 	if _bulb_material != null:
+		var bulb_scale: float = maxf(eff, 0.08 if not _lamp_on else 0.0)
 		_bulb_material.albedo_color = Color(
-			_bulb_base_albedo.r * factor,
-			_bulb_base_albedo.g * factor,
-			_bulb_base_albedo.b * factor,
+			_bulb_base_albedo.r * bulb_scale,
+			_bulb_base_albedo.g * bulb_scale,
+			_bulb_base_albedo.b * bulb_scale,
 			_bulb_base_albedo.a
 		)
 		if _bulb_base_emission_enabled:
-			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * factor
+			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * eff
+	_sync_desk_page_lamp_bounce()
+
+
+func _sync_desk_page_lamp_bounce() -> void:
+	if _desk_book_rig == null:
+		return
+	var eff: float = clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0)
+	if eff <= 0.001:
+		_desk_book_rig.set_page_lamp_bounce(0.0)
+		return
+	var base_bounce: float = PAGE_LAMP_BOUNCE_LECTERN if _lectern_pulled else PAGE_LAMP_BOUNCE_FLAT
+	_desk_book_rig.set_page_lamp_bounce(eff * base_bounce)
+
+
+func _apply_lamp_flicker_factor(factor: float) -> void:
+	_lamp_flicker_factor = clampf(factor, 0.0, 2.0)
+	_apply_effective_lamp_lighting()
 
 
 func _restore_lamp_flicker() -> void:
@@ -550,19 +747,59 @@ func _restore_lamp_flicker() -> void:
 	_lamp_flicker_elapsed = 0.0
 	_lamp_flicker_duration = 0.0
 	_lamp_flicker_seed = 0
-	if _desk_light != null:
-		_desk_light.light_energy = _lamp_base_energy
-	if _lamp_light_cone_material != null:
-		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", 1.0)
-	if _desk_bounce_material != null:
-		_desk_bounce_material.set_shader_parameter("lamp_flicker", 1.0)
-	if _dust_material != null:
-		_dust_material.set_shader_parameter("flicker_multiplier", 1.0)
-	if _bulb_material != null:
-		_bulb_material.albedo_color = _bulb_base_albedo
-		_bulb_material.emission_enabled = _bulb_base_emission_enabled
-		_bulb_material.emission = _bulb_base_emission
-		_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy
+	_lamp_flicker_factor = 1.0
+	_apply_effective_lamp_lighting()
+
+
+func get_zoom_factor() -> float:
+	var base_fov: float = _get_base_fov_deg()
+	var cur_fov: float = _camera.fov if _camera != null else base_fov
+	return DeskTactileMath.compute_zoom_magnification(base_fov, cur_fov)
+
+
+func get_zoom_level() -> float:
+	return _current_zoom_level
+
+
+func set_scroll_zoom_level(level: float) -> void:
+	_scroll_zoom_level = clampf(level, DeskTactileMath.MIN_ZOOM_LEVEL, DeskTactileMath.MAX_ZOOM_LEVEL)
+
+
+func _get_base_fov_deg() -> float:
+	if _user_settings != null:
+		return _user_settings.fov_deg
+	return 58.0
+
+
+func _apply_camera_zoom_fov() -> void:
+	var base_fov: float = _get_base_fov_deg()
+	var cur_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, ZOOM_MIN_FOV_DEG)
+	if _camera != null:
+		_camera.fov = cur_fov
+	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, cur_fov)
+	if absf(mag - _last_hud_zoom_mag) > 0.02 or (mag <= 1.05 and _last_hud_zoom_mag > 1.05):
+		_last_hud_zoom_mag = mag
+		if _hud != null:
+			_hud.set_zoom_magnification(mag)
+
+
+func _update_optical_zoom(delta: float) -> void:
+	var hold_active: bool = (
+		not _is_modal_open()
+		and not _is_text_input_focused()
+		and (_hold_zoom_key_active or (_mouse_captured and _hold_zoom_rmb_active))
+	)
+	var target_zoom: float = DeskTactileMath.resolve_target_zoom(
+		_scroll_zoom_level,
+		hold_active,
+		ZOOM_HOLD_TARGET
+	)
+	if not is_equal_approx(_current_zoom_level, target_zoom):
+		var weight: float = clampf(maxf(delta, 0.0) * ZOOM_SMOOTH_SPEED, 0.0, 1.0)
+		_current_zoom_level = lerpf(_current_zoom_level, target_zoom, weight)
+		if absf(_current_zoom_level - target_zoom) < 0.001:
+			_current_zoom_level = target_zoom
+	_apply_camera_zoom_fov()
 
 
 func _pulse_dust_turbulence(strength: float) -> void:
@@ -937,6 +1174,9 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
+	_hold_zoom_key_active = false
+	_hold_zoom_rmb_active = false
+	_cancel_postit_pad_drag(true)
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_restore_lamp_flicker()
@@ -959,6 +1199,9 @@ func _set_mouse_captured(captured: bool) -> void:
 	_mouse_captured = captured
 	_is_looking = false
 	_left_pressing = false
+	_hold_zoom_key_active = false
+	_hold_zoom_rmb_active = false
+	_cancel_postit_pad_drag(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
 	if _hud != null:
 		_hud.set_walk_mode_captured(captured)
@@ -1069,12 +1312,12 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.collision_mask = 0
 	add_child(desk_root)
 
-	var lamp_x: float = 0.88
-	var lamp_z: float = -0.30
-	var lamp_base_height: float = 0.04
-	var lamp_stem_height: float = 0.442
-	var lamp_shade_height: float = 0.15
-	var lamp_shade_bottom_radius: float = 0.19
+	var lamp_x: float = LAMP_POS_XZ.x
+	var lamp_z: float = LAMP_POS_XZ.y
+	var lamp_base_height: float = LAMP_BASE_HEIGHT
+	var lamp_stem_height: float = LAMP_STEM_HEIGHT
+	var lamp_shade_height: float = LAMP_SHADE_HEIGHT
+	var lamp_shade_bottom_radius: float = LAMP_SHADE_BOTTOM_RADIUS
 	var lamp_shade_bottom_y: float = (
 		lamp_base_height + lamp_stem_height - lamp_shade_height * 0.18
 	)
@@ -1139,8 +1382,8 @@ func _build_desk_and_warm_light() -> void:
 	_desk_book_rig = DeskBookRig.new()
 	_desk_book_rig.name = "DeskBookRig"
 	_desk_book_rig.set_material_factory(_material_factory)
-	_desk_book_rig.position = Vector3(0.04, 0.82, 0.05)
-	_desk_book_rig.rotation = Vector3(0.0, deg_to_rad(-5.0), 0.0)
+	_desk_book_rig.transform = _get_desk_book_flat_transform()
+	_desk_book_rig.set_rest_mount_transform(_get_desk_book_flat_transform())
 	desk_root.add_child(_desk_book_rig)
 
 	_recent_books_stack = DeskRecentBooksStack.new()
@@ -1150,6 +1393,40 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.add_child(_recent_books_stack)
 
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
+
+	_desk_lectern_root = Node3D.new()
+	_desk_lectern_root.name = "DeskLectern"
+	_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+	var lectern_meshes: Dictionary = ProceduralMeshBakery.build_desk_lectern_mesh(
+		LECTERN_WIDTH,
+		LECTERN_DEPTH,
+		LECTERN_BOARD_HEIGHT,
+		LECTERN_TILT_DEG
+	)
+	var lectern_wood: MeshInstance3D = MeshInstance3D.new()
+	lectern_wood.name = "LecternWoodMesh"
+	lectern_wood.mesh = lectern_meshes.get("wood_mesh", null) as ArrayMesh
+	lectern_wood.material_override = _desk_top_material
+	lectern_wood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_desk_lectern_root.add_child(lectern_wood)
+
+	var lectern_brass: MeshInstance3D = MeshInstance3D.new()
+	lectern_brass.name = "LecternBrassMesh"
+	lectern_brass.mesh = lectern_meshes.get("brass_mesh", null) as ArrayMesh
+	lectern_brass.material_override = lamp_metal_mat
+	lectern_brass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_desk_lectern_root.add_child(lectern_brass)
+
+	_add_contact_shadow(
+		_desk_lectern_root,
+		"LecternContactShadow",
+		Vector3(0.0, 0.0015, 0.0),
+		Vector2(LECTERN_WIDTH + 0.08, LECTERN_DEPTH + 0.08),
+		"rounded_rect",
+		0.50
+	)
+	desk_root.add_child(_desk_lectern_root)
+
 	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
 	lamp_metal_node.name = "LampMetalMesh"
 	lamp_metal_node.mesh = ProceduralMeshBakery.build_lamp_metal_mesh(
@@ -1165,32 +1442,37 @@ func _build_desk_and_warm_light() -> void:
 	lamp_metal_node.position = Vector3(lamp_x, DESK_SURFACE_Y, lamp_z)
 	desk_root.add_child(lamp_metal_node)
 
-	var lamp_inner_glow: MeshInstance3D = MeshInstance3D.new()
-	lamp_inner_glow.name = "LampInnerGlow"
-	lamp_inner_glow.mesh = ProceduralMeshBakery.build_lamp_inner_glow_mesh()
-	lamp_inner_glow.material_override = _material_factory.get_lamp_inner_glow_material()
-	lamp_inner_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lamp_inner_glow.position = Vector3(
+	_lamp_inner_glow_node = MeshInstance3D.new()
+	_lamp_inner_glow_node.name = "LampInnerGlow"
+	_lamp_inner_glow_node.mesh = ProceduralMeshBakery.build_lamp_inner_glow_mesh()
+	_lamp_inner_glow_material = (
+		_material_factory.get_lamp_inner_glow_material().duplicate() as StandardMaterial3D
+	)
+	_lamp_inner_glow_base_albedo = _lamp_inner_glow_material.albedo_color
+	_lamp_inner_glow_base_emission_energy = _lamp_inner_glow_material.emission_energy_multiplier
+	_lamp_inner_glow_node.material_override = _lamp_inner_glow_material
+	_lamp_inner_glow_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_lamp_inner_glow_node.position = Vector3(
 		lamp_x,
 		DESK_SURFACE_Y + lamp_shade_bottom_y,
 		lamp_z
 	)
-	desk_root.add_child(lamp_inner_glow)
+	desk_root.add_child(_lamp_inner_glow_node)
 
-	var lamp_light_cone: MeshInstance3D = MeshInstance3D.new()
-	lamp_light_cone.name = "LampLightCone"
-	lamp_light_cone.mesh = ProceduralMeshBakery.build_lamp_light_cone_mesh()
+	_lamp_light_cone_node = MeshInstance3D.new()
+	_lamp_light_cone_node.name = "LampLightCone"
+	_lamp_light_cone_node.mesh = ProceduralMeshBakery.build_lamp_light_cone_mesh()
 	_lamp_light_cone_material = (
 		_material_factory.get_lamp_light_cone_material().duplicate() as ShaderMaterial
 	)
-	lamp_light_cone.material_override = _lamp_light_cone_material
-	lamp_light_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lamp_light_cone.position = Vector3(
+	_lamp_light_cone_node.material_override = _lamp_light_cone_material
+	_lamp_light_cone_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_lamp_light_cone_node.position = Vector3(
 		lamp_x,
 		DESK_SURFACE_Y + lamp_shade_bottom_y,
 		lamp_z
 	)
-	desk_root.add_child(lamp_light_cone)
+	desk_root.add_child(_lamp_light_cone_node)
 
 	_add_contact_shadow(
 		desk_root,
@@ -1223,7 +1505,7 @@ func _build_desk_and_warm_light() -> void:
 	# Única luz dinâmica ativa na cena
 	_desk_light = OmniLight3D.new()
 	_desk_light.name = "WarmDeskLight"
-	_desk_light.position = Vector3(lamp_x - 0.24, 1.18, lamp_z + 0.16)
+	_desk_light.position = Vector3(lamp_x - 0.34, 1.34, lamp_z + 0.34)
 	_desk_light.light_color = WARM_LAMP_COLOR
 	_desk_light.light_energy = WARM_LAMP_BASE_ENERGY
 	_desk_light.omni_range = 10.6
@@ -1238,6 +1520,7 @@ func _build_desk_and_warm_light() -> void:
 	)
 
 	_build_postit_pads(desk_root)
+	_apply_effective_lamp_lighting()
 
 
 func _build_gpu_dust_multimesh(desk_root: StaticBody3D, origin: Vector3) -> void:
@@ -1289,7 +1572,7 @@ func _add_contact_shadow(
 	shape: String,
 	opacity: float,
 	yaw_rad: float = 0.0
-) -> void:
+) -> MeshInstance3D:
 	var shadow_node: MeshInstance3D = MeshInstance3D.new()
 	shadow_node.name = node_name
 	var shadow_mesh: QuadMesh = QuadMesh.new()
@@ -1300,6 +1583,7 @@ func _add_contact_shadow(
 	shadow_node.position = position
 	shadow_node.rotation = Vector3(-PI * 0.5, yaw_rad, 0.0)
 	parent.add_child(shadow_node)
+	return shadow_node
 
 
 func _build_postit_pads(desk_root: StaticBody3D) -> void:
@@ -1326,8 +1610,9 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 		pad_body.rotation = Vector3(0.0, pad_yaw, 0.0)
 		pad_body.set_meta("postit_color", color_key)
 		pad_body.set_meta("base_y", base_y)
+		pad_body.set_meta("base_yaw", pad_yaw)
 
-		_add_contact_shadow(
+		var shadow_node: MeshInstance3D = _add_contact_shadow(
 			desk_root,
 			"PostitContactShadow_%s" % color_key,
 			Vector3(pad_position.x, DESK_SURFACE_Y + 0.0015, pad_position.z),
@@ -1336,6 +1621,7 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 			0.48,
 			pad_yaw
 		)
+		_postit_pad_shadows[color_key] = shadow_node
 
 		var pad_visual: MeshInstance3D = MeshInstance3D.new()
 		pad_visual.name = "PadMesh"
@@ -1493,7 +1779,10 @@ func _build_hud() -> void:
 	_hud.help_requested.connect(_on_help_toggle_requested)
 	_hud.desk_favorite_toggle_requested.connect(_on_desk_favorite_toggle_requested)
 	_hud.shelf_toggle_requested.connect(_on_shelf_toggle_requested)
+	_hud.desk_lectern_toggle_requested.connect(toggle_lectern)
 	_hud.set_shelves_raised(false)
+	_hud.set_desk_lectern_active(_lectern_pulled)
+	_hud.set_zoom_magnification(1.0)
 	_hud.set_events_enabled(_scheduler.is_enabled())
 	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 
@@ -1769,7 +2058,7 @@ func _apply_user_settings() -> void:
 		_reader_panel.set_column_width(_user_settings.reader_column_width)
 
 	if _camera != null:
-		_camera.fov = _user_settings.fov_deg
+		_apply_camera_zoom_fov()
 
 	if DisplayServer.get_name() != "headless":
 		var vp: Viewport = get_viewport()
@@ -2497,6 +2786,10 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			_activate_postit_pad(pad_color)
 			return
 
+	if _pick_lamp_at(screen_pos):
+		toggle_lamp(true)
+		return
+
 	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
 		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
 		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
@@ -2525,6 +2818,10 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			if not rec_source_id.is_empty():
 				_open_source_on_desk(rec_source_id, -1, false)
 				return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
+		toggle_lectern()
+		return
 
 	if _pick_desk_at(screen_pos):
 		if _book_anim_state.state == BookAnimationState.State.CARRYING:
@@ -2717,6 +3014,7 @@ func _begin_deposit_carried_book() -> void:
 		return
 
 	_clear_hand_postit_tabs()
+	_sync_desk_book_mount(false)
 	var start_global: Transform3D = (
 		_hand_book_mesh_node.global_transform
 		if _hand_book_mesh_node != null
@@ -2921,6 +3219,9 @@ func _open_current_book_in_reader_2d() -> void:
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
+	_hold_zoom_key_active = false
+	_hold_zoom_rmb_active = false
+	_cancel_postit_pad_drag(true)
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_open_shelf_id = _carried_projection.shelf_id
@@ -3014,6 +3315,9 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
+	_hold_zoom_key_active = false
+	_hold_zoom_rmb_active = false
+	_cancel_postit_pad_drag(true)
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	if _audio_player != null:
@@ -3233,6 +3537,357 @@ func _rebuild_active_view_after_mutation() -> ShelfProjection:
 	return null
 
 
+func _get_desk_book_flat_transform() -> Transform3D:
+	return Transform3D(
+		Basis(Vector3.UP, deg_to_rad(DESK_BOOK_FLAT_YAW_DEG)),
+		DESK_BOOK_FLAT_POS
+	)
+
+
+func _compute_target_desk_book_mount_transform() -> Transform3D:
+	if not _lectern_pulled:
+		return _get_desk_book_flat_transform()
+	var target_lectern_xf: Transform3D = DeskTactileMath.compute_lectern_pose(true, DESK_SURFACE_Y)
+	var page_depth: float = _desk_book_rig.get_book_page_depth() if _desk_book_rig != null else 0.34
+	return DeskTactileMath.compute_lectern_book_mount_transform(
+		target_lectern_xf,
+		LECTERN_TILT_DEG,
+		LECTERN_BOARD_HEIGHT,
+		0.018,
+		0.014,
+		LECTERN_DEPTH,
+		page_depth
+	)
+
+
+func _sync_desk_book_mount(animated: bool) -> void:
+	if _desk_book_rig == null:
+		return
+	var book_mounted: bool = (
+		_book_anim_state.state == BookAnimationState.State.DEPOSITING
+		or _book_anim_state.state == BookAnimationState.State.OPENING
+		or _book_anim_state.is_open_on_desk()
+		or _book_anim_state.state == BookAnimationState.State.READER_2D
+	)
+	if not book_mounted:
+		return
+	var target_xf: Transform3D = _compute_target_desk_book_mount_transform()
+	_desk_book_rig.set_reading_mount_transform(target_xf, animated)
+
+
+func is_lectern_pulled() -> bool:
+	return _lectern_pulled
+
+
+func set_lectern_pulled(pulled: bool, animated: bool = true, play_sound: bool = true) -> void:
+	_apply_lectern_pulled(pulled, animated, play_sound, true)
+
+
+func _apply_lectern_pulled(
+	pulled: bool,
+	animated: bool,
+	play_sound: bool,
+	persist: bool
+) -> void:
+	var changed: bool = (_lectern_pulled != pulled)
+	_lectern_pulled = pulled
+	_kill_lectern_tween()
+
+	var target_pose: Transform3D = DeskTactileMath.compute_lectern_pose(pulled, DESK_SURFACE_Y)
+	if _desk_lectern_root != null:
+		if not animated or not is_inside_tree() or DisplayServer.get_name() == "headless":
+			_desk_lectern_root.transform = target_pose
+		else:
+			var tween: Tween = create_tween()
+			_lectern_tween = tween
+			tween.set_parallel(true)
+			tween.set_trans(Tween.TRANS_CUBIC)
+			tween.set_ease(Tween.EASE_IN_OUT)
+			tween.tween_property(_desk_lectern_root, "position", target_pose.origin, LECTERN_SLIDE_DURATION_SEC)
+			tween.tween_property(_desk_lectern_root, "rotation:y", target_pose.basis.get_euler().y, LECTERN_SLIDE_DURATION_SEC)
+			tween.chain().tween_callback(_on_lectern_tween_finished)
+
+	_sync_desk_book_mount(animated)
+	_sync_desk_page_lamp_bounce()
+	if _hud != null:
+		_hud.set_desk_lectern_active(pulled)
+	if pulled:
+		_revalidate_postit_pad_positions(persist)
+	if persist and _reading_state != null:
+		_reading_state.set_desk_lectern_pulled(pulled)
+	if play_sound and changed and _audio_player != null:
+		_audio_player.play_lectern_slide_3d(target_pose.origin, pulled)
+
+
+func _kill_lectern_tween() -> void:
+	if _lectern_tween != null and _lectern_tween.is_valid():
+		_lectern_tween.kill()
+	_lectern_tween = null
+
+
+func _on_lectern_tween_finished() -> void:
+	_lectern_tween = null
+	if _desk_lectern_root != null:
+		_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+
+
+func toggle_lectern() -> void:
+	set_lectern_pulled(not _lectern_pulled, true, true)
+
+
+func _restore_desk_tactile_state() -> void:
+	if _reading_state == null:
+		return
+	var saved_pulled: bool = _reading_state.is_desk_lectern_pulled()
+	if saved_pulled != _lectern_pulled:
+		_apply_lectern_pulled(saved_pulled, false, false, false)
+	var saved_positions: Dictionary = _reading_state.get_desk_postit_positions()
+	for color_var: Variant in saved_positions.keys():
+		var color_key: String = str(color_var)
+		var pos_var: Variant = saved_positions[color_var]
+		if pos_var is Vector2:
+			_apply_postit_pad_position_internal(color_key, pos_var as Vector2, false)
+
+
+func _pick_lamp_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
+	var lx: float = LAMP_POS_XZ.x
+	var lz: float = LAMP_POS_XZ.y
+	var y0: float = DESK_SURFACE_Y
+	var boxes: Array[Dictionary] = [
+		{"min": Vector3(lx - 0.14, y0, lz - 0.14), "max": Vector3(lx + 0.14, y0 + 0.06, lz + 0.14)},
+		{"min": Vector3(lx - 0.04, y0 + 0.04, lz - 0.04), "max": Vector3(lx + 0.04, y0 + 0.49, lz + 0.04)},
+		{"min": Vector3(lx - 0.20, y0 + 0.42, lz - 0.20), "max": Vector3(lx + 0.20, y0 + 0.62, lz + 0.20)},
+	]
+	for entry: Dictionary in boxes:
+		var t: float = ShelfPicking.intersect_ray_aabb(
+			ray_origin,
+			ray_dir,
+			entry["min"] as Vector3,
+			entry["max"] as Vector3,
+			RAYCAST_MAX_DISTANCE
+		)
+		if t >= 0.0:
+			return true
+	return false
+
+
+func _pick_lamp_at(screen_pos: Vector2) -> bool:
+	if _camera == null:
+		return false
+	return _pick_lamp_world(
+		_camera.project_ray_origin(screen_pos),
+		_camera.project_ray_normal(screen_pos)
+	)
+
+
+func _pick_lectern_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
+	if _desk_lectern_root == null:
+		return false
+	var world_xf: Transform3D = _desk_lectern_root.global_transform if _desk_lectern_root.is_inside_tree() else _desk_lectern_root.transform
+	var inv_xf: Transform3D = world_xf.affine_inverse()
+	var local_origin: Vector3 = inv_xf * ray_origin
+	var local_dir_raw: Vector3 = inv_xf.basis * ray_dir
+	var local_len: float = local_dir_raw.length()
+	if local_len <= ShelfPicking.EPSILON:
+		return false
+	var local_dir: Vector3 = local_dir_raw / local_len
+	var local_max: float = RAYCAST_MAX_DISTANCE * local_len
+
+	# Base retangular apoiada sobre a mesa
+	var base_min: Vector3 = Vector3(-LECTERN_WIDTH * 0.5, 0.0, -LECTERN_DEPTH * 0.5)
+	var base_max: Vector3 = Vector3(LECTERN_WIDTH * 0.5, 0.032, LECTERN_DEPTH * 0.5)
+	if ShelfPicking.intersect_ray_aabb(local_origin, local_dir, base_min, base_max, local_max) >= 0.0:
+		return true
+
+	# Placa inclinada (OBB)
+	var board_basis: Basis = Basis(Vector3.RIGHT, deg_to_rad(LECTERN_TILT_DEG))
+	var pivot: Vector3 = Vector3(0.0, 0.018, LECTERN_DEPTH * 0.5 - 0.022)
+	var board_center: Vector3 = pivot + board_basis * Vector3(0.0, 0.012, -LECTERN_BOARD_HEIGHT * 0.5)
+	var board_half: Vector3 = Vector3(LECTERN_WIDTH * 0.5, 0.022, LECTERN_BOARD_HEIGHT * 0.5)
+	if ShelfPicking.intersect_ray_obb(local_origin, local_dir, board_center, board_basis, board_half, local_max) >= 0.0:
+		return true
+	return false
+
+
+func _pick_lectern_at(screen_pos: Vector2) -> bool:
+	if _camera == null:
+		return false
+	return _pick_lectern_world(
+		_camera.project_ray_origin(screen_pos),
+		_camera.project_ray_normal(screen_pos)
+	)
+
+
+func _build_pad_keepout_zones(exclude_color: String) -> Dictionary:
+	var circles: Array[Dictionary] = [
+		{"center": LAMP_POS_XZ, "radius": 0.165},
+	]
+	for key_var: Variant in _postit_pads.keys():
+		var other_color: String = str(key_var)
+		if other_color == exclude_color:
+			continue
+		var other_pad: StaticBody3D = _postit_pads[key_var] as StaticBody3D
+		if other_pad != null and is_instance_valid(other_pad):
+			circles.append({
+				"center": Vector2(other_pad.position.x, other_pad.position.z),
+				"radius": POSTIT_PAD_RADIUS + 0.008,
+			})
+
+	var rects: Array[Rect2] = [
+		# Pilha de recentes (-0.66, -0.04)
+		Rect2(Vector2(-0.66 - 0.15, -0.04 - 0.18), Vector2(0.30, 0.36)),
+		# Zona do livro aberto / leitura na mesa
+		Rect2(Vector2(DESK_BOOK_FLAT_POS.x - 0.34, DESK_BOOK_FLAT_POS.z - 0.22), Vector2(0.68, 0.44)),
+	]
+	var lectern_xz: Vector2 = DeskTactileMath.LECTERN_PULLED_XZ if _lectern_pulled else DeskTactileMath.LECTERN_REST_XZ
+	rects.append(Rect2(
+		Vector2(lectern_xz.x - LECTERN_WIDTH * 0.52, lectern_xz.y - LECTERN_DEPTH * 0.52),
+		Vector2(LECTERN_WIDTH * 1.04, LECTERN_DEPTH * 1.04)
+	))
+	return {"circles": circles, "rects": rects}
+
+
+func get_postit_pad_positions() -> Dictionary:
+	var out: Dictionary = {}
+	for key_var: Variant in _postit_pads.keys():
+		var pad: StaticBody3D = _postit_pads[key_var] as StaticBody3D
+		if pad != null and is_instance_valid(pad):
+			out[str(key_var)] = Vector2(pad.position.x, pad.position.z)
+	return out
+
+
+func set_postit_pad_position(color: String, local_xz: Vector2) -> bool:
+	return _apply_postit_pad_position_internal(color, local_xz, true)
+
+
+func _apply_postit_pad_position_internal(color: String, local_xz: Vector2, persist: bool) -> bool:
+	var clean_color: String = color.strip_edges().to_lower()
+	var pad_variant: Variant = _postit_pads.get(clean_color, null)
+	if not (pad_variant is StaticBody3D) or not is_instance_valid(pad_variant):
+		return false
+	var pad: StaticBody3D = pad_variant as StaticBody3D
+	var keepout: Dictionary = _build_pad_keepout_zones(clean_color)
+	var circles: Array[Dictionary] = keepout["circles"] as Array[Dictionary]
+	var rects: Array[Rect2] = keepout["rects"] as Array[Rect2]
+	var resolved_xz: Vector2 = DeskTactileMath.clamp_and_resolve_pad_xz(
+		local_xz,
+		DESK_TOP_MIN_XZ,
+		DESK_TOP_MAX_XZ,
+		POSTIT_PAD_RADIUS,
+		circles,
+		rects
+	)
+	pad.position.x = resolved_xz.x
+	pad.position.z = resolved_xz.y
+	var shadow_var: Variant = _postit_pad_shadows.get(clean_color, null)
+	if shadow_var is MeshInstance3D and is_instance_valid(shadow_var):
+		var shadow_node: MeshInstance3D = shadow_var as MeshInstance3D
+		shadow_node.position.x = resolved_xz.x
+		shadow_node.position.z = resolved_xz.y
+	if persist and _reading_state != null:
+		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
+	return true
+
+
+func _revalidate_postit_pad_positions(persist: bool) -> void:
+	var any_changed: bool = false
+	var current_positions: Dictionary = get_postit_pad_positions()
+	for key_var: Variant in current_positions.keys():
+		var color_key: String = str(key_var)
+		var old_xz: Vector2 = current_positions[key_var] as Vector2
+		_apply_postit_pad_position_internal(color_key, old_xz, false)
+		var pad: StaticBody3D = _postit_pads.get(color_key, null) as StaticBody3D
+		if pad != null and Vector2(pad.position.x, pad.position.z).distance_to(old_xz) > 0.0005:
+			any_changed = true
+	if persist and any_changed and _reading_state != null:
+		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
+
+
+func _update_postit_pad_hold_drag(delta: float) -> void:
+	if _pending_postit_color.is_empty() or not _dragging_postit_color.is_empty():
+		return
+	if not _left_pressing or _is_modal_open() or _mouse_captured:
+		_pending_postit_color = ""
+		_pending_postit_hold_sec = 0.0
+		return
+	_pending_postit_hold_sec += maxf(delta, 0.0)
+	if _pending_postit_hold_sec >= POSTIT_PAD_DRAG_HOLD_SEC:
+		_begin_postit_pad_drag(_pending_postit_color, _dragging_postit_pointer_pos)
+
+
+func _begin_postit_pad_drag(color: String, screen_pos: Vector2) -> void:
+	var pad_variant: Variant = _postit_pads.get(color, null)
+	if not (pad_variant is StaticBody3D) or not is_instance_valid(pad_variant):
+		_pending_postit_color = ""
+		_pending_postit_hold_sec = 0.0
+		return
+	_clear_hover_highlight(false)
+	_pending_postit_color = ""
+	_pending_postit_hold_sec = 0.0
+	_dragging_postit_color = color
+	_dragging_postit_pointer_pos = screen_pos
+	var pad: StaticBody3D = pad_variant as StaticBody3D
+	var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+	var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
+	pad.position.y = base_y + POSTIT_PAD_DRAG_LIFT_Y
+	pad.rotation = Vector3(POSTIT_PAD_DRAG_TILT_RAD, base_yaw, 0.0)
+	if _hud != null:
+		var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
+		_hud.set_interaction_hint("Movendo bloquinho %s · solte para apoiar" % color_name)
+	_update_postit_pad_drag(screen_pos)
+
+
+func _update_postit_pad_drag(screen_pos: Vector2) -> void:
+	if _dragging_postit_color.is_empty() or _camera == null:
+		return
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var hit: Dictionary = DeskTactileMath.intersect_ray_horizontal_plane(ray_origin, ray_dir, DESK_SURFACE_Y)
+	if not bool(hit.get("hit", false)):
+		return
+	var point: Vector3 = hit["point"] as Vector3
+	_apply_postit_pad_position_internal(_dragging_postit_color, Vector2(point.x, point.z), false)
+
+
+func _finish_postit_pad_drag() -> void:
+	var color: String = _dragging_postit_color
+	if color.is_empty():
+		return
+	_dragging_postit_color = ""
+	var pad_variant: Variant = _postit_pads.get(color, null)
+	if pad_variant is StaticBody3D and is_instance_valid(pad_variant):
+		var pad: StaticBody3D = pad_variant as StaticBody3D
+		var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
+		pad.position.y = base_y
+		pad.rotation = Vector3(0.0, base_yaw, 0.0)
+	if _reading_state != null:
+		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
+	if _audio_player != null:
+		_audio_player.play_postit_foley("place")
+	if _hud != null:
+		_hud.set_interaction_hint("")
+	_restore_idle_status()
+
+
+func _cancel_postit_pad_drag(persist: bool) -> void:
+	_pending_postit_color = ""
+	_pending_postit_hold_sec = 0.0
+	if _dragging_postit_color.is_empty():
+		return
+	var color: String = _dragging_postit_color
+	_dragging_postit_color = ""
+	var pad_variant: Variant = _postit_pads.get(color, null)
+	if pad_variant is StaticBody3D and is_instance_valid(pad_variant):
+		var pad: StaticBody3D = pad_variant as StaticBody3D
+		var base_y: float = float(pad.get_meta("base_y", pad.position.y))
+		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
+		pad.position.y = base_y
+		pad.rotation = Vector3(0.0, base_yaw, 0.0)
+	if persist and _reading_state != null:
+		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
+
+
 func _pick_desk_at(screen_pos: Vector2) -> bool:
 	if _camera == null:
 		return false
@@ -3289,11 +3944,11 @@ func _update_postit_pad_hover(screen_pos: Vector2) -> bool:
 	_set_postit_pad_lifted(color, true)
 	if _hud != null:
 		var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
-		var detail: String = "Post-it %s — clique com um livro na mesa para anotar" % color_name
+		var detail: String = "Post-it %s — clique com um livro na mesa para anotar · arraste para mover" % color_name
 		if _book_anim_state.is_open_on_desk():
-			detail = "Post-it %s — clique para anotar na página atual" % color_name
+			detail = "Post-it %s — clique para anotar na página atual · arraste para mover" % color_name
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
-		_hud.set_interaction_hint("Clique: post-it %s" % color_name)
+		_hud.set_interaction_hint("Clique: anotar · Arraste: mover bloquinho")
 	return true
 
 
@@ -3556,6 +4211,14 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if _update_postit_pad_hover(screen_pos):
 		return
 
+	if _pick_lamp_at(screen_pos):
+		if not _hovered_lamp:
+			_clear_hover_highlight(false)
+			_hovered_lamp = true
+		if _hud != null:
+			_hud.set_interaction_hint("Clique / L: apagar abajur" if _lamp_on else "Clique / L: acender abajur")
+		return
+
 	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
 		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
 		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
@@ -3586,6 +4249,14 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			if _hud != null:
 				_hud.set_interaction_hint("Clique: reabrir livro recente")
 			return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
+		if not _hovered_lectern:
+			_clear_hover_highlight(false)
+			_hovered_lectern = true
+		if _hud != null:
+			_hud.set_interaction_hint("Clique / T: recuar atril" if _lectern_pulled else "Clique / T: puxar atril de leitura")
+		return
 
 	var desk_interactive: bool = (
 		_book_anim_state.state == BookAnimationState.State.CARRYING
@@ -3657,6 +4328,9 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	if _hovered_desk:
 		_hovered_desk = false
 		_set_desk_top_highlight(false)
+
+	_hovered_lamp = false
+	_hovered_lectern = false
 
 	if not _hovered_postit_color.is_empty():
 		_set_postit_pad_lifted(_hovered_postit_color, false)
@@ -3833,7 +4507,10 @@ func _start_live_page_base_paper_prewarm() -> void:
 func _live_page_paper_worker_task(job: Dictionary) -> void:
 	if _is_live_page_shutdown():
 		return
-	var paper_img: Image = ProceduralPageComposer.build_paper_base_image()
+	var paper_img: Image = ProceduralPageComposer.build_paper_base_image(
+		LIVE_PAGE_TEX_WIDTH,
+		LIVE_PAGE_TEX_HEIGHT
+	)
 	if _is_live_page_shutdown():
 		return
 	job["image"] = paper_img
@@ -3857,7 +4534,10 @@ func _try_collect_live_page_base_paper() -> void:
 func _get_live_page_base_paper() -> Image:
 	_try_collect_live_page_base_paper()
 	if _live_page_base_paper == null or _live_page_base_paper.is_empty():
-		_live_page_base_paper = ProceduralPageComposer.build_paper_base_image()
+		_live_page_base_paper = ProceduralPageComposer.build_paper_base_image(
+			LIVE_PAGE_TEX_WIDTH,
+			LIVE_PAGE_TEX_HEIGHT
+		)
 	return _live_page_base_paper
 
 
@@ -4282,7 +4962,9 @@ func _live_page_worker_task(job: Dictionary) -> void:
 			str(job.get("book_title", "")),
 			str(job.get("subtitle", "")),
 			int(job.get("total_pages", 0)),
-			base_paper
+			base_paper,
+			LIVE_PAGE_TEX_WIDTH,
+			LIVE_PAGE_TEX_HEIGHT
 		)
 	else:
 		var page_title: String = str(job.get("page_title", ""))
@@ -4320,7 +5002,13 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				str(job.get("source_description", ""))
 			)
 			var worker_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
-			var res: MediaLoadResult = worker_loader.load_item(worker_source, locator, false, true)
+			var res: MediaLoadResult = worker_loader.load_item(
+				worker_source,
+				locator,
+				false,
+				true,
+				LIVE_PAGE_MEDIA_MAX_SIDE
+			)
 			if res != null:
 				media_ok = res.ok
 				media_kind = res.kind
@@ -4339,7 +5027,9 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				page_title,
 				page_label,
 				side,
-				base_paper
+				base_paper,
+				LIVE_PAGE_TEX_WIDTH,
+				LIVE_PAGE_TEX_HEIGHT
 			)
 		elif media_ok and media_kind == "text":
 			var body_slice: String = media_text
@@ -4351,7 +5041,9 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				page_label,
 				side,
 				tags,
-				base_paper
+				base_paper,
+				LIVE_PAGE_TEX_WIDTH,
+				LIVE_PAGE_TEX_HEIGHT
 			)
 		else:
 			var fallback_body: String = fallback_body_base
@@ -4365,7 +5057,9 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				page_label,
 				side,
 				tags,
-				base_paper
+				base_paper,
+				LIVE_PAGE_TEX_WIDTH,
+				LIVE_PAGE_TEX_HEIGHT
 			)
 
 	if _is_live_page_job_cancelled(job_gen):
@@ -4440,7 +5134,8 @@ func _poll_live_page_jobs() -> void:
 			continue
 		var mat: StandardMaterial3D = _material_factory.create_live_page_material(
 			img_var as Image,
-			MATERIAL_TEX_SIZE
+			MATERIAL_TEX_SIZE,
+			ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
 		)
 		if mat != null:
 			_put_cached_live_page_material(cache_key, mat)
@@ -4573,6 +5268,7 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 		_desk_book_rig.set_live_page_materials(left_mat, right_mat)
 		_live_page_applied_left_key = left_applied_key
 		_live_page_applied_right_key = right_applied_key
+	_sync_desk_page_lamp_bounce()
 
 	return left_ready and right_ready
 

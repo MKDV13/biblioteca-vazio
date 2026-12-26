@@ -75,7 +75,7 @@ func _add_shortcut_section(parent: HBoxContainer, heading: String, rows: Array[A
 
 		var key_lbl: Label = Label.new()
 		key_lbl.text = str(row_data[0])
-		key_lbl.custom_minimum_size = Vector2(96.0, 0.0)
+		key_lbl.custom_minimum_size = Vector2(118.0, 0.0)
 		key_lbl.add_theme_font_size_override("font_size", 12)
 		key_lbl.add_theme_color_override("font_color", Color(1.0, 0.89, 0.64, 1.0))
 		line.add_child(key_lbl)
@@ -103,7 +103,7 @@ func _build_ui() -> void:
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "HelpMainPanel"
-	main_panel.custom_minimum_size = Vector2(820.0, 460.0)
+	main_panel.custom_minimum_size = Vector2(880.0, 500.0)
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.120, 0.100, 0.084, 0.98)
 	panel_style.border_color = Color(0.46, 0.37, 0.27, 1.0)
@@ -147,7 +147,8 @@ func _build_ui() -> void:
 	_add_shortcut_section(columns, "Exploração 3D", [
 		["WASD", "Caminhar pelo vazio"],
 		["Tab", "Alternar modo olhar / cursor"],
-		["Botão Dir.", "Girar câmera no modo cursor"],
+		["Botão Dir.", "Girar câmera (cursor) / Zoom (andar)"],
+		["Scroll / Z", "Zoom óptico gradual ou segurar"],
 		["Clique / E", "Pegar livro, pousar ou interagir"],
 		["Q", "Erguer ou recolher estantes"],
 		["R", "Voltar rapidamente à mesa"],
@@ -158,6 +159,9 @@ func _build_ui() -> void:
 	])
 
 	_add_shortcut_section(columns, "Mesa de Leitura", [
+		["L", "Acender / apagar abajur"],
+		["T", "Puxar / recuar atril"],
+		["Arrastar bloquinho", "Reposicionar post-its na mesa"],
 		["Clique páginas", "Virar folha (esq. / dir.)"],
 		["Esq / Dir", "Folhear páginas no livro 3D"],
 		["Abas post-it", "Saltar direto à página marcada"],

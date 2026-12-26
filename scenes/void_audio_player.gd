@@ -43,6 +43,8 @@ var _postit_foley_streams: Dictionary = {}
 var _rumble_streams: Dictionary = {}
 var _footstep_streams: Dictionary = {}
 var _page_turn_streams: Dictionary = {}
+var _lamp_switch_streams: Dictionary = {}
+var _lectern_slide_streams: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
@@ -176,6 +178,8 @@ func _exit_tree() -> void:
 	_rumble_streams.clear()
 	_footstep_streams.clear()
 	_page_turn_streams.clear()
+	_lamp_switch_streams.clear()
+	_lectern_slide_streams.clear()
 	_click_stream = null
 	_retreat_stream = null
 	_lamp_crackle_stream = null
@@ -349,6 +353,14 @@ func play_page_turn_foley(direction: int = 1) -> void:
 	_play_sfx(get_page_turn_stream(direction), SFX_VOLUME_DB - 3.5)
 
 
+func play_lamp_switch_3d(world_pos: Vector3, turning_on: bool = true) -> void:
+	_play_sfx_3d(get_lamp_switch_stream(turning_on), world_pos, SFX_VOLUME_DB - 2.5)
+
+
+func play_lectern_slide_3d(world_pos: Vector3, pulling_forward: bool = true) -> void:
+	_play_sfx_3d(get_lectern_slide_stream(pulling_forward), world_pos, SFX_VOLUME_DB - 3.0)
+
+
 func play_postit_foley(action: String) -> void:
 	var clean_action: String = action.strip_edges().to_lower()
 	if not _postit_foley_streams.has(clean_action):
@@ -465,6 +477,20 @@ func get_page_turn_stream(direction: int = 1) -> AudioStreamWAV:
 	return _page_turn_streams[key] as AudioStreamWAV
 
 
+func get_lamp_switch_stream(turning_on: bool = true) -> AudioStreamWAV:
+	var key: String = "on" if turning_on else "off"
+	if not _lamp_switch_streams.has(key):
+		_lamp_switch_streams[key] = _finalize_oneshot_wav(_synthesize_lamp_switch_pcm(turning_on))
+	return _lamp_switch_streams[key] as AudioStreamWAV
+
+
+func get_lectern_slide_stream(pulling_forward: bool = true) -> AudioStreamWAV:
+	var key: String = "in" if pulling_forward else "out"
+	if not _lectern_slide_streams.has(key):
+		_lectern_slide_streams[key] = _finalize_oneshot_wav(_synthesize_lectern_slide_pcm(pulling_forward))
+	return _lectern_slide_streams[key] as AudioStreamWAV
+
+
 func _start_prewarm_task() -> void:
 	if _prewarm_ready or _prewarm_task_id >= 0:
 		return
@@ -525,6 +551,10 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "footstep_3", "kind": "footstep", "variant": 3},
 		{"key": "postit_attach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH},
 		{"key": "postit_detach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH},
+		{"key": "lamp_switch_on", "kind": "lamp_switch", "turning_on": true},
+		{"key": "lamp_switch_off", "kind": "lamp_switch", "turning_on": false},
+		{"key": "lectern_slide_in", "kind": "lectern_slide", "pulling_forward": true},
+		{"key": "lectern_slide_out", "kind": "lectern_slide", "pulling_forward": false},
 	]
 
 	for entry: Dictionary in jobs:
@@ -553,6 +583,10 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 			pcm = _synthesize_footstep_pcm(int(entry["variant"]))
 		elif kind == "postit":
 			pcm = _synthesize_postit_foley_pcm(str(entry["action"]))
+		elif kind == "lamp_switch":
+			pcm = _synthesize_lamp_switch_pcm(bool(entry["turning_on"]))
+		elif kind == "lectern_slide":
+			pcm = _synthesize_lectern_slide_pcm(bool(entry["pulling_forward"]))
 		buffers[key] = pcm
 
 	if _is_prewarm_cancelled(job):
@@ -605,6 +639,15 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 		var pkey: String = "postit_%s" % action
 		if not _postit_foley_streams.has(action) and buffers.has(pkey):
 			_postit_foley_streams[action] = _finalize_oneshot_wav(buffers[pkey] as PackedByteArray)
+
+	if not _lamp_switch_streams.has("on") and buffers.has("lamp_switch_on"):
+		_lamp_switch_streams["on"] = _finalize_oneshot_wav(buffers["lamp_switch_on"] as PackedByteArray)
+	if not _lamp_switch_streams.has("off") and buffers.has("lamp_switch_off"):
+		_lamp_switch_streams["off"] = _finalize_oneshot_wav(buffers["lamp_switch_off"] as PackedByteArray)
+	if not _lectern_slide_streams.has("in") and buffers.has("lectern_slide_in"):
+		_lectern_slide_streams["in"] = _finalize_oneshot_wav(buffers["lectern_slide_in"] as PackedByteArray)
+	if not _lectern_slide_streams.has("out") and buffers.has("lectern_slide_out"):
+		_lectern_slide_streams["out"] = _finalize_oneshot_wav(buffers["lectern_slide_out"] as PackedByteArray)
 
 	if _ambient_player != null and _ambient_player.stream == null and _ambient_stream != null:
 		_ambient_player.stream = _ambient_stream
@@ -1083,6 +1126,208 @@ static func _synthesize_page_turn_pcm(direction: int) -> PackedByteArray:
 		var env: float = (lobe_a + lobe_b) * smoothstep(0.0, 0.06, progress) * (1.0 - smoothstep(0.90, 1.0, progress))
 		var sample: float = band * env * sweep_mod * 0.78
 		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+
+	return pcm
+
+
+static func _synthesize_lamp_switch_pcm(turning_on: bool) -> PackedByteArray:
+	var duration_sec: float = 0.068
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7103 if turning_on else 7151
+	var f_body: float = clamp_nyquist_hz(1680.0 if turning_on else 1320.0, MIX_RATE)
+	var f_snap: float = clamp_nyquist_hz(3120.0 if turning_on else 2480.0, MIX_RATE)
+	var hp_prev: float = 0.0
+	var lp_prev: float = 0.0
+	var alpha_hp: float = compute_one_pole_alpha(950.0, MIX_RATE)
+	var alpha_lp: float = compute_one_pole_alpha(4600.0 if turning_on else 3600.0, MIX_RATE)
+	var click_b_time: float = 0.011
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) / float(MIX_RATE)
+		var noise_raw: float = rng.randf_range(-1.0, 1.0)
+		lp_prev = lerpf(lp_prev, noise_raw, alpha_lp)
+		hp_prev = lerpf(hp_prev, lp_prev, alpha_hp)
+		var snap_noise: float = lp_prev - hp_prev
+
+		# Primeiro estalo: pressão na mola de latão/baquelite
+		var env_a: float = exp(-t * 240.0)
+		var pulse_a: float = (sin(TAU * f_body * t) * 0.44 + snap_noise * 0.56) * env_a * 0.72
+
+		# Segundo estalo: trava mecânica (~11 ms depois)
+		var pulse_b: float = 0.0
+		if t >= click_b_time:
+			var tb: float = t - click_b_time
+			var env_b: float = exp(-tb * 210.0)
+			pulse_b = (sin(TAU * f_snap * tb) * 0.36 + sin(TAU * (f_body * 0.62) * tb) * 0.28 + snap_noise * 0.48) * env_b
+
+		var sample: float = clampf((pulse_a + pulse_b) * 0.78, -0.92, 0.92)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+
+	return pcm
+
+
+static func _compute_biquad_bp_coeffs(center_hz: float, q: float, sample_rate: int = MIX_RATE) -> PackedFloat32Array:
+	var safe_rate: float = float(maxi(sample_rate, 1000))
+	var safe_hz: float = clamp_nyquist_hz(center_hz, int(safe_rate))
+	var safe_q: float = maxf(q, 0.25)
+	var w0: float = TAU * safe_hz / safe_rate
+	var sin_w0: float = sin(w0)
+	var cos_w0: float = cos(w0)
+	var alpha: float = sin_w0 / (2.0 * safe_q)
+	var a0: float = 1.0 + alpha
+	var coeffs: PackedFloat32Array = PackedFloat32Array()
+	coeffs.resize(5)
+	# Ganho de pico unitário: b0, b1(=0), b2(=-b0), a1, a2
+	coeffs[0] = alpha / a0
+	coeffs[1] = 0.0
+	coeffs[2] = -alpha / a0
+	coeffs[3] = (-2.0 * cos_w0) / a0
+	coeffs[4] = (1.0 - alpha) / a0
+	return coeffs
+
+
+static func _synthesize_lectern_slide_pcm(pulling_forward: bool) -> PackedByteArray:
+	var duration_sec: float = 0.28 if pulling_forward else 0.24
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7309 if pulling_forward else 7349
+
+	# 1. Breakaway inicial (0..22 ms): descolamento da fricção estática
+	var bp_break: PackedFloat32Array = _compute_biquad_bp_coeffs(480.0 if pulling_forward else 540.0, 2.4, MIX_RATE)
+	var br_x1: float = 0.0
+	var br_x2: float = 0.0
+	var br_y1: float = 0.0
+	var br_y2: float = 0.0
+
+	# 2. Ressonadores paralelos para o corpo stick-slip madeira-sobre-madeira
+	var bp_body: PackedFloat32Array = _compute_biquad_bp_coeffs(195.0 if pulling_forward else 220.0, 3.5, MIX_RATE)
+	var bd_x1: float = 0.0
+	var bd_x2: float = 0.0
+	var bd_y1: float = 0.0
+	var bd_y2: float = 0.0
+
+	var bp_scrape: PackedFloat32Array = _compute_biquad_bp_coeffs(860.0 if pulling_forward else 980.0, 1.8, MIX_RATE)
+	var sc_x1: float = 0.0
+	var sc_x2: float = 0.0
+	var sc_y1: float = 0.0
+	var sc_y2: float = 0.0
+
+	var bp_grain: PackedFloat32Array = _compute_biquad_bp_coeffs(2100.0, 2.6, MIX_RATE)
+	var gr_x1: float = 0.0
+	var gr_x2: float = 0.0
+	var gr_y1: float = 0.0
+	var gr_y2: float = 0.0
+
+	# 3. Pulso grave filtrado para o assento final (últimos 45 ms)
+	var bp_thump: PackedFloat32Array = _compute_biquad_bp_coeffs(260.0, 2.2, MIX_RATE)
+	var th_x1: float = 0.0
+	var th_x2: float = 0.0
+	var th_y1: float = 0.0
+	var th_y2: float = 0.0
+	var settle_phase: float = 0.0
+	var settle_f0: float = clamp_nyquist_hz(142.0 if pulling_forward else 156.0, MIX_RATE)
+
+	var slide_start: float = 0.015
+	var slide_end: float = maxf(duration_sec - 0.035, slide_start + 0.05)
+	var slide_span: float = slide_end - slide_start
+	var settle_start: float = maxf(duration_sec - 0.045, 0.0)
+
+	var slip_env: float = 0.0
+	var slip_decay: float = exp(-inv_rate / 0.0045)
+	var slip_countdown: float = 0.002
+	var peak: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) * inv_rate
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var out_s: float = 0.0
+
+		# Breakaway seco inicial
+		if t <= 0.022:
+			var br_env: float = smoothstep(0.0, 0.0015, t) * exp(-t / 0.0055)
+			var br_in: float = white * br_env
+			var br_y: float = bp_break[0] * br_in + bp_break[2] * br_x2 - bp_break[3] * br_y1 - bp_break[4] * br_y2
+			br_x2 = br_x1
+			br_x1 = br_in
+			br_y2 = br_y1
+			br_y1 = br_y
+			out_s += br_y * 0.68
+
+		# Corpo granular stick-slip
+		var vel: float = 0.0
+		if t >= slide_start and t <= slide_end:
+			var u: float = clampf((t - slide_start) / slide_span, 0.0, 1.0)
+			vel = clampf(pow(u, 0.65) * pow(1.0 - u, 1.35) / 0.284, 0.0, 1.0)
+
+		slip_countdown -= inv_rate
+		if vel > 0.02 and slip_countdown <= 0.0:
+			var rate_hz: float = lerpf(35.0, 95.0, vel)
+			slip_countdown = rng.randf_range(0.60, 1.45) / rate_hz
+			slip_env = maxf(slip_env, rng.randf_range(0.55, 1.0))
+		slip_env *= slip_decay
+
+		var exc: float = white * (slip_env * 0.86 + 0.14 * vel) * (0.25 + 0.75 * vel) if vel > 0.001 else 0.0
+
+		var bd_y: float = bp_body[0] * exc + bp_body[2] * bd_x2 - bp_body[3] * bd_y1 - bp_body[4] * bd_y2
+		bd_x2 = bd_x1
+		bd_x1 = exc
+		bd_y2 = bd_y1
+		bd_y1 = bd_y
+
+		var sc_y: float = bp_scrape[0] * exc + bp_scrape[2] * sc_x2 - bp_scrape[3] * sc_y1 - bp_scrape[4] * sc_y2
+		sc_x2 = sc_x1
+		sc_x1 = exc
+		sc_y2 = sc_y1
+		sc_y1 = sc_y
+
+		var gr_y: float = bp_grain[0] * exc + bp_grain[2] * gr_x2 - bp_grain[3] * gr_y1 - bp_grain[4] * gr_y2
+		gr_x2 = gr_x1
+		gr_x1 = exc
+		gr_y2 = gr_y1
+		gr_y1 = gr_y
+
+		out_s += bd_y * 1.15 + sc_y * 0.62 + gr_y * 0.11
+
+		# Batidinha abafada de assento final
+		if t >= settle_start:
+			var ts: float = t - settle_start
+			var th_env: float = smoothstep(0.0, 0.002, ts) * exp(-ts / 0.011)
+			var th_in: float = white * th_env
+			var th_y: float = bp_thump[0] * th_in + bp_thump[2] * th_x2 - bp_thump[3] * th_y1 - bp_thump[4] * th_y2
+			th_x2 = th_x1
+			th_x1 = th_in
+			th_y2 = th_y1
+			th_y1 = th_y
+			var pitch_drop: float = lerpf(1.0, 0.78, clampf(ts / 0.045, 0.0, 1.0))
+			settle_phase += TAU * clamp_nyquist_hz(settle_f0 * pitch_drop, MIX_RATE) * inv_rate
+			out_s += (sin(settle_phase) * 0.36 + th_y * 0.55) * th_env
+
+		if is_nan(out_s) or is_inf(out_s):
+			out_s = 0.0
+		samples[idx] = out_s
+		peak = maxf(peak, absf(out_s))
+
+	# Fade-in/fade-out de 4 ms e normalização segura (pico ~0.72)
+	var fade_samples: int = maxi(int(round(0.004 * float(MIX_RATE))), 1)
+	var norm_gain: float = (0.72 / peak) if peak > 0.0001 else 0.0
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+	for idx: int in range(sample_count):
+		var env_edge: float = 1.0
+		if idx < fade_samples:
+			env_edge = float(idx) / float(fade_samples)
+		elif idx >= sample_count - fade_samples:
+			env_edge = float(sample_count - 1 - idx) / float(fade_samples)
+		var final_s: float = clampf(samples[idx] * norm_gain * env_edge, -0.95, 0.95)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(final_s))
 
 	return pcm
 

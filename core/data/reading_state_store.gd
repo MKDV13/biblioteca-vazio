@@ -5,6 +5,8 @@ const SCHEMA_VERSION: String = "1.0.0"
 const DEFAULT_PATH: String = "user://reading_state.json"
 
 var _entries: Dictionary = {}
+var _desk_postit_positions: Dictionary = {}
+var _desk_lectern_pulled: bool = false
 var _dirty: bool = false
 
 
@@ -38,9 +40,20 @@ func save_to_path(path: String = DEFAULT_PATH) -> int:
 	if clean_path.is_empty():
 		return ERR_INVALID_PARAMETER
 
+	var serialized_positions: Dictionary = {}
+	for color_var: Variant in _desk_postit_positions.keys():
+		var color_key: String = str(color_var)
+		var pos_var: Variant = _desk_postit_positions[color_var]
+		if pos_var is Vector2:
+			var pos: Vector2 = pos_var as Vector2
+			if not (is_nan(pos.x) or is_inf(pos.x) or is_nan(pos.y) or is_inf(pos.y)):
+				serialized_positions[color_key] = {"x": pos.x, "z": pos.y}
+
 	var payload: Dictionary = {
 		"schema_version": SCHEMA_VERSION,
 		"entries": _entries.duplicate(true),
+		"desk_postit_positions": serialized_positions,
+		"desk_lectern_pulled": _desk_lectern_pulled,
 	}
 	var serialized: String = JSON.stringify(payload, "  ")
 	var write_err: int = CatalogRepository.write_text_file_atomic(clean_path, serialized, true)
@@ -213,6 +226,38 @@ func remove_source(source_id: String) -> void:
 		_dirty = true
 
 
+func set_desk_postit_positions(positions: Dictionary) -> void:
+	var sanitized: Dictionary = _sanitize_desk_postit_positions(positions)
+	var changed: bool = sanitized.size() != _desk_postit_positions.size()
+	if not changed:
+		for key_var: Variant in sanitized.keys():
+			if not _desk_postit_positions.has(key_var):
+				changed = true
+				break
+			var next_pos: Vector2 = sanitized[key_var] as Vector2
+			var prev_pos: Vector2 = _desk_postit_positions[key_var] as Vector2
+			if not next_pos.is_equal_approx(prev_pos):
+				changed = true
+				break
+	if changed:
+		_desk_postit_positions = sanitized
+		_dirty = true
+
+
+func get_desk_postit_positions() -> Dictionary:
+	return _desk_postit_positions.duplicate(true)
+
+
+func set_desk_lectern_pulled(pulled: bool) -> void:
+	if _desk_lectern_pulled != pulled:
+		_desk_lectern_pulled = pulled
+		_dirty = true
+
+
+func is_desk_lectern_pulled() -> bool:
+	return _desk_lectern_pulled
+
+
 func mark_dirty() -> void:
 	_dirty = true
 
@@ -223,6 +268,8 @@ func is_dirty() -> bool:
 
 func clear() -> void:
 	_entries.clear()
+	_desk_postit_positions.clear()
+	_desk_lectern_pulled = false
 	_dirty = true
 
 
@@ -273,8 +320,37 @@ func _load_single_file(path: String) -> int:
 		}
 
 	_entries = sanitized_entries
+	var raw_positions_var: Variant = root.get("desk_postit_positions", null)
+	if raw_positions_var is Dictionary:
+		_desk_postit_positions = _sanitize_desk_postit_positions(raw_positions_var as Dictionary)
+	else:
+		_desk_postit_positions = {}
+	var raw_lectern_var: Variant = root.get("desk_lectern_pulled", false)
+	_desk_lectern_pulled = bool(raw_lectern_var) if raw_lectern_var is bool else false
 	_dirty = false
 	return OK
+
+
+static func _sanitize_desk_postit_positions(raw_positions: Dictionary) -> Dictionary:
+	var sanitized: Dictionary = {}
+	for key_var: Variant in raw_positions.keys():
+		var color_key: String = str(key_var).strip_edges().to_lower()
+		if not PostitQuery.VALID_COLORS.has(color_key):
+			continue
+		var val: Variant = raw_positions[key_var]
+		if val is Vector2:
+			var vec: Vector2 = val as Vector2
+			if not (is_nan(vec.x) or is_inf(vec.x) or is_nan(vec.y) or is_inf(vec.y)):
+				sanitized[color_key] = vec
+		elif val is Dictionary:
+			var dict_val: Dictionary = val as Dictionary
+			if not dict_val.has("x") or not dict_val.has("z"):
+				continue
+			var x_val: float = _read_float(dict_val.get("x", 0.0))
+			var z_val: float = _read_float(dict_val.get("z", 0.0))
+			if not (is_nan(x_val) or is_inf(x_val) or is_nan(z_val) or is_inf(z_val)):
+				sanitized[color_key] = Vector2(x_val, z_val)
+	return sanitized
 
 
 static func _clamp_page_index(page_index: int, total_items: int) -> int:

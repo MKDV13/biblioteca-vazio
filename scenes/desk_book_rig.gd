@@ -20,7 +20,10 @@ const SETTLE_DURATION_SEC: float = 0.08
 const OPEN_COVER_DURATION_SEC: float = 0.26
 const CLOSE_COVER_DURATION_SEC: float = 0.18
 const PAGE_TURN_DURATION_SEC: float = 0.18
+const MOUNT_TRANSITION_DURATION_SEC: float = 0.24
 const MATERIAL_TEX_SIZE: int = 256
+const PAGE_LAMP_BOUNCE_COLOR: Color = Color(1.0, 0.93, 0.80, 1.0)
+const MAX_PAGE_LAMP_BOUNCE: float = 0.85
 
 # Folha frontal estende-se em -X: rotação negativa em Z faz o arco passar por cima (+Y).
 const COVER_OPEN_RAD: float = 0.0
@@ -74,6 +77,7 @@ var _open_page_material: StandardMaterial3D = null
 var _page_edges_material: StandardMaterial3D = null
 var _left_live_page_material: StandardMaterial3D = null
 var _right_live_page_material: StandardMaterial3D = null
+var _page_lamp_bounce: float = 0.0
 var _turning_leaf_material: ShaderMaterial = null
 var _ribbon_material: StandardMaterial3D = null
 var _shadow_material: ShaderMaterial = null
@@ -98,6 +102,11 @@ var _transit_tween: Tween = null
 var _cover_tween: Tween = null
 var _settle_tween: Tween = null
 var _page_tween: Tween = null
+var _mount_tween: Tween = null
+var _mount_start_xform: Transform3D = Transform3D.IDENTITY
+var _mount_end_xform: Transform3D = Transform3D.IDENTITY
+var _rest_mount_transform: Transform3D = Transform3D.IDENTITY
+var _has_rest_mount_transform: bool = false
 
 var _postit_projection: Dictionary = {}
 var _postit_roots: Array[Node3D] = []
@@ -105,6 +114,9 @@ var _postit_tab_pick_entries: Array[Dictionary] = []
 
 
 func _ready() -> void:
+	if not _has_rest_mount_transform:
+		_rest_mount_transform = transform
+		_has_rest_mount_transform = true
 	if _material_factory == null:
 		_material_factory = _get_fallback_material_factory()
 	if _book_root == null:
@@ -246,11 +258,59 @@ func set_live_page_images(left_image: Image, right_image: Image) -> void:
 		_material_factory = _get_fallback_material_factory()
 	var left_mat: StandardMaterial3D = null
 	if left_image != null and not left_image.is_empty():
-		left_mat = _material_factory.create_live_page_material(left_image, MATERIAL_TEX_SIZE)
+		left_mat = _material_factory.create_live_page_material(
+			left_image,
+			MATERIAL_TEX_SIZE,
+			ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+		)
 	var right_mat: StandardMaterial3D = null
 	if right_image != null and not right_image.is_empty():
-		right_mat = _material_factory.create_live_page_material(right_image, MATERIAL_TEX_SIZE)
+		right_mat = _material_factory.create_live_page_material(
+			right_image,
+			MATERIAL_TEX_SIZE,
+			ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+		)
 	set_live_page_materials(left_mat, right_mat)
+
+
+func set_page_lamp_bounce(intensity: float) -> void:
+	var safe_intensity: float = 0.0 if (is_nan(intensity) or is_inf(intensity)) else intensity
+	_page_lamp_bounce = clampf(safe_intensity, 0.0, MAX_PAGE_LAMP_BOUNCE)
+	_apply_page_lamp_bounce_to_active_materials()
+
+
+func get_page_lamp_bounce() -> float:
+	return _page_lamp_bounce
+
+
+func _configure_reading_page_material(mat: StandardMaterial3D) -> void:
+	if mat == null:
+		return
+	mat.normal_enabled = true
+	mat.normal_scale = minf(mat.normal_scale, ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE)
+	mat.roughness = maxf(mat.roughness, ProceduralMaterialFactory.LIVE_PAGE_ROUGHNESS)
+	mat.metallic = 0.0
+	mat.metallic_specular = ProceduralMaterialFactory.LIVE_PAGE_METALLIC_SPECULAR
+
+
+func _apply_page_lamp_bounce_to_material(mat: StandardMaterial3D) -> void:
+	if mat == null:
+		return
+	var active: bool = _page_lamp_bounce > 0.001
+	mat.emission_enabled = active
+	if active:
+		mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+		mat.emission_texture = mat.albedo_texture
+		mat.emission = PAGE_LAMP_BOUNCE_COLOR
+		mat.emission_energy_multiplier = _page_lamp_bounce
+	else:
+		mat.emission_energy_multiplier = 0.0
+
+
+func _apply_page_lamp_bounce_to_active_materials() -> void:
+	_apply_page_lamp_bounce_to_material(_open_page_material)
+	_apply_page_lamp_bounce_to_material(_left_live_page_material)
+	_apply_page_lamp_bounce_to_material(_right_live_page_material)
 
 
 func set_live_page_materials(
@@ -271,16 +331,20 @@ func clear_live_pages() -> void:
 
 
 func _apply_live_page_materials_to_meshes() -> void:
+	var active_right: StandardMaterial3D = (
+		_right_live_page_material if _right_live_page_material != null else _open_page_material
+	)
+	var active_left: StandardMaterial3D = (
+		_left_live_page_material if _left_live_page_material != null else _open_page_material
+	)
+	_configure_reading_page_material(active_right)
+	_apply_page_lamp_bounce_to_material(active_right)
+	_configure_reading_page_material(active_left)
+	_apply_page_lamp_bounce_to_material(active_left)
 	if _right_pages_mesh != null:
-		_right_pages_mesh.set_surface_override_material(
-			0,
-			_right_live_page_material if _right_live_page_material != null else _open_page_material
-		)
+		_right_pages_mesh.set_surface_override_material(0, active_right)
 	if _left_pages_mesh != null:
-		_left_pages_mesh.set_surface_override_material(
-			0,
-			_left_live_page_material if _left_live_page_material != null else _open_page_material
-		)
+		_left_pages_mesh.set_surface_override_material(0, active_left)
 
 
 func set_book_dimensions(book_size: Vector3, rib_count: int) -> void:
@@ -341,6 +405,52 @@ func get_bookmark_ribbon_local_position() -> Vector3:
 	if _bookmark_ribbon != null:
 		return _bookmark_ribbon.position
 	return Vector3.ZERO
+
+
+func get_book_page_depth() -> float:
+	return _book_page_depth
+
+
+func set_rest_mount_transform(rest_transform: Transform3D) -> void:
+	_rest_mount_transform = Transform3D(rest_transform.basis.orthonormalized(), rest_transform.origin)
+	_has_rest_mount_transform = true
+
+
+func reset_reading_mount_transform() -> void:
+	cancel_mount_tween()
+	if _has_rest_mount_transform:
+		transform = _rest_mount_transform
+
+
+func set_reading_mount_transform(
+	target_transform: Transform3D,
+	animated: bool = true,
+	on_finished: Callable = Callable()
+) -> void:
+	cancel_mount_tween()
+	var clean_target: Transform3D = Transform3D(
+		target_transform.basis.orthonormalized(),
+		target_transform.origin
+	)
+	if not animated or not _can_run_tween() or DisplayServer.get_name() == "headless":
+		transform = clean_target
+		if on_finished.is_valid():
+			on_finished.call()
+		return
+
+	_mount_start_xform = Transform3D(transform.basis.orthonormalized(), transform.origin)
+	_mount_end_xform = clean_target
+	var tween: Tween = create_tween()
+	_mount_tween = tween
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_IN_OUT)
+	tween.tween_method(_step_mount_transform, 0.0, 1.0, MOUNT_TRANSITION_DURATION_SEC)
+	tween.tween_callback(_on_mount_transform_done.bind(on_finished))
+
+
+func get_reading_tilt_rad() -> float:
+	var up_axis: Vector3 = transform.basis.y.normalized()
+	return acos(clampf(up_axis.dot(Vector3.UP), -1.0, 1.0))
 
 
 func set_cover_open_progress(t: float) -> void:
@@ -942,10 +1052,12 @@ func cancel_all_tweens() -> void:
 	cancel_cover_tween()
 	cancel_settle_tween()
 	cancel_page_tween()
+	cancel_mount_tween()
 
 
 func cancel_and_hide() -> void:
 	cancel_all_tweens()
+	reset_reading_mount_transform()
 	clear_live_pages()
 	_has_reading_progress = false
 	_reading_progress = 0.5
@@ -990,6 +1102,28 @@ func cancel_page_tween() -> void:
 		_page_flip_pivot.visible = false
 	if _turning_leaf_material != null:
 		_turning_leaf_material.set_shader_parameter("turn_progress", 0.0)
+
+
+func cancel_mount_tween() -> void:
+	if _mount_tween != null and _mount_tween.is_valid():
+		_mount_tween.kill()
+	_mount_tween = null
+
+
+func _step_mount_transform(t: float) -> void:
+	var clamped: float = clampf(t, 0.0, 1.0)
+	var pos: Vector3 = _mount_start_xform.origin.lerp(_mount_end_xform.origin, clamped)
+	var q_start: Quaternion = _mount_start_xform.basis.get_rotation_quaternion()
+	var q_end: Quaternion = _mount_end_xform.basis.get_rotation_quaternion()
+	var blended_basis: Basis = Basis(q_start.slerp(q_end, clamped))
+	transform = Transform3D(blended_basis, pos)
+
+
+func _on_mount_transform_done(on_finished: Callable) -> void:
+	_mount_tween = null
+	transform = _mount_end_xform
+	if on_finished.is_valid():
+		on_finished.call()
 
 
 func _reset_contact_shadow(opened: bool) -> void:
@@ -1057,6 +1191,7 @@ func _on_page_turn_done(on_finished: Callable) -> void:
 
 func _on_close_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
+	reset_reading_mount_transform()
 	set_book_visible(false)
 	clear_live_pages()
 	if on_finished.is_valid():
@@ -1200,7 +1335,9 @@ func _build_rig() -> void:
 	_last_transit_signature = ""
 
 	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
-	_open_page_material = _material_factory.get_paper_material("open_page", MATERIAL_TEX_SIZE)
+	_open_page_material = _material_factory.get_paper_material("open_page", MATERIAL_TEX_SIZE).duplicate() as StandardMaterial3D
+	_configure_reading_page_material(_open_page_material)
+	_apply_page_lamp_bounce_to_material(_open_page_material)
 	_page_edges_material = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
 	_turning_leaf_material = _material_factory.get_turning_leaf_material().duplicate() as ShaderMaterial
 
@@ -1247,6 +1384,7 @@ func _build_rig() -> void:
 
 	_right_pages_mesh = MeshInstance3D.new()
 	_right_pages_mesh.name = "RightPagesBlock"
+	_right_pages_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 	_book_root.add_child(_right_pages_mesh)
 
@@ -1262,6 +1400,7 @@ func _build_rig() -> void:
 
 	_left_pages_mesh = MeshInstance3D.new()
 	_left_pages_mesh.name = "LeftPagesBlock"
+	_left_pages_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
 	_left_pages_mesh.visible = false
 	_book_root.add_child(_left_pages_mesh)
