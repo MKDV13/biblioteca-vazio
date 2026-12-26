@@ -446,39 +446,39 @@ static func _ensure_catalog() -> void:
 	# 7. COGNITIVE DISSONANCE (9 eventos: 3x int 1, 3x int 2, 3x int 3)
 	_register(_make_event("cog_hud_count_flicker", PHOBIA_COGNITIVE_DISSONANCE, 1, "hud", 65.0, 0.98, {}, {
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.6, "magnitude": 0.30,
-		"text_pool": ["+1 volume não catalogado", "Último registro: ontem?", "Índice deslocado"],
+		"text_pool": ["+1 volume sem origem catalogada", "Última reconciliação: ontem", "Índice deslocado em 1 posição"],
 	}))
 	_register(_make_event("cog_whisper_margin_note", PHOBIA_COGNITIVE_DISSONANCE, 1, "hud", 70.0, 0.95, {"desk_book_open": true}, {
 		"sfx_cue": "whisper_paper", "overlay_effect": "", "duration_sec": 2.0, "magnitude": 0.34,
-		"text_pool": ["Esta página já estava aberta", "Falta uma linha na margem", "Alguém releu isto"],
+		"text_pool": ["Folha marcada antes da sessão", "Anotação de margem sem autor", "Registro prévio desta página"],
 	}))
 	_register(_make_event("cog_familiar_title_glitch", PHOBIA_COGNITIVE_DISSONANCE, 1, "hud", 75.0, 0.92, {"has_shelves": true}, {
 		"sfx_cue": "", "overlay_effect": "peripheral_tremor", "duration_sec": 1.8, "magnitude": 0.32,
-		"text_pool": ["Você já abriu este tomo", "A lombada mudou de lugar", "Estante fora da ordem"],
+		"text_pool": ["Volume já consultado neste ciclo", "Classificação alterada na lombada", "Estante fora da ordenação"],
 	}))
 	_register(_make_event("cog_subliminal_whisper_toast", PHOBIA_COGNITIVE_DISSONANCE, 2, "hud", 100.0, 0.98, {}, {
 		"sfx_cue": "whisper_paper", "overlay_effect": "cold_flash", "duration_sec": 2.1, "magnitude": 0.56,
-		"text_pool": ["Não vire agora", "Quem deixou o abajur aceso?", "Você não estava sozinho"],
+		"text_pool": ["Catálogo reconciliado: +1 entrada", "Referência cruzada sem destino", "Sessão anterior não encerrada"],
 	}))
 	_register(_make_event("cog_wrong_page_number_blink", PHOBIA_COGNITIVE_DISSONANCE, 2, "hud", 105.0, 0.90, {"desk_book_open": true}, {
 		"sfx_cue": "irregular_tick", "overlay_effect": "peripheral_tremor", "duration_sec": 1.9, "magnitude": 0.54,
-		"text_pool": ["Página 0 / 0", "Página repetida", "A numeração recuou"],
+		"text_pool": ["Página 0 / 0", "Paginação divergente", "Folha duplicada no índice"],
 	}))
 	_register(_make_event("cog_postit_deja_vu_prompt", PHOBIA_COGNITIVE_DISSONANCE, 2, "hud", 110.0, 0.88, {"has_postits": true}, {
 		"sfx_cue": "whisper_paper", "overlay_effect": "vignette_pulse", "duration_sec": 2.2, "magnitude": 0.55,
-		"text_pool": ["Essa nota não é sua letra", "Você marcou isto antes?", "Um lembrete foi movido"],
+		"text_pool": ["Marcador sem data de criação", "Nota anexada em revisão anterior", "Posição de lembrete divergente"],
 	}))
 	_register(_make_event("cog_false_save_timestamp", PHOBIA_COGNITIVE_DISSONANCE, 3, "hud", 155.0, 0.78, {}, {
 		"sfx_cue": "pendulum_toll", "overlay_effect": "cold_flash", "duration_sec": 2.6, "magnitude": 0.76,
-		"text_pool": ["Catálogo salvo há 3 anos", "Última leitura: 03:17", "Memória divergente detectada"],
+		"text_pool": ["Catálogo salvo há 1.096 dias", "Última leitura registrada: 03:17", "Divergência de carimbo temporal"],
 	}))
 	_register(_make_event("cog_phantom_search_echo", PHOBIA_COGNITIVE_DISSONANCE, 3, "hud", 160.0, 0.74, {"min_idle_sec": 6.0}, {
 		"sfx_cue": "whisper_paper", "overlay_effect": "peripheral_tremor", "duration_sec": 2.5, "magnitude": 0.78,
-		"text_pool": ["Procurando: 'quem olha'", "Nenhum retorno para saída", "Eco de busca registrado"],
+		"text_pool": ["Consulta em cache: índice vazio", "Referência aponta para ala não mapeada", "Termo retido de sessão anterior"],
 	}))
 	_register(_make_event("cog_memory_loop_flash", PHOBIA_COGNITIVE_DISSONANCE, 3, "hud", 180.0, 0.68, {}, {
 		"sfx_cue": "heartbeat", "overlay_effect": "cold_flash", "duration_sec": 2.4, "magnitude": 0.84,
-		"text_pool": ["Você acabou de entrar aqui", "Recomeçando o mesmo minuto", "Não há segunda cópia"],
+		"text_pool": ["Carimbo de abertura repetido", "Mesmo minuto registrado duas vezes", "Cópia de leitura sem arquivo-fonte"],
 	}))
 
 	# 8. CHRONOPHOBIA (9 eventos: 3x int 1, 3x int 2, 3x int 3)

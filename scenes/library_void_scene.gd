@@ -154,14 +154,34 @@ const POSTIT_COLOR_NAMES: Dictionary = {
 }
 const DEFAULT_IDLE_STATUS: String = "WASD anda · Tab alterna mira · clique em um livro para pegar"
 
+signal apocrypha_last_page_action_triggered(book_id: String, action_id: String)
+
+const APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC: float = 240.0
+const APOCRYPHA_AUTO_SPAWN_MIN_TENSION: float = 0.72
+const APOCRYPHA_DROP_OFFSET_FROM_DESK: Vector3 = Vector3(-1.38, 0.0, 0.22)
+
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
 var _origin_label: String = "indisponível"
 var _user_settings: UserSettings = UserSettings.new()
 var _reading_state: ReadingStateStore = ReadingStateStore.new()
+var _apocrypha_store: ApocryphaStateStore = ApocryphaStateStore.new()
 var _settings_path: String = UserSettings.DEFAULT_PATH
 var _reading_state_path: String = ReadingStateStore.DEFAULT_PATH
+var _apocrypha_state_path: String = ApocryphaStateStore.DEFAULT_PATH
 var _auto_save_enabled: bool = true
+var _apocrypha_auto_spawn_cooldown_remaining: float = APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC
+var _active_apocrypha_drop_node: Node3D = null
+var _active_apocrypha_drop_book_id: String = ""
+var _active_apocrypha_drop_size: Vector3 = Vector3(
+	ShelfBlock.BOOK_BASE_WIDTH,
+	ShelfBlock.BOOK_BASE_HEIGHT,
+	ShelfBlock.BOOK_BASE_DEPTH
+)
+var _hovered_apocrypha_drop: bool = false
+var _active_apocryphal_book_id: String = ""
+var _apocrypha_last_page_triggered_in_open: bool = false
+var _last_apocrypha_action: String = ""
 var _user_settings_dirty: bool = false
 var _mood_vignette_scale: float = 1.0
 var _search_highlight_source_ids: Dictionary = {}
@@ -396,11 +416,55 @@ static func map_reader_theme_to_panel_id(reader_theme: String) -> String:
 func configure_persistence_paths(
 	settings_path: String,
 	reading_state_path: String,
-	auto_save: bool = false
+	auto_save: bool = false,
+	apocrypha_state_path: String = ""
 ) -> void:
 	_settings_path = settings_path.strip_edges()
 	_reading_state_path = reading_state_path.strip_edges()
 	_auto_save_enabled = auto_save
+	var clean_apoc: String = apocrypha_state_path.strip_edges()
+	if not clean_apoc.is_empty():
+		_apocrypha_state_path = clean_apoc
+	elif not auto_save:
+		_apocrypha_state_path = ""
+
+
+func configure_apocrypha_state_path(path: String) -> void:
+	_apocrypha_state_path = path.strip_edges()
+	if _apocrypha_store != null:
+		_apocrypha_store.set_storage_path(_apocrypha_state_path)
+
+
+func get_apocrypha_store() -> ApocryphaStateStore:
+	return _apocrypha_store
+
+
+func has_active_apocryphal_drop() -> bool:
+	return (
+		_active_apocrypha_drop_node != null
+		and is_instance_valid(_active_apocrypha_drop_node)
+		and not _active_apocrypha_drop_book_id.is_empty()
+	)
+
+
+func get_active_apocryphal_drop_book_id() -> String:
+	return _active_apocrypha_drop_book_id
+
+
+func get_active_apocryphal_book_id() -> String:
+	return _active_apocryphal_book_id
+
+
+func get_last_apocrypha_action() -> String:
+	return _last_apocrypha_action
+
+
+func get_apocryphal_shelf_count() -> int:
+	var count: int = 0
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and shelf.projection != null and shelf.projection.query_kind == "apocrypha":
+			count += 1
+	return count
 
 
 func get_user_settings() -> UserSettings:
@@ -435,6 +499,10 @@ func _ready() -> void:
 	_reading_state = ReadingStateStore.new()
 	if not _reading_state_path.is_empty():
 		_reading_state.load_from_path(_reading_state_path)
+	_apocrypha_store = ApocryphaStateStore.new()
+	_apocrypha_store.set_storage_path(_apocrypha_state_path)
+	if not _apocrypha_state_path.is_empty():
+		_apocrypha_store.load_from_file(_apocrypha_state_path)
 	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
 	_build_floor()
@@ -475,6 +543,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_active_apocrypha_drop()
 	_clear_active_watcher()
 	_reset_psychological_transients()
 	_kill_lectern_tween()
@@ -484,6 +553,8 @@ func _exit_tree() -> void:
 	if _auto_save_enabled:
 		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
 			_reading_state.save_to_path(_reading_state_path)
+		if _apocrypha_store != null and _apocrypha_store.is_dirty() and not _apocrypha_state_path.is_empty():
+			_apocrypha_store.save_to_file(_apocrypha_state_path)
 		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
 			_user_settings.save_to_path(_settings_path)
 			_user_settings_dirty = false
@@ -1693,11 +1764,24 @@ func _update_temporal_events(delta: float) -> void:
 					_clear_active_watcher()
 		return
 
+	_apocrypha_auto_spawn_cooldown_remaining = maxf(0.0, _apocrypha_auto_spawn_cooldown_remaining - maxf(delta, 0.0))
 	var need_shelf_scan: bool = _scheduler._psych_cooldown_remaining <= maxf(delta, 0.0) + 0.1
 	var context: Dictionary = _update_psychological_context(need_shelf_scan)
 	var event_def: Dictionary = _scheduler.step_psychological(delta, context)
 	if not event_def.is_empty():
 		_execute_psychological_event(event_def)
+		var ev_intensity: int = int(event_def.get("intensity", 1))
+		if (
+			not modal_open
+			and ev_intensity >= 2
+			and _scheduler.get_tension() >= APOCRYPHA_AUTO_SPAWN_MIN_TENSION
+			and _apocrypha_auto_spawn_cooldown_remaining <= 0.0
+			and not has_active_apocryphal_drop()
+			and _apocrypha_store != null
+			and not _apocrypha_store.get_undiscovered_book_ids().is_empty()
+			and _event_rng.randf() < 0.25
+		):
+			spawn_apocryphal_book()
 
 
 func _has_live_shelves() -> bool:
@@ -1789,6 +1873,8 @@ func _trigger_book_fall_event() -> void:
 	var pool: Array[Dictionary] = []
 	for shelf: ShelfBlock in _active_shelves:
 		if not is_instance_valid(shelf) or shelf.is_rising():
+			continue
+		if shelf.projection != null and shelf.projection.query_kind == "apocrypha":
 			continue
 		var indices: Array[int] = shelf.get_fall_candidate_indices()
 		for idx: int in indices:
@@ -3056,6 +3142,8 @@ func _refresh_recent_books_stack() -> void:
 func _record_reading_open(source_id: String, page_index: int, total_items: int, locator: String) -> void:
 	if _reading_state == null or source_id.strip_edges().is_empty():
 		return
+	if ApocryphaCatalog.is_apocryphal_source_id(source_id):
+		return
 	_reading_state.record_open(source_id, page_index, total_items, locator)
 	_refresh_shelf_badges_for_source(source_id)
 	_refresh_recent_books_stack()
@@ -3064,12 +3152,16 @@ func _record_reading_open(source_id: String, page_index: int, total_items: int, 
 func _update_reading_position(source_id: String, page_index: int, total_items: int, locator: String) -> void:
 	if _reading_state == null or source_id.strip_edges().is_empty():
 		return
+	if ApocryphaCatalog.is_apocryphal_source_id(source_id):
+		return
 	_reading_state.update_position(source_id, page_index, total_items, locator)
 	_refresh_shelf_badges_for_source(source_id)
 
 
 func _on_desk_favorite_toggle_requested() -> void:
 	if _reading_state == null or not _book_anim_state.has_active_book():
+		return
+	if not _active_apocryphal_book_id.is_empty():
 		return
 	var src_id: String = _book_anim_state.source_id.strip_edges()
 	if src_id.is_empty():
@@ -3144,6 +3236,344 @@ func _on_shelf_toggle_requested() -> void:
 		_on_raise_all_requested()
 
 
+func _get_apocrypha_shelf_projections() -> Array[ShelfProjection]:
+	if _apocrypha_store == null:
+		return []
+	return _apocrypha_store.build_apocrypha_shelf_projections()
+
+
+func _save_apocrypha_state_if_configured() -> void:
+	if _apocrypha_store == null or _apocrypha_state_path.is_empty():
+		return
+	_apocrypha_store.save_to_file(_apocrypha_state_path)
+
+
+func _sync_apocryphal_shelves_if_raised() -> void:
+	if not _has_raised_shelves() or _view_mode != "all" or _shelves_root == null:
+		return
+	var apoc_projections: Array[ShelfProjection] = _get_apocrypha_shelf_projections()
+	if apoc_projections.is_empty():
+		return
+
+	var queued_ids: Dictionary = {}
+	for q_proj: ShelfProjection in _shelf_cascade_projections:
+		if q_proj != null and q_proj.query_kind == "apocrypha":
+			queued_ids[q_proj.shelf_id] = q_proj
+
+	for apoc_proj: ShelfProjection in apoc_projections:
+		var found_idx: int = -1
+		for i: int in range(_active_shelves.size()):
+			var existing: ShelfBlock = _active_shelves[i]
+			if is_instance_valid(existing) and existing.projection != null and existing.projection.shelf_id == apoc_proj.shelf_id:
+				found_idx = i
+				break
+
+		if found_idx >= 0:
+			var old_shelf: ShelfBlock = _active_shelves[found_idx]
+			if old_shelf.projection.items.size() == apoc_proj.items.size():
+				continue
+			var slot_desc: Dictionary = old_shelf.get_slot_descriptor()
+			var prev_pos: Vector3 = old_shelf.position
+			var prev_rot: Vector3 = old_shelf.rotation
+			var replacement: ShelfBlock = ShelfBlock.new()
+			replacement.set_spine_label_atlas(_spine_label_atlas)
+			replacement.configure(apoc_proj, _material_factory, 0, {})
+			replacement.set_slot_descriptor(slot_desc)
+			replacement.position = prev_pos
+			replacement.rotation = prev_rot
+			_shelves_root.remove_child(old_shelf)
+			old_shelf.free()
+			_shelves_root.add_child(replacement)
+			_active_shelves[found_idx] = replacement
+			continue
+
+		if queued_ids.has(apoc_proj.shelf_id):
+			var q_idx: int = _shelf_cascade_projections.find(queued_ids[apoc_proj.shelf_id])
+			if q_idx >= 0:
+				_shelf_cascade_projections[q_idx] = apoc_proj
+			continue
+
+		var next_total: int = _active_shelves.size() + 1
+		var slots: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(
+			next_total,
+			_current_architecture_tier_info,
+			LAYOUT_SEED
+		)
+		var slot_desc: Dictionary = slots[slots.size() - 1] if not slots.is_empty() else {}
+		var slot_xf: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
+		var target_y: float = float(slot_desc.get("target_y", slot_xf.origin.y))
+		var new_shelf: ShelfBlock = ShelfBlock.new()
+		new_shelf.set_spine_label_atlas(_spine_label_atlas)
+		new_shelf.configure(apoc_proj, _material_factory, 0, {})
+		new_shelf.set_slot_descriptor(slot_desc)
+		var hidden_origin: Vector3 = Vector3(slot_xf.origin.x, target_y + new_shelf.get_hidden_y(), slot_xf.origin.z)
+		new_shelf.transform = Transform3D(slot_xf.basis, hidden_origin)
+		_shelves_root.add_child(new_shelf)
+		new_shelf.rise_to(target_y)
+		_active_shelves.append(new_shelf)
+
+	_sync_shelves_raised_ui()
+
+
+func spawn_apocryphal_book(book_id: String = "") -> bool:
+	if has_active_apocryphal_drop():
+		return false
+	var chosen_id: String = book_id.strip_edges()
+	if chosen_id.is_empty():
+		if _apocrypha_store == null:
+			return false
+		var undiscovered: Array[String] = _apocrypha_store.get_undiscovered_book_ids()
+		if undiscovered.is_empty():
+			return false
+		var cur_tension: float = get_psychological_tension()
+		var preferred: Array[String] = []
+		var eligible: Array[String] = []
+		for uid: String in undiscovered:
+			var def: Dictionary = ApocryphaCatalog.get_book_by_id(uid)
+			if def.is_empty():
+				continue
+			if float(def.get("min_tension", 0.0)) <= cur_tension:
+				eligible.append(uid)
+				if str(def.get("spawn_mode", "")) == "desk_drop":
+					preferred.append(uid)
+		if not preferred.is_empty():
+			chosen_id = preferred[posmod(_event_rng.randi(), preferred.size())]
+		elif not eligible.is_empty():
+			chosen_id = eligible[posmod(_event_rng.randi(), eligible.size())]
+		else:
+			chosen_id = undiscovered[0]
+
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(chosen_id)
+	if book_def.is_empty():
+		return false
+
+	_clear_active_apocrypha_drop()
+	var drop_root: Node3D = Node3D.new()
+	drop_root.name = "ApocryphaDropBook"
+	var drop_pos: Vector3 = Vector3(
+		DESK_BOOK_FLAT_POS.x + APOCRYPHA_DROP_OFFSET_FROM_DESK.x,
+		_active_apocrypha_drop_size.x * 0.5 + 0.005,
+		DESK_BOOK_FLAT_POS.z + APOCRYPHA_DROP_OFFSET_FROM_DESK.z
+	)
+	drop_root.position = drop_pos
+	drop_root.rotation = Vector3(0.0, deg_to_rad(24.0), PI * 0.5)
+
+	var mesh_node: MeshInstance3D = MeshInstance3D.new()
+	mesh_node.name = "Mesh"
+	var rib_count: int = ShelfBlock.resolve_book_rib_count(chosen_id)
+	mesh_node.mesh = ShelfBlock.get_closed_book_mesh(_active_apocrypha_drop_size, rib_count)
+	mesh_node.scale = ShelfBlock.get_closed_book_mesh_scale(_active_apocrypha_drop_size)
+	mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var base_cover: StandardMaterial3D = (
+		_material_factory.get_book_cover_material(chosen_id, MATERIAL_TEX_SIZE)
+		if _material_factory != null
+		else null
+	)
+	var cover_mat: StandardMaterial3D = (
+		base_cover.duplicate() as StandardMaterial3D
+		if base_cover != null
+		else StandardMaterial3D.new()
+	)
+	var hex_col: String = str(book_def.get("cover_color_hex", "#3A2322"))
+	cover_mat.albedo_color = Color.from_string(hex_col, Color(0.22, 0.14, 0.13, 1.0))
+	mesh_node.set_surface_override_material(0, cover_mat)
+	if mesh_node.mesh != null and mesh_node.mesh.get_surface_count() > 1 and _hand_page_edges_material != null:
+		mesh_node.set_surface_override_material(1, _hand_page_edges_material)
+	drop_root.add_child(mesh_node)
+
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "DropCollider"
+	body.collision_layer = COLLISION_LAYER_DESK
+	body.collision_mask = 0
+	var col_shape: CollisionShape3D = CollisionShape3D.new()
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = _active_apocrypha_drop_size
+	col_shape.shape = box
+	body.add_child(col_shape)
+	drop_root.add_child(body)
+
+	add_child(drop_root)
+	_active_apocrypha_drop_node = drop_root
+	_active_apocrypha_drop_book_id = chosen_id
+	_apocrypha_auto_spawn_cooldown_remaining = APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC
+
+	if _audio_player != null and not _audio_player.is_muted():
+		_audio_player.play_book_thud_3d(drop_pos, 0.85)
+	return true
+
+
+func _clear_active_apocrypha_drop() -> void:
+	_hovered_apocrypha_drop = false
+	_active_apocrypha_drop_book_id = ""
+	if _active_apocrypha_drop_node != null and is_instance_valid(_active_apocrypha_drop_node):
+		var drop_mesh: MeshInstance3D = _active_apocrypha_drop_node.get_node_or_null("Mesh") as MeshInstance3D
+		if drop_mesh != null:
+			drop_mesh.material_override = null
+			if drop_mesh.mesh != null:
+				for s_idx: int in range(drop_mesh.mesh.get_surface_count()):
+					drop_mesh.set_surface_override_material(s_idx, null)
+			drop_mesh.mesh = null
+		var parent_node: Node = _active_apocrypha_drop_node.get_parent()
+		if parent_node != null:
+			parent_node.remove_child(_active_apocrypha_drop_node)
+		_active_apocrypha_drop_node.free()
+	_active_apocrypha_drop_node = null
+
+
+func _pick_apocrypha_drop_at(screen_pos: Vector2) -> bool:
+	if not has_active_apocryphal_drop() or _camera == null:
+		return false
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var center: Vector3 = _get_safe_node_world_pos(_active_apocrypha_drop_node)
+	var half_ext: Vector3 = Vector3(0.24, 0.14, 0.24)
+	var t_hit: float = ShelfPicking.intersect_ray_aabb(
+		ray_origin,
+		ray_dir,
+		center - half_ext,
+		center + half_ext,
+		RAYCAST_MAX_DISTANCE
+	)
+	return t_hit >= 0.0
+
+
+func collect_active_apocryphal_drop() -> bool:
+	if not has_active_apocryphal_drop():
+		return false
+	var book_id: String = _active_apocrypha_drop_book_id
+	var newly_discovered: bool = false
+	if _apocrypha_store != null:
+		newly_discovered = _apocrypha_store.mark_discovered(book_id)
+		_save_apocrypha_state_if_configured()
+	_clear_active_apocrypha_drop()
+	if newly_discovered:
+		_sync_apocryphal_shelves_if_raised()
+	return open_apocryphal_book_on_desk(book_id)
+
+
+func _apply_apocryphal_spread_to_desk(book_id: String, spread_index: int) -> bool:
+	if _desk_book_rig == null:
+		return false
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(book_id)
+	if book_def.is_empty():
+		return false
+	var spread: Dictionary = ApocryphaPageRenderer.render_book_spread_images(
+		book_def,
+		spread_index,
+		ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
+		ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT
+	)
+	var left_img: Image = spread.get("left", null) as Image
+	var right_img: Image = spread.get("right", null) as Image
+	if left_img == null or right_img == null:
+		return false
+	_desk_book_rig.set_live_page_images(left_img, right_img)
+	_sync_desk_page_lamp_bounce()
+	return true
+
+
+func open_apocryphal_book_on_desk(
+	book_id: String,
+	host_shelf: ShelfBlock = null,
+	host_slot_index: int = -1
+) -> bool:
+	var clean_id: String = book_id.strip_edges()
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(clean_id)
+	if book_def.is_empty():
+		return false
+	var book_proj: ShelfProjection = ApocryphaStateStore.build_book_projection(clean_id)
+	if book_proj == null or book_proj.items.is_empty():
+		return false
+
+	var newly_discovered: bool = false
+	if _apocrypha_store != null:
+		newly_discovered = _apocrypha_store.mark_discovered(clean_id)
+		_apocrypha_store.mark_opened(clean_id)
+		_save_apocrypha_state_if_configured()
+	if newly_discovered:
+		_sync_apocryphal_shelves_if_raised()
+
+	if _book_anim_state.has_active_book():
+		_cancel_book_interaction(true)
+	_invalidate_live_page_generation(false, true)
+
+	var total_pages: int = book_proj.items.size()
+	var source_id: String = ApocryphaCatalog.make_source_id(clean_id)
+	var src: SourceRecord = book_proj.items[0].source
+	var book_group: ShelfBookGroup = ShelfBookGroup.new(
+		"book:" + source_id,
+		source_id,
+		src,
+		book_proj.title,
+		src.get_spine_color() if src != null else SourceRecord.DEFAULT_SPINE_COLOR,
+		book_proj.items
+	)
+
+	if not _book_anim_state.begin_pickup(book_proj.shelf_id, source_id, 0, total_pages):
+		return false
+	_book_anim_state.finish_pickup()
+	_book_anim_state.begin_deposit()
+	_book_anim_state.finish_deposit_and_open()
+
+	_active_apocryphal_book_id = clean_id
+	_apocrypha_last_page_triggered_in_open = false
+	_carried_shelf = host_shelf
+	_carried_slot_index = host_slot_index
+	_carried_book_group = book_group
+	_carried_projection = book_proj
+	_carried_item = book_proj.items[0]
+	_carried_book_size = _active_apocrypha_drop_size
+	_carried_book_rib_count = ShelfBlock.resolve_book_rib_count(clean_id)
+
+	if host_shelf != null and is_instance_valid(host_shelf) and host_slot_index >= 0:
+		host_shelf.set_book_carried(host_slot_index, true)
+	_clear_hover_highlight(true)
+	if _hand_book_pivot != null:
+		_hand_book_pivot.visible = false
+
+	_sync_desk_book_mount(false)
+	if _desk_book_rig != null:
+		_desk_book_rig.set_book_key(source_id)
+		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
+		_desk_book_rig.set_reading_progress(0, total_pages)
+		_apply_apocryphal_spread_to_desk(clean_id, 0)
+		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
+	else:
+		_on_desk_cover_opened()
+
+	var on_open_ev: String = str(book_def.get("on_open_event_id", "")).strip_edges()
+	if not on_open_ev.is_empty():
+		trigger_psychological_event_by_id(on_open_ev)
+
+	_check_apocryphal_last_page_hooks()
+	return true
+
+
+func _check_apocryphal_last_page_hooks() -> void:
+	if _active_apocryphal_book_id.is_empty() or _apocrypha_last_page_triggered_in_open:
+		return
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	if _book_anim_state.item_index < _carried_projection.items.size() - 1:
+		return
+
+	_apocrypha_last_page_triggered_in_open = true
+	var book_id: String = _active_apocryphal_book_id
+	if _apocrypha_store != null:
+		_apocrypha_store.mark_completed(book_id)
+		_save_apocrypha_state_if_configured()
+
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(book_id)
+	var last_ev: String = str(book_def.get("on_last_page_event_id", "")).strip_edges()
+	if not last_ev.is_empty():
+		trigger_psychological_event_by_id(last_ev)
+
+	var last_action: String = str(book_def.get("on_last_page_action", "")).strip_edges()
+	if not last_action.is_empty():
+		_last_apocrypha_action = last_action
+		apocrypha_last_page_action_triggered.emit(book_id, last_action)
+
+
 func _on_raise_all_requested() -> void:
 	if _snapshot == null:
 		return
@@ -3157,6 +3587,8 @@ func _on_raise_all_requested() -> void:
 		"by_source",
 		MAX_SHELVES
 	)
+	for apoc_proj: ShelfProjection in _get_apocrypha_shelf_projections():
+		projections.append(apoc_proj)
 	_present_projections(projections, "Modo: todas as fontes")
 
 
@@ -3425,6 +3857,8 @@ func _on_command_palette_result_selected(result: Dictionary) -> void:
 			"by_source",
 			MAX_SHELVES
 		)
+		for apoc_proj: ShelfProjection in _get_apocrypha_shelf_projections():
+			all_projs.append(apoc_proj)
 		var contains_target: bool = false
 		for proj: ShelfProjection in all_projs:
 			if _projection_has_source(proj, source_id):
@@ -3723,6 +4157,10 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 				_open_source_on_desk(rec_source_id, -1, false)
 				return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
+		collect_active_apocryphal_drop()
+		return
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
 		toggle_lectern()
 		return
@@ -3745,6 +4183,13 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			return
 		var book_index: int = int(book_hit["item_index"])
 		var group: ShelfBookGroup = book_hit["group"] as ShelfBookGroup
+		if group != null and ApocryphaCatalog.is_apocryphal_source_id(group.source_id):
+			open_apocryphal_book_on_desk(
+				ApocryphaCatalog.extract_book_id_from_source_id(group.source_id),
+				book_shelf,
+				book_index
+			)
+			return
 		_pickup_book(book_shelf, book_index, group)
 		return
 
@@ -3754,6 +4199,15 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			var clicked_idx: int = _active_shelves.find(clicked_shelf)
 			if clicked_idx >= 0:
 				summon_shelf_to_front(clicked_idx, true)
+			return
+		if clicked_shelf.projection != null and clicked_shelf.projection.query_kind == "apocrypha":
+			var first_group: ShelfBookGroup = clicked_shelf.get_book_group(0)
+			if first_group != null and ApocryphaCatalog.is_apocryphal_source_id(first_group.source_id):
+				open_apocryphal_book_on_desk(
+					ApocryphaCatalog.extract_book_id_from_source_id(first_group.source_id),
+					clicked_shelf,
+					0
+				)
 			return
 		_open_shelf_in_reader(clicked_shelf, 0)
 
@@ -4037,6 +4491,7 @@ func _jump_desk_book_to_page(target_page_index: int) -> void:
 		_audio_player.play_page_turn_foley(dir)
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
+	_check_apocryphal_last_page_hooks()
 
 
 func _on_desk_page_turn_finished() -> void:
@@ -4054,6 +4509,7 @@ func _on_desk_page_turn_finished() -> void:
 			_desk_book_rig.set_reading_progress(_book_anim_state.item_index, _carried_projection.items.size())
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
+	_check_apocryphal_last_page_hooks()
 
 
 func _sync_desk_book_ui(turning: bool) -> void:
@@ -4100,6 +4556,10 @@ func _sync_desk_book_ui(turning: bool) -> void:
 
 
 func _open_current_book_in_reader_2d() -> void:
+	if not _active_apocryphal_book_id.is_empty():
+		if _hud != null:
+			_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Volume sem registro: leitura direta na mesa")
+		return
 	if _carried_projection == null or _reader_panel == null or _snapshot == null:
 		return
 
@@ -4206,6 +4666,8 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	_carried_book_rib_count = 4
 	_clear_hand_postit_tabs()
 	pending_postit_color = ""
+	_active_apocryphal_book_id = ""
+	_apocrypha_last_page_triggered_in_open = false
 	_invalidate_live_page_generation(false, true)
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
@@ -4413,6 +4875,8 @@ func _rebuild_active_view_after_mutation() -> ShelfProjection:
 
 	if _view_mode == "all":
 		projections = ShelfQuery.build_all_shelves(_snapshot, "by_source", MAX_SHELVES)
+		for apoc_proj: ShelfProjection in _get_apocrypha_shelf_projections():
+			projections.append(apoc_proj)
 		detail = "Modo: todas as fontes"
 		_present_projections(projections, detail)
 	elif _view_mode == "tag" and not _current_filter_tag.is_empty():
@@ -5164,6 +5628,14 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 				_hud.set_interaction_hint("Clique: reabrir livro recente")
 			return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
+		if not _hovered_apocrypha_drop:
+			_clear_hover_highlight(false)
+			_hovered_apocrypha_drop = true
+		if _hud != null:
+			_hud.set_interaction_hint("Clique / E: recolher volume sem registro")
+		return
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
 		if not _hovered_lectern:
 			_clear_hover_highlight(false)
@@ -5257,6 +5729,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 
 	_hovered_lamp = false
 	_hovered_lectern = false
+	_hovered_apocrypha_drop = false
 
 	if not _hovered_postit_color.is_empty():
 		_set_postit_pad_lifted(_hovered_postit_color, false)
@@ -5403,10 +5876,18 @@ func _spawn_next_shelf(token: int) -> void:
 	var target_y: float = float(slot_desc.get("target_y", slot.origin.y))
 	var shelf: ShelfBlock = ShelfBlock.new()
 	shelf.set_spine_label_atlas(_spine_label_atlas)
+	var is_apocrypha: bool = projection != null and projection.query_kind == "apocrypha"
+	var shelf_ordinal: int = 0
+	if not is_apocrypha:
+		var non_apoc_count: int = 0
+		for existing_shelf: ShelfBlock in _active_shelves:
+			if is_instance_valid(existing_shelf) and existing_shelf.projection != null and existing_shelf.projection.query_kind != "apocrypha":
+				non_apoc_count += 1
+		shelf_ordinal = non_apoc_count + 1
 	shelf.configure(
 		projection,
 		_material_factory,
-		_shelf_cascade_next_index + 1,
+		shelf_ordinal,
 		_build_badge_flags_by_source()
 	)
 	shelf.set_slot_descriptor(slot_desc)
@@ -6165,6 +6646,8 @@ func _can_apply_live_pages_to_desk() -> bool:
 
 
 func _request_live_page_spread(target_index: int, high_priority: bool) -> void:
+	if not _active_apocryphal_book_id.is_empty():
+		return
 	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
 	var total_pages: int = _carried_projection.items.size()
@@ -6340,6 +6823,11 @@ func _format_live_page_meta_value(value: Variant) -> String:
 
 func _refresh_desk_book_live_pages() -> void:
 	if _desk_book_rig == null:
+		return
+	if not _active_apocryphal_book_id.is_empty():
+		var total_pages: int = _carried_projection.items.size() if _carried_projection != null else 1
+		var current_idx: int = clampi(_book_anim_state.item_index, 0, maxi(total_pages - 1, 0))
+		_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
 		return
 	var spread_complete: bool = _apply_cached_desk_spread(true, true)
 	if spread_complete and _carried_projection != null and not _carried_projection.items.is_empty():
