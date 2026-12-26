@@ -70,7 +70,6 @@ var _settings_path: String = UserSettings.DEFAULT_PATH
 var _reading_state_path: String = ReadingStateStore.DEFAULT_PATH
 var _auto_save_enabled: bool = true
 var _user_settings_dirty: bool = false
-var _syncing_volume_slider: bool = false
 var _mood_vignette_scale: float = 1.0
 var _search_highlight_source_ids: Dictionary = {}
 var _async_import_worker: AsyncImportWorker = AsyncImportWorker.new()
@@ -190,7 +189,7 @@ var _library_manager: LibraryManagerPanel = null
 var _command_palette: CommandPalettePanel = null
 var _settings_panel: SettingsPanel = null
 var _help_overlay: HelpOverlay = null
-var _master_volume_slider: HSlider = null
+var _pause_menu: PauseMenuPanel = null
 
 
 static func map_mood_preset_to_atmosphere_id(mood_preset: String) -> String:
@@ -250,6 +249,10 @@ func get_reading_state() -> ReadingStateStore:
 	return _reading_state
 
 
+func get_pause_menu_panel() -> PauseMenuPanel:
+	return _pause_menu
+
+
 func _ready() -> void:
 	_event_rng.randomize()
 	_user_settings = UserSettings.new()
@@ -271,7 +274,6 @@ func _ready() -> void:
 	_build_audio()
 	_build_atmosphere_overlay()
 	_build_hud()
-	_build_master_volume_control()
 	_build_preview_overlay()
 	_build_reader_overlay()
 	_build_import_overlay()
@@ -279,6 +281,7 @@ func _ready() -> void:
 	_build_command_palette_overlay()
 	_build_settings_overlay()
 	_build_help_overlay()
+	_build_pause_menu_overlay()
 	_apply_user_settings()
 	_load_initial_catalog()
 	_material_factory.start_prewarm_library_assets(
@@ -336,17 +339,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if key_event.keycode == KEY_ESCAPE:
 				if _close_topmost_modal():
 					_mark_input_handled()
-				elif _mouse_captured:
-					_set_mouse_captured(false)
-					_mark_input_handled()
-				elif _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
-					_close_desk_book_animated()
-					_mark_input_handled()
-				elif _book_anim_state.has_active_book():
-					_cancel_book_interaction(true)
-					_mark_input_handled()
 				else:
-					_on_open_settings_requested()
+					_open_pause_menu()
 					_mark_input_handled()
 				return
 
@@ -879,7 +873,15 @@ func _is_modal_open() -> bool:
 	var palette_open: bool = _command_palette != null and _command_palette.visible
 	var settings_open: bool = _settings_panel != null and _settings_panel.visible
 	var help_open: bool = _help_overlay != null and _help_overlay.visible
-	return reader_open or import_open or manager_open or palette_open or settings_open or help_open
+	var pause_open: bool = _pause_menu != null and _pause_menu.visible
+	return reader_open or import_open or manager_open or palette_open or settings_open or help_open or pause_open
+
+
+func _sync_modal_ui_state() -> void:
+	var modal_open: bool = _is_modal_open()
+	if _hud != null:
+		_hud.set_gameplay_hud_visible(not modal_open)
+	_sync_atmosphere_overlay_intensity()
 
 
 func _close_topmost_modal() -> bool:
@@ -899,7 +901,13 @@ func _close_topmost_modal() -> bool:
 		_import_panel.close_dialog()
 		return true
 	if _reader_panel != null and _reader_panel.visible:
+		if _reader_panel._has_active_postit_interaction():
+			_reader_panel._cancel_active_postit_interaction()
+			return true
 		_reader_panel.close_reader()
+		return true
+	if _pause_menu != null and _pause_menu.visible:
+		_close_pause_menu()
 		return true
 	return false
 
@@ -917,6 +925,8 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 		_settings_panel.close_settings()
 	if _help_overlay != null and _help_overlay != target_modal and _help_overlay.visible:
 		_help_overlay.close_help()
+	if _pause_menu != null and _pause_menu != target_modal and _pause_menu.visible:
+		_pause_menu.close_menu()
 	_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
@@ -924,6 +934,8 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	_clear_hover_highlight(true)
 	_reset_walk_state()
 	_restore_lamp_flicker()
+	if _hud != null and target_modal != null:
+		_hud.set_gameplay_hud_visible(false)
 	_sync_atmosphere_overlay_intensity()
 
 
@@ -1429,52 +1441,16 @@ func _build_audio() -> void:
 	add_child(_audio_player)
 
 
-func _build_master_volume_control() -> void:
-	if _hud == null:
-		push_error("Não foi possível criar o controle de volume: HUD indisponível.")
+func _on_master_volume_changed(volume: float) -> void:
+	if _audio_player == null:
 		return
-	var audio_button: Button = _find_audio_toggle_button(_hud)
-	if audio_button == null or audio_button.get_parent() == null:
-		push_error("Não foi possível localizar o botão Som: ON/OFF para posicionar o volume.")
-		return
-
-	_master_volume_slider = HSlider.new()
-	_master_volume_slider.name = "MasterVolumeSlider"
-	_master_volume_slider.min_value = 0.0
-	_master_volume_slider.max_value = 100.0
-	_master_volume_slider.step = 1.0
-	_master_volume_slider.custom_minimum_size = Vector2(82.0, 20.0)
-	_master_volume_slider.focus_mode = Control.FOCUS_NONE
-	_master_volume_slider.value = _audio_player.get_master_volume() * 100.0
-	_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(_master_volume_slider.value)
-	var status_row: Node = audio_button.get_parent()
-	status_row.add_child(_master_volume_slider)
-	status_row.move_child(_master_volume_slider, audio_button.get_index() + 1)
-	_master_volume_slider.value_changed.connect(_on_master_volume_changed)
-
-
-func _find_audio_toggle_button(node: Node) -> Button:
-	if node is Button:
-		var button: Button = node as Button
-		if button.text.begins_with("Som:"):
-			return button
-	for child_index: int in range(node.get_child_count()):
-		var found: Button = _find_audio_toggle_button(node.get_child(child_index))
-		if found != null:
-			return found
-	return null
-
-
-func _on_master_volume_changed(value: float) -> void:
-	if _syncing_volume_slider or _audio_player == null:
-		return
-	var norm_vol: float = clampf(value / 100.0, 0.0, 1.0)
+	var norm_vol: float = clampf(volume, 0.0, 1.0)
 	_audio_player.set_master_volume(norm_vol)
 	if _user_settings != null:
 		_user_settings.master_volume = norm_vol
 		_user_settings_dirty = true
-	if _master_volume_slider != null:
-		_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(round(value))
+	if _pause_menu != null:
+		_pause_menu.set_master_volume(norm_vol)
 
 
 func _build_atmosphere_overlay() -> void:
@@ -1613,6 +1589,132 @@ func _build_help_overlay() -> void:
 	_help_overlay.closed.connect(_on_generic_modal_closed)
 
 
+func _build_pause_menu_overlay() -> void:
+	var pause_layer: CanvasLayer = CanvasLayer.new()
+	pause_layer.name = "PauseMenuLayer"
+	pause_layer.layer = 11
+	add_child(pause_layer)
+
+	_pause_menu = PauseMenuPanel.new()
+	_pause_menu.name = "PauseMenuPanel"
+	pause_layer.add_child(_pause_menu)
+	_pause_menu.resume_requested.connect(_on_pause_menu_resume_requested)
+	_pause_menu.raise_all_requested.connect(_on_pause_menu_raise_all_requested)
+	_pause_menu.collapse_requested.connect(_on_pause_menu_collapse_requested)
+	_pause_menu.filter_tag_requested.connect(_on_pause_menu_filter_tag_requested)
+	_pause_menu.return_to_desk_requested.connect(_on_pause_menu_return_to_desk_requested)
+	_pause_menu.search_palette_requested.connect(_on_pause_menu_search_palette_requested)
+	_pause_menu.import_requested.connect(_on_pause_menu_import_requested)
+	_pause_menu.library_manager_requested.connect(_on_pause_menu_library_manager_requested)
+	_pause_menu.settings_requested.connect(_on_pause_menu_settings_requested)
+	_pause_menu.help_requested.connect(_on_pause_menu_help_requested)
+	_pause_menu.events_toggle_requested.connect(_on_events_toggle_requested)
+	_pause_menu.audio_mute_toggle_requested.connect(_on_audio_mute_toggle_requested)
+	_pause_menu.master_volume_changed.connect(_on_master_volume_changed)
+	_pause_menu.quit_requested.connect(_on_quit_requested)
+
+
+func _sync_pause_menu_state() -> void:
+	if _pause_menu == null:
+		return
+	var summary_shelves: int = _active_shelves.size()
+	var summary_items: int = _count_active_items()
+	if summary_shelves == 0 and _snapshot != null:
+		summary_shelves = _snapshot.sources.size()
+		summary_items = _snapshot.anchors.size()
+	_pause_menu.set_catalog_summary(_origin_label, summary_shelves, summary_items)
+	if _snapshot != null:
+		_pause_menu.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+	else:
+		_pause_menu.set_available_tags([])
+	_pause_menu.set_has_active_shelves(not _active_shelves.is_empty())
+	_pause_menu.set_events_enabled(_scheduler.is_enabled())
+	_pause_menu.set_audio_muted(_audio_player != null and _audio_player.is_muted())
+	if _audio_player != null:
+		_pause_menu.set_master_volume(_audio_player.get_master_volume())
+	elif _user_settings != null:
+		_pause_menu.set_master_volume(_user_settings.master_volume)
+
+
+func _open_pause_menu() -> void:
+	if _pause_menu == null:
+		return
+	_prepare_for_modal(_pause_menu)
+	_sync_pause_menu_state()
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_pause_menu.open_menu()
+	_sync_modal_ui_state()
+
+
+func _close_pause_menu() -> void:
+	if _pause_menu != null and _pause_menu.is_menu_open():
+		_pause_menu.close_menu()
+	_is_looking = false
+	_left_pressing = false
+	_sync_modal_ui_state()
+
+
+func _on_pause_menu_resume_requested() -> void:
+	_close_pause_menu()
+
+
+func _on_pause_menu_raise_all_requested() -> void:
+	_close_pause_menu()
+	_on_raise_all_requested()
+
+
+func _on_pause_menu_collapse_requested() -> void:
+	_close_pause_menu()
+	_on_collapse_requested()
+
+
+func _on_pause_menu_filter_tag_requested(raw_tag: String) -> void:
+	_close_pause_menu()
+	_on_filter_tag_requested(raw_tag)
+
+
+func _on_pause_menu_return_to_desk_requested() -> void:
+	_close_pause_menu()
+	_return_to_desk()
+
+
+func _on_pause_menu_search_palette_requested() -> void:
+	_close_pause_menu()
+	_on_search_palette_toggle_requested()
+
+
+func _on_pause_menu_import_requested() -> void:
+	_close_pause_menu()
+	_on_open_import_requested()
+
+
+func _on_pause_menu_library_manager_requested() -> void:
+	_close_pause_menu()
+	_on_open_library_manager_requested()
+
+
+func _on_pause_menu_settings_requested() -> void:
+	_close_pause_menu()
+	_on_open_settings_requested()
+
+
+func _on_pause_menu_help_requested() -> void:
+	_close_pause_menu()
+	_on_help_toggle_requested()
+
+
+func _on_quit_requested() -> void:
+	if _auto_save_enabled:
+		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
+			_reading_state.save_to_path(_reading_state_path)
+		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
+			_user_settings.save_to_path(_settings_path)
+			_user_settings_dirty = false
+	if is_inside_tree():
+		get_tree().quit()
+
+
 func _apply_user_settings() -> void:
 	if _user_settings == null:
 		return
@@ -1629,12 +1731,6 @@ func _apply_user_settings() -> void:
 		_audio_player.set_master_volume(_user_settings.master_volume)
 		_audio_player.set_muted(_user_settings.muted)
 
-	if _master_volume_slider != null:
-		_syncing_volume_slider = true
-		_master_volume_slider.value = roundf(_user_settings.master_volume * 100.0)
-		_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(round(_master_volume_slider.value))
-		_syncing_volume_slider = false
-
 	var sched_profile_id: String = map_event_profile_to_scheduler_id(_user_settings.event_profile)
 	var events_on: bool = sched_profile_id != AtmosphereScheduler.PROFILE_OFF
 	_scheduler.set_profile(sched_profile_id)
@@ -1646,6 +1742,8 @@ func _apply_user_settings() -> void:
 	if _hud != null:
 		_hud.set_events_enabled(events_on)
 		_hud.set_audio_muted(_user_settings.muted)
+
+	_sync_pause_menu_state()
 
 	if _atmosphere_overlay != null:
 		var tint_var: Variant = mood_profile.get("vignette_tint", AtmosphereOverlay.DEFAULT_MOOD_TINT)
@@ -1702,6 +1800,7 @@ func _load_initial_catalog() -> void:
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_hud.set_status(_origin_label, 0, 0, "WASD anda · Tab alterna mira · clique em um livro para pegar")
+	_sync_pause_menu_state()
 	_refresh_recent_books_stack()
 
 
@@ -1823,6 +1922,8 @@ func _on_events_toggle_requested() -> void:
 		_restore_lamp_flicker()
 	if _hud != null:
 		_hud.set_events_enabled(next_state)
+	if _pause_menu != null:
+		_pause_menu.set_events_enabled(next_state)
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 
@@ -1837,6 +1938,8 @@ func _on_audio_mute_toggle_requested() -> void:
 		_user_settings_dirty = true
 	if _hud != null:
 		_hud.set_audio_muted(next_muted)
+	if _pause_menu != null:
+		_pause_menu.set_audio_muted(next_muted)
 	if not next_muted:
 		_audio_player.play_ui_click()
 
@@ -1914,13 +2017,13 @@ func _on_open_import_requested() -> void:
 func _on_import_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
-	_sync_atmosphere_overlay_intensity()
+	_sync_modal_ui_state()
 
 
 func _on_generic_modal_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
-	_sync_atmosphere_overlay_intensity()
+	_sync_modal_ui_state()
 
 
 func _on_import_cancel_requested() -> void:
@@ -1998,6 +2101,7 @@ func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
 	if _hud != null:
 		_hud.clear_error()
 		_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+	_sync_pause_menu_state()
 	_rebuild_active_view_after_mutation()
 	_refresh_recent_books_stack()
 	if _library_manager != null and _library_manager.visible:
@@ -2799,7 +2903,7 @@ func _open_current_book_in_reader_2d() -> void:
 		open_item.locator if open_item != null else ""
 	)
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
-	_sync_atmosphere_overlay_intensity()
+	_sync_modal_ui_state()
 	_refresh_desk_book_live_pages()
 
 
@@ -2892,7 +2996,7 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 		if open_item != null and not open_item.source_id.is_empty():
 			_record_reading_open(open_item.source_id, clamped_idx, projection.items.size(), open_item.locator)
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
-	_sync_atmosphere_overlay_intensity()
+	_sync_modal_ui_state()
 
 
 func _on_reader_closed() -> void:
@@ -2900,7 +3004,7 @@ func _on_reader_closed() -> void:
 	_open_shelf_id = ""
 	_is_looking = false
 	_left_pressing = false
-	_sync_atmosphere_overlay_intensity()
+	_sync_modal_ui_state()
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
 		_close_desk_book_animated()
 	else:
@@ -3032,6 +3136,7 @@ func _apply_postit_mutation(
 		_audio_player.play_postit_foley(foley_action)
 	_hud.clear_error()
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+	_sync_pause_menu_state()
 	var page_postits: Array[Dictionary] = _refresh_desk_postits()
 	_refresh_all_shelf_postit_tabs()
 	_reader_panel.refresh_postits(_snapshot, mutation.anchor_id, success_message, false, focus_note)

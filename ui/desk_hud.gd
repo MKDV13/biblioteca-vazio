@@ -19,109 +19,193 @@ signal settings_requested
 signal help_requested
 signal desk_favorite_toggle_requested
 
-var _error_banner: PanelContainer = null
-var _error_label: Label = null
+const COLOR_PANEL_BG: Color = Color(0.055, 0.044, 0.036, 0.84)
+const COLOR_HINT_BG: Color = Color(0.055, 0.044, 0.036, 0.74)
+const COLOR_SURFACE_HOVER: Color = Color(0.135, 0.105, 0.078, 0.90)
+const COLOR_BRASS_BORDER: Color = Color(0.71, 0.56, 0.34, 0.65)
+const COLOR_DIVIDER: Color = Color(0.58, 0.45, 0.28, 0.28)
+const COLOR_TITLE: Color = Color(0.95, 0.90, 0.81, 1.0)
+const COLOR_SECONDARY: Color = Color(0.74, 0.67, 0.57, 0.88)
+const COLOR_ACCENT: Color = Color(0.90, 0.72, 0.40, 1.0)
+const COLOR_ERROR: Color = Color(0.92, 0.44, 0.38, 1.0)
+const COLOR_KEY_GUIDE: Color = Color(0.74, 0.67, 0.57, 0.48)
+const COLOR_CROSSHAIR_DOT: Color = Color(0.95, 0.90, 0.81, 0.58)
+const COLOR_CROSSHAIR_RING: Color = Color(0.90, 0.72, 0.40, 0.65)
+const TOAST_HOLD_SEC: float = 3.2
+const TOAST_FADE_SEC: float = 0.45
+
+var _ui_built: bool = false
+var _gameplay_root: Control = null
+var _gameplay_hud_visible: bool = true
+
+var _crosshair_container: Control = null
+var _crosshair_dot: Panel = null
+var _crosshair_ring: Panel = null
+
 var _interaction_hint_banner: PanelContainer = null
 var _interaction_hint_label: Label = null
+
+var _toast_banner: PanelContainer = null
+var _toast_label: Label = null
+var _toast_tween: Tween = null
+
+var _error_banner: PanelContainer = null
+var _error_label: Label = null
+
 var _carry_banner: PanelContainer = null
 var _carry_label: Label = null
+
 var _desk_book_banner: PanelContainer = null
 var _desk_book_label: Label = null
+var _desk_position_label: Label = null
 var _desk_favorite_button: Button = null
 var _desk_prev_button: Button = null
 var _desk_next_button: Button = null
 var _desk_reader_2d_button: Button = null
 var _desk_close_book_button: Button = null
-var _crosshair: ColorRect = null
-var _raise_all_button: Button = null
-var _open_reader_button: Button = null
-var _import_button: Button = null
-var _walk_mode_button: Button = null
-var _desk_shortcut_button: Button = null
-var _tag_selector: OptionButton = null
-var _tag_input: LineEdit = null
-var _filter_button: Button = null
-var _collapse_button: Button = null
-var _status_label: Label = null
-var _search_button: Button = null
-var _manager_button: Button = null
-var _settings_button: Button = null
-var _help_button: Button = null
-var _events_button: Button = null
-var _audio_button: Button = null
+
+var _key_guide_label: Label = null
+
 var _tag_values: Array[String] = []
 var _controls_enabled: bool = true
+var _mouse_captured: bool = false
+var _events_enabled: bool = true
+var _audio_muted: bool = false
+var _last_origin_label: String = ""
 var _last_shelf_count: int = 0
+var _last_item_count: int = 0
 var _has_carried_book: bool = false
 var _has_desk_book: bool = false
 var _interaction_hint_text: String = ""
 var _desk_book_favorite: bool = false
 
+var _style_pill_btn_normal: StyleBoxFlat = null
+var _style_pill_btn_hover: StyleBoxFlat = null
+var _style_pill_btn_disabled: StyleBoxFlat = null
+
 
 func _ready() -> void:
+	_ensure_ui_built()
+
+
+func _ensure_ui_built() -> void:
+	if _ui_built:
+		return
+	_ui_built = true
+	_build_styles()
 	_build_ui()
+
+
+func _can_run_tween() -> bool:
+	return is_inside_tree() and DisplayServer.get_name() != "headless"
+
+
+func _build_serif_font() -> SystemFont:
+	var font: SystemFont = SystemFont.new()
+	font.font_names = PackedStringArray(["Georgia", "Palatino Linotype", "Cambria", "Times New Roman", "Serif"])
+	return font
+
+
+func _build_styles() -> void:
+	_style_pill_btn_normal = StyleBoxFlat.new()
+	_style_pill_btn_normal.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	_style_pill_btn_normal.border_color = Color(0.0, 0.0, 0.0, 0.0)
+	_style_pill_btn_normal.set_border_width_all(1)
+	_style_pill_btn_normal.set_corner_radius_all(4)
+	_style_pill_btn_normal.content_margin_left = 8
+	_style_pill_btn_normal.content_margin_right = 8
+	_style_pill_btn_normal.content_margin_top = 4
+	_style_pill_btn_normal.content_margin_bottom = 4
+
+	_style_pill_btn_hover = StyleBoxFlat.new()
+	_style_pill_btn_hover.bg_color = COLOR_SURFACE_HOVER
+	_style_pill_btn_hover.border_color = COLOR_BRASS_BORDER
+	_style_pill_btn_hover.set_border_width_all(1)
+	_style_pill_btn_hover.set_corner_radius_all(4)
+	_style_pill_btn_hover.content_margin_left = 8
+	_style_pill_btn_hover.content_margin_right = 8
+	_style_pill_btn_hover.content_margin_top = 4
+	_style_pill_btn_hover.content_margin_bottom = 4
+
+	_style_pill_btn_disabled = StyleBoxFlat.new()
+	_style_pill_btn_disabled.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	_style_pill_btn_disabled.border_color = Color(0.0, 0.0, 0.0, 0.0)
+	_style_pill_btn_disabled.set_border_width_all(1)
+	_style_pill_btn_disabled.set_corner_radius_all(4)
+	_style_pill_btn_disabled.content_margin_left = 8
+	_style_pill_btn_disabled.content_margin_right = 8
+	_style_pill_btn_disabled.content_margin_top = 4
+	_style_pill_btn_disabled.content_margin_bottom = 4
+
+
+func set_gameplay_hud_visible(visible_flag: bool) -> void:
+	_ensure_ui_built()
+	_gameplay_hud_visible = visible_flag
+	if _gameplay_root != null:
+		_gameplay_root.visible = visible_flag
+
+
+func set_hud_dimmed(dimmed: bool) -> void:
+	set_gameplay_hud_visible(not dimmed)
+
+
+func is_gameplay_hud_visible() -> bool:
+	return _gameplay_hud_visible
+
+
+func is_desk_bar_visible() -> bool:
+	return _gameplay_hud_visible and _desk_book_banner != null and _desk_book_banner.visible
+
+
+func is_carried_badge_visible() -> bool:
+	return _gameplay_hud_visible and _carry_banner != null and _carry_banner.visible
+
+
+func is_hint_visible() -> bool:
+	return _gameplay_hud_visible and _interaction_hint_banner != null and _interaction_hint_banner.visible
 
 
 func set_available_tags(tags: Array[String]) -> void:
 	_tag_values = tags.duplicate()
-	if _tag_selector == null:
-		return
-	var previous_tag: String = ""
-	if _tag_selector.selected >= 0 and _tag_selector.selected < _tag_selector.item_count:
-		previous_tag = _tag_selector.get_item_text(_tag_selector.selected)
-
-	_tag_selector.clear()
-	if _tag_values.is_empty():
-		_tag_selector.add_item("(sem tags)")
-		_tag_selector.disabled = true
-		return
-
-	var restored_idx: int = 0
-	for idx: int in range(_tag_values.size()):
-		var label: String = "#" + _tag_values[idx]
-		_tag_selector.add_item(label)
-		if label == previous_tag:
-			restored_idx = idx
-	_tag_selector.selected = restored_idx
-	_tag_selector.disabled = not _controls_enabled
 
 
 func set_status(origin_label: String, shelf_count: int, item_count: int, detail: String = "") -> void:
+	_ensure_ui_built()
+	_last_origin_label = origin_label
 	_last_shelf_count = shelf_count
-	_refresh_open_reader_button()
-	if _status_label == null:
+	_last_item_count = item_count
+
+	var clean_detail: String = detail.strip_edges()
+	if clean_detail.is_empty():
 		return
-	var base_text: String = "Origem: %s | Estantes: %d | Itens: %d" % [origin_label, shelf_count, item_count]
-	if not detail.is_empty():
-		base_text += " | %s" % detail
-	_status_label.text = base_text
+	_show_toast(clean_detail)
 
 
 func set_walk_mode_captured(captured: bool) -> void:
-	if _walk_mode_button != null:
-		_walk_mode_button.text = "Cursor (Tab)" if captured else "Andar (Tab)"
-	if _crosshair != null:
-		_crosshair.visible = captured
+	_ensure_ui_built()
+	_mouse_captured = captured
+	if _crosshair_container != null:
+		_crosshair_container.visible = captured
+	_refresh_key_guide()
+	_refresh_hint_layout()
 
 
 func set_events_enabled(enabled: bool) -> void:
-	if _events_button != null:
-		_events_button.text = "Eventos: ON" if enabled else "Eventos: OFF"
+	_events_enabled = enabled
 
 
 func set_audio_muted(muted: bool) -> void:
-	if _audio_button != null:
-		_audio_button.text = "Som: OFF" if muted else "Som: ON"
+	_audio_muted = muted
 
 
 func set_carried_book(book_title: String) -> void:
+	_ensure_ui_built()
 	var clean: String = book_title.strip_edges()
 	_has_carried_book = not clean.is_empty()
-	_refresh_open_reader_button()
 	if _carry_banner == null or _carry_label == null:
 		return
 	if _has_carried_book:
-		_carry_label.text = "Na mão: %s — clique na mesa para depositar e abrir (ou R para voltar à mesa)" % clean
+		_carry_label.text = "Em mãos: %s" % clean
 		_carry_banner.visible = true
 	else:
 		_carry_label.text = ""
@@ -136,21 +220,27 @@ func set_desk_book_mode(
 	can_next: bool = false,
 	turning: bool = false
 ) -> void:
+	_ensure_ui_built()
 	_has_desk_book = active
-	_refresh_open_reader_button()
 	if _desk_book_banner == null:
 		return
 	_desk_book_banner.visible = active
+	_refresh_hint_layout()
 	if not active:
 		return
 
 	var clean_title: String = title.strip_edges()
 	if clean_title.is_empty():
 		clean_title = "Livro aberto"
-	if not position_text.strip_edges().is_empty():
-		_desk_book_label.text = "Na mesa: %s (%s)" % [clean_title, position_text.strip_edges()]
+	_desk_book_label.text = clean_title
+
+	var clean_pos: String = position_text.strip_edges()
+	if not clean_pos.is_empty():
+		_desk_position_label.text = "Pág. %s" % clean_pos
+		_desk_position_label.visible = true
 	else:
-		_desk_book_label.text = "Na mesa: %s" % clean_title
+		_desk_position_label.text = ""
+		_desk_position_label.visible = false
 
 	_desk_prev_button.disabled = turning or not can_prev
 	_desk_next_button.disabled = turning or not can_next
@@ -161,25 +251,30 @@ func set_desk_book_mode(
 
 
 func set_desk_book_favorite(is_favorite: bool) -> void:
+	_ensure_ui_built()
 	_desk_book_favorite = is_favorite
 	if _desk_favorite_button == null:
 		return
 	if is_favorite:
 		_desk_favorite_button.text = "★"
 		_desk_favorite_button.tooltip_text = "Remover dos favoritos"
-		_desk_favorite_button.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36, 1.0))
+		_desk_favorite_button.add_theme_color_override("font_color", COLOR_ACCENT)
 	else:
 		_desk_favorite_button.text = "☆"
 		_desk_favorite_button.tooltip_text = "Marcar como favorito"
-		_desk_favorite_button.add_theme_color_override("font_color", Color(0.92, 0.86, 0.74, 1.0))
+		_desk_favorite_button.add_theme_color_override("font_color", COLOR_TITLE)
 
 
 func set_interaction_hint(text: String) -> void:
+	_ensure_ui_built()
 	_interaction_hint_text = text.strip_edges()
-	if _interaction_hint_banner == null or _interaction_hint_label == null:
-		return
-	_interaction_hint_label.text = _interaction_hint_text
-	_interaction_hint_banner.visible = not _interaction_hint_text.is_empty()
+	var has_hint: bool = not _interaction_hint_text.is_empty()
+	if _interaction_hint_banner != null and _interaction_hint_label != null:
+		_interaction_hint_label.text = _interaction_hint_text
+		_interaction_hint_banner.visible = has_hint
+	if _crosshair_ring != null:
+		_crosshair_ring.visible = has_hint
+	_refresh_hint_layout()
 
 
 func get_interaction_hint() -> String:
@@ -187,13 +282,15 @@ func get_interaction_hint() -> String:
 
 
 func show_error(message: String) -> void:
+	_ensure_ui_built()
 	if _error_banner == null or _error_label == null:
 		return
-	_error_label.text = "ERRO DE CATÁLOGO: %s" % message
+	_error_label.text = message
 	_error_banner.visible = true
 
 
 func clear_error() -> void:
+	_ensure_ui_built()
 	if _error_banner == null or _error_label == null:
 		return
 	_error_label.text = ""
@@ -201,341 +298,394 @@ func clear_error() -> void:
 
 
 func set_controls_enabled(enabled: bool) -> void:
+	_ensure_ui_built()
 	_controls_enabled = enabled
-	if _raise_all_button != null:
-		_raise_all_button.disabled = not enabled
-	_refresh_open_reader_button()
-	if _import_button != null:
-		_import_button.disabled = not enabled
-	if _walk_mode_button != null:
-		_walk_mode_button.disabled = not enabled
-	if _desk_shortcut_button != null:
-		_desk_shortcut_button.disabled = not enabled
-	if _tag_selector != null:
-		_tag_selector.disabled = (not enabled) or _tag_values.is_empty()
-	if _tag_input != null:
-		_tag_input.editable = enabled
-	if _filter_button != null:
-		_filter_button.disabled = not enabled
-	if _collapse_button != null:
-		_collapse_button.disabled = not enabled
-	if _search_button != null:
-		_search_button.disabled = not enabled
-	if _manager_button != null:
-		_manager_button.disabled = not enabled
 	if _desk_favorite_button != null:
 		_desk_favorite_button.disabled = not enabled
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.disabled = not enabled
 
 
-func _refresh_open_reader_button() -> void:
-	if _open_reader_button == null:
+func _show_toast(text: String) -> void:
+	if _toast_banner == null or _toast_label == null:
 		return
-	var has_target: bool = _last_shelf_count > 0 or _has_carried_book or _has_desk_book
-	_open_reader_button.disabled = (not _controls_enabled) or (not has_target)
+	_kill_toast_tween()
+	_toast_label.text = text
+	_toast_banner.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	_toast_banner.visible = true
+	if _can_run_tween():
+		var tween: Tween = create_tween()
+		_toast_tween = tween
+		tween.tween_interval(TOAST_HOLD_SEC)
+		tween.tween_property(_toast_banner, "modulate:a", 0.0, TOAST_FADE_SEC)
+		tween.tween_callback(_on_toast_fade_finished)
+
+
+func _on_toast_fade_finished() -> void:
+	if _toast_banner != null:
+		_toast_banner.visible = false
+		_toast_banner.modulate.a = 1.0
+
+
+func _kill_toast_tween() -> void:
+	if _toast_tween != null and _toast_tween.is_valid():
+		_toast_tween.kill()
+	_toast_tween = null
+
+
+func _refresh_key_guide() -> void:
+	if _key_guide_label == null:
+		return
+	var tab_label: String = "Tab Cursor" if _mouse_captured else "Tab Andar"
+	_key_guide_label.text = "ESC Menu · Ctrl+K Buscar · %s" % tab_label
+
+
+func _refresh_hint_layout() -> void:
+	if _interaction_hint_banner == null:
+		return
+	if _mouse_captured:
+		_interaction_hint_banner.anchor_left = 0.5
+		_interaction_hint_banner.anchor_right = 0.5
+		_interaction_hint_banner.anchor_top = 0.5
+		_interaction_hint_banner.anchor_bottom = 0.5
+		_interaction_hint_banner.offset_left = -220.0
+		_interaction_hint_banner.offset_right = 220.0
+		_interaction_hint_banner.offset_top = 22.0
+		_interaction_hint_banner.offset_bottom = 48.0
+		_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_END
+	else:
+		_interaction_hint_banner.anchor_left = 0.5
+		_interaction_hint_banner.anchor_right = 0.5
+		_interaction_hint_banner.anchor_top = 1.0
+		_interaction_hint_banner.anchor_bottom = 1.0
+		_interaction_hint_banner.offset_left = -220.0
+		_interaction_hint_banner.offset_right = 220.0
+		var bottom_y: float = -78.0 if _has_desk_book else -24.0
+		_interaction_hint_banner.offset_top = bottom_y - 26.0
+		_interaction_hint_banner.offset_bottom = bottom_y
+		_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
+func _style_pill_button(btn: Button) -> void:
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 12)
+	btn.add_theme_color_override("font_color", COLOR_TITLE)
+	btn.add_theme_color_override("font_hover_color", COLOR_ACCENT)
+	btn.add_theme_color_override("font_pressed_color", COLOR_ACCENT)
+	btn.add_theme_color_override("font_disabled_color", Color(0.74, 0.67, 0.57, 0.35))
+	btn.add_theme_stylebox_override("normal", _style_pill_btn_normal)
+	btn.add_theme_stylebox_override("hover", _style_pill_btn_hover)
+	btn.add_theme_stylebox_override("focus", _style_pill_btn_hover)
+	btn.add_theme_stylebox_override("pressed", _style_pill_btn_hover)
+	btn.add_theme_stylebox_override("disabled", _style_pill_btn_disabled)
 
 
 func _build_ui() -> void:
-	_crosshair = ColorRect.new()
-	_crosshair.name = "WalkCrosshair"
-	_crosshair.visible = false
-	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_crosshair.color = Color(0.95, 0.90, 0.78, 0.78)
-	add_child(_crosshair)
-	_crosshair.anchor_left = 0.5
-	_crosshair.anchor_right = 0.5
-	_crosshair.anchor_top = 0.5
-	_crosshair.anchor_bottom = 0.5
-	_crosshair.offset_left = -2.0
-	_crosshair.offset_right = 2.0
-	_crosshair.offset_top = -2.0
-	_crosshair.offset_bottom = 2.0
+	_gameplay_root = Control.new()
+	_gameplay_root.name = "GameplayHudRoot"
+	_gameplay_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gameplay_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_gameplay_root.visible = _gameplay_hud_visible
+	add_child(_gameplay_root)
 
-	var anchor_box: CenterContainer = CenterContainer.new()
-	anchor_box.name = "HudBottomCenter"
-	anchor_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	anchor_box.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	anchor_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	anchor_box.offset_bottom = -8.0
-	add_child(anchor_box)
+	# 1. Retículo mínimo no centro (visível apenas em modo Walk/capturado)
+	_crosshair_container = Control.new()
+	_crosshair_container.name = "WalkCrosshair"
+	_crosshair_container.visible = false
+	_crosshair_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_container.anchor_left = 0.5
+	_crosshair_container.anchor_right = 0.5
+	_crosshair_container.anchor_top = 0.5
+	_crosshair_container.anchor_bottom = 0.5
+	_crosshair_container.offset_left = -8.0
+	_crosshair_container.offset_right = 8.0
+	_crosshair_container.offset_top = -8.0
+	_crosshair_container.offset_bottom = 8.0
+	_gameplay_root.add_child(_crosshair_container)
 
-	var stack: VBoxContainer = VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 5)
-	anchor_box.add_child(stack)
+	_crosshair_ring = Panel.new()
+	_crosshair_ring.name = "CrosshairRing"
+	_crosshair_ring.visible = false
+	_crosshair_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_ring.anchor_left = 0.5
+	_crosshair_ring.anchor_right = 0.5
+	_crosshair_ring.anchor_top = 0.5
+	_crosshair_ring.anchor_bottom = 0.5
+	_crosshair_ring.offset_left = -7.0
+	_crosshair_ring.offset_right = 7.0
+	_crosshair_ring.offset_top = -7.0
+	_crosshair_ring.offset_bottom = 7.0
+	var ring_style: StyleBoxFlat = StyleBoxFlat.new()
+	ring_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	ring_style.border_color = COLOR_CROSSHAIR_RING
+	ring_style.set_border_width_all(1)
+	ring_style.set_corner_radius_all(7)
+	_crosshair_ring.add_theme_stylebox_override("panel", ring_style)
+	_crosshair_container.add_child(_crosshair_ring)
 
+	_crosshair_dot = Panel.new()
+	_crosshair_dot.name = "CrosshairDot"
+	_crosshair_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_dot.anchor_left = 0.5
+	_crosshair_dot.anchor_right = 0.5
+	_crosshair_dot.anchor_top = 0.5
+	_crosshair_dot.anchor_bottom = 0.5
+	_crosshair_dot.offset_left = -2.0
+	_crosshair_dot.offset_right = 2.0
+	_crosshair_dot.offset_top = -2.0
+	_crosshair_dot.offset_bottom = 2.0
+	var dot_style: StyleBoxFlat = StyleBoxFlat.new()
+	dot_style.bg_color = COLOR_CROSSHAIR_DOT
+	dot_style.set_corner_radius_all(2)
+	_crosshair_dot.add_theme_stylebox_override("panel", dot_style)
+	_crosshair_container.add_child(_crosshair_dot)
+
+	# 2. Dica contextual flutuante
 	_interaction_hint_banner = PanelContainer.new()
 	_interaction_hint_banner.name = "InteractionHintBanner"
 	_interaction_hint_banner.visible = false
 	_interaction_hint_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_interaction_hint_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var hint_style: StyleBoxFlat = StyleBoxFlat.new()
-	hint_style.bg_color = Color(0.06, 0.052, 0.042, 0.84)
-	hint_style.border_color = Color(0.46, 0.37, 0.25, 0.72)
+	hint_style.bg_color = COLOR_HINT_BG
+	hint_style.border_color = COLOR_DIVIDER
 	hint_style.set_border_width_all(1)
-	hint_style.set_corner_radius_all(4)
-	hint_style.content_margin_left = 10
-	hint_style.content_margin_right = 10
-	hint_style.content_margin_top = 2
-	hint_style.content_margin_bottom = 2
+	hint_style.set_corner_radius_all(12)
+	hint_style.content_margin_left = 12
+	hint_style.content_margin_right = 12
+	hint_style.content_margin_top = 3
+	hint_style.content_margin_bottom = 3
 	_interaction_hint_banner.add_theme_stylebox_override("panel", hint_style)
-	stack.add_child(_interaction_hint_banner)
+	_gameplay_root.add_child(_interaction_hint_banner)
 
 	_interaction_hint_label = Label.new()
 	_interaction_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_interaction_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_interaction_hint_label.add_theme_font_size_override("font_size", 12)
-	_interaction_hint_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.76, 1.0))
+	_interaction_hint_label.add_theme_color_override("font_color", COLOR_TITLE)
+	_interaction_hint_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.65))
+	_interaction_hint_label.add_theme_constant_override("shadow_offset_y", 1)
 	_interaction_hint_banner.add_child(_interaction_hint_label)
+	_refresh_hint_layout()
+
+	# 3. Barra única de leitura na mesa (visível somente com livro aberto na mesa)
+	var desk_anchor: CenterContainer = CenterContainer.new()
+	desk_anchor.name = "DeskBookBottomAnchor"
+	desk_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	desk_anchor.anchor_left = 0.0
+	desk_anchor.anchor_right = 1.0
+	desk_anchor.anchor_top = 1.0
+	desk_anchor.anchor_bottom = 1.0
+	desk_anchor.offset_top = -72.0
+	desk_anchor.offset_bottom = -22.0
+	desk_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_gameplay_root.add_child(desk_anchor)
+
+	_desk_book_banner = PanelContainer.new()
+	_desk_book_banner.name = "DeskBookBanner"
+	_desk_book_banner.visible = false
+	var desk_style: StyleBoxFlat = StyleBoxFlat.new()
+	desk_style.bg_color = COLOR_PANEL_BG
+	desk_style.border_color = COLOR_BRASS_BORDER
+	desk_style.set_border_width_all(1)
+	desk_style.set_corner_radius_all(8)
+	desk_style.content_margin_left = 14
+	desk_style.content_margin_right = 10
+	desk_style.content_margin_top = 6
+	desk_style.content_margin_bottom = 6
+	_desk_book_banner.add_theme_stylebox_override("panel", desk_style)
+	desk_anchor.add_child(_desk_book_banner)
+
+	var desk_row: HBoxContainer = HBoxContainer.new()
+	desk_row.add_theme_constant_override("separation", 8)
+	_desk_book_banner.add_child(desk_row)
+
+	_desk_book_label = Label.new()
+	_desk_book_label.name = "DeskBookTitleLabel"
+	_desk_book_label.custom_minimum_size = Vector2(120.0, 0.0)
+	_desk_book_label.clip_text = false
+	_desk_book_label.add_theme_font_override("font", _build_serif_font())
+	_desk_book_label.add_theme_font_size_override("font_size", 14)
+	_desk_book_label.add_theme_color_override("font_color", COLOR_TITLE)
+	desk_row.add_child(_desk_book_label)
+
+	_desk_position_label = Label.new()
+	_desk_position_label.name = "DeskBookPositionLabel"
+	_desk_position_label.add_theme_font_size_override("font_size", 12)
+	_desk_position_label.add_theme_color_override("font_color", COLOR_SECONDARY)
+	desk_row.add_child(_desk_position_label)
+
+	var v_div: ColorRect = ColorRect.new()
+	v_div.custom_minimum_size = Vector2(1.0, 18.0)
+	v_div.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	v_div.color = COLOR_DIVIDER
+	v_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	desk_row.add_child(v_div)
+
+	_desk_favorite_button = Button.new()
+	_desk_favorite_button.name = "DeskFavoriteButton"
+	_desk_favorite_button.text = "☆"
+	_desk_favorite_button.custom_minimum_size = Vector2(28.0, 0.0)
+	_desk_favorite_button.tooltip_text = "Marcar como favorito"
+	_style_pill_button(_desk_favorite_button)
+	_desk_favorite_button.add_theme_font_size_override("font_size", 14)
+	_desk_favorite_button.pressed.connect(_on_desk_favorite_pressed)
+	desk_row.add_child(_desk_favorite_button)
+	set_desk_book_favorite(_desk_book_favorite)
+
+	_desk_prev_button = Button.new()
+	_desk_prev_button.name = "DeskPrevButton"
+	_desk_prev_button.text = "‹"
+	_desk_prev_button.custom_minimum_size = Vector2(28.0, 0.0)
+	_desk_prev_button.tooltip_text = "Página anterior (←)"
+	_style_pill_button(_desk_prev_button)
+	_desk_prev_button.add_theme_font_size_override("font_size", 16)
+	_desk_prev_button.pressed.connect(_on_desk_prev_pressed)
+	desk_row.add_child(_desk_prev_button)
+
+	_desk_next_button = Button.new()
+	_desk_next_button.name = "DeskNextButton"
+	_desk_next_button.text = "›"
+	_desk_next_button.custom_minimum_size = Vector2(28.0, 0.0)
+	_desk_next_button.tooltip_text = "Próxima página (→)"
+	_style_pill_button(_desk_next_button)
+	_desk_next_button.add_theme_font_size_override("font_size", 16)
+	_desk_next_button.pressed.connect(_on_desk_next_pressed)
+	desk_row.add_child(_desk_next_button)
+
+	_desk_reader_2d_button = Button.new()
+	_desk_reader_2d_button.name = "DeskReader2DButton"
+	_desk_reader_2d_button.text = "Leitor 2D"
+	_style_pill_button(_desk_reader_2d_button)
+	_desk_reader_2d_button.pressed.connect(_on_desk_reader_2d_pressed)
+	desk_row.add_child(_desk_reader_2d_button)
+
+	_desk_close_book_button = Button.new()
+	_desk_close_book_button.name = "DeskCloseBookButton"
+	_desk_close_book_button.text = "Fechar"
+	_style_pill_button(_desk_close_book_button)
+	_desk_close_book_button.pressed.connect(_on_desk_close_book_pressed)
+	desk_row.add_child(_desk_close_book_button)
+
+	# 4. Indicador discreto de livro carregado (canto inferior esquerdo)
+	_carry_banner = PanelContainer.new()
+	_carry_banner.name = "CarryBanner"
+	_carry_banner.visible = false
+	_carry_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_carry_banner.anchor_left = 0.0
+	_carry_banner.anchor_right = 0.0
+	_carry_banner.anchor_top = 1.0
+	_carry_banner.anchor_bottom = 1.0
+	_carry_banner.offset_left = 20.0
+	_carry_banner.offset_right = 360.0
+	_carry_banner.offset_top = -54.0
+	_carry_banner.offset_bottom = -22.0
+	_carry_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var carry_style: StyleBoxFlat = StyleBoxFlat.new()
+	carry_style.bg_color = COLOR_PANEL_BG
+	carry_style.border_color = COLOR_BRASS_BORDER
+	carry_style.set_border_width_all(1)
+	carry_style.set_corner_radius_all(6)
+	carry_style.content_margin_left = 12
+	carry_style.content_margin_right = 12
+	carry_style.content_margin_top = 5
+	carry_style.content_margin_bottom = 5
+	_carry_banner.add_theme_stylebox_override("panel", carry_style)
+	_gameplay_root.add_child(_carry_banner)
+
+	_carry_label = Label.new()
+	_carry_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_carry_label.clip_text = true
+	_carry_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_carry_label.add_theme_font_size_override("font_size", 12)
+	_carry_label.add_theme_color_override("font_color", COLOR_ACCENT)
+	_carry_banner.add_child(_carry_label)
+
+	# 5. Micro-toast transitório de status + banner de erro (topo central)
+	var top_anchor: CenterContainer = CenterContainer.new()
+	top_anchor.name = "HudTopCenter"
+	top_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_anchor.anchor_left = 0.0
+	top_anchor.anchor_right = 1.0
+	top_anchor.anchor_top = 0.0
+	top_anchor.anchor_bottom = 0.0
+	top_anchor.offset_top = 16.0
+	top_anchor.offset_bottom = 96.0
+	_gameplay_root.add_child(top_anchor)
+
+	var top_stack: VBoxContainer = VBoxContainer.new()
+	top_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_stack.add_theme_constant_override("separation", 6)
+	top_anchor.add_child(top_stack)
 
 	_error_banner = PanelContainer.new()
 	_error_banner.name = "ErrorBanner"
 	_error_banner.visible = false
 	var error_style: StyleBoxFlat = StyleBoxFlat.new()
-	error_style.bg_color = Color(0.38, 0.11, 0.11, 0.94)
-	error_style.border_color = Color(0.85, 0.32, 0.32, 1.0)
+	error_style.bg_color = Color(0.14, 0.055, 0.048, 0.92)
+	error_style.border_color = COLOR_ERROR
 	error_style.set_border_width_all(1)
-	error_style.set_corner_radius_all(4)
-	error_style.content_margin_left = 10
-	error_style.content_margin_right = 10
-	error_style.content_margin_top = 4
-	error_style.content_margin_bottom = 4
+	error_style.set_corner_radius_all(6)
+	error_style.content_margin_left = 14
+	error_style.content_margin_right = 14
+	error_style.content_margin_top = 6
+	error_style.content_margin_bottom = 6
 	_error_banner.add_theme_stylebox_override("panel", error_style)
-	stack.add_child(_error_banner)
+	top_stack.add_child(_error_banner)
 
 	_error_label = Label.new()
 	_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_error_label.custom_minimum_size = Vector2(640.0, 0.0)
-	_error_label.add_theme_font_size_override("font_size", 13)
-	_error_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.90, 1.0))
+	_error_label.custom_minimum_size = Vector2(360.0, 0.0)
+	_error_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_error_label.add_theme_font_size_override("font_size", 12)
+	_error_label.add_theme_color_override("font_color", COLOR_ERROR)
 	_error_banner.add_child(_error_label)
 
-	_carry_banner = PanelContainer.new()
-	_carry_banner.name = "CarryBanner"
-	_carry_banner.visible = false
-	_carry_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var carry_style: StyleBoxFlat = StyleBoxFlat.new()
-	carry_style.bg_color = Color(0.11, 0.09, 0.06, 0.90)
-	carry_style.border_color = Color(0.62, 0.48, 0.28, 0.92)
-	carry_style.set_border_width_all(1)
-	carry_style.set_corner_radius_all(4)
-	carry_style.content_margin_left = 10
-	carry_style.content_margin_right = 10
-	carry_style.content_margin_top = 3
-	carry_style.content_margin_bottom = 3
-	_carry_banner.add_theme_stylebox_override("panel", carry_style)
-	stack.add_child(_carry_banner)
+	_toast_banner = PanelContainer.new()
+	_toast_banner.name = "StatusToastBanner"
+	_toast_banner.visible = false
+	_toast_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var toast_style: StyleBoxFlat = StyleBoxFlat.new()
+	toast_style.bg_color = COLOR_HINT_BG
+	toast_style.border_color = COLOR_DIVIDER
+	toast_style.set_border_width_all(1)
+	toast_style.set_corner_radius_all(6)
+	toast_style.content_margin_left = 14
+	toast_style.content_margin_right = 14
+	toast_style.content_margin_top = 4
+	toast_style.content_margin_bottom = 4
+	_toast_banner.add_theme_stylebox_override("panel", toast_style)
+	top_stack.add_child(_toast_banner)
 
-	_carry_label = Label.new()
-	_carry_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_carry_label.add_theme_font_size_override("font_size", 12)
-	_carry_label.add_theme_color_override("font_color", Color(0.96, 0.88, 0.72, 1.0))
-	_carry_banner.add_child(_carry_label)
+	_toast_label = Label.new()
+	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.add_theme_font_size_override("font_size", 12)
+	_toast_label.add_theme_color_override("font_color", COLOR_SECONDARY)
+	_toast_banner.add_child(_toast_label)
 
-	# Barra híbrida para o livro 3D aberto na mesa (folhear 3D + atalho para Leitor 2D)
-	_desk_book_banner = PanelContainer.new()
-	_desk_book_banner.name = "DeskBookBanner"
-	_desk_book_banner.visible = false
-	var desk_book_style: StyleBoxFlat = StyleBoxFlat.new()
-	desk_book_style.bg_color = Color(0.09, 0.08, 0.065, 0.94)
-	desk_book_style.border_color = Color(0.66, 0.52, 0.30, 0.95)
-	desk_book_style.set_border_width_all(1)
-	desk_book_style.set_corner_radius_all(4)
-	desk_book_style.content_margin_left = 10
-	desk_book_style.content_margin_right = 10
-	desk_book_style.content_margin_top = 4
-	desk_book_style.content_margin_bottom = 4
-	_desk_book_banner.add_theme_stylebox_override("panel", desk_book_style)
-	stack.add_child(_desk_book_banner)
-
-	var desk_book_row: HBoxContainer = HBoxContainer.new()
-	desk_book_row.add_theme_constant_override("separation", 6)
-	_desk_book_banner.add_child(desk_book_row)
-
-	_desk_book_label = Label.new()
-	_desk_book_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_desk_book_label.add_theme_font_size_override("font_size", 12)
-	_desk_book_label.add_theme_color_override("font_color", Color(0.96, 0.89, 0.75, 1.0))
-	desk_book_row.add_child(_desk_book_label)
-
-	_desk_favorite_button = Button.new()
-	_desk_favorite_button.name = "DeskFavoriteButton"
-	_desk_favorite_button.text = "☆"
-	_desk_favorite_button.custom_minimum_size = Vector2(30.0, 0.0)
-	_desk_favorite_button.focus_mode = Control.FOCUS_NONE
-	_desk_favorite_button.add_theme_font_size_override("font_size", 13)
-	_desk_favorite_button.tooltip_text = "Marcar como favorito"
-	_desk_favorite_button.pressed.connect(_on_desk_favorite_pressed)
-	desk_book_row.add_child(_desk_favorite_button)
-	set_desk_book_favorite(_desk_book_favorite)
-
-	_desk_prev_button = Button.new()
-	_desk_prev_button.text = "◀ Anterior"
-	_desk_prev_button.focus_mode = Control.FOCUS_NONE
-	_desk_prev_button.add_theme_font_size_override("font_size", 12)
-	_desk_prev_button.pressed.connect(_on_desk_prev_pressed)
-	desk_book_row.add_child(_desk_prev_button)
-
-	_desk_next_button = Button.new()
-	_desk_next_button.text = "Próxima ▶"
-	_desk_next_button.focus_mode = Control.FOCUS_NONE
-	_desk_next_button.add_theme_font_size_override("font_size", 12)
-	_desk_next_button.pressed.connect(_on_desk_next_pressed)
-	desk_book_row.add_child(_desk_next_button)
-
-	_desk_reader_2d_button = Button.new()
-	_desk_reader_2d_button.text = "Leitor 2D (Zoom)"
-	_desk_reader_2d_button.focus_mode = Control.FOCUS_NONE
-	_desk_reader_2d_button.add_theme_font_size_override("font_size", 12)
-	_desk_reader_2d_button.pressed.connect(_on_desk_reader_2d_pressed)
-	desk_book_row.add_child(_desk_reader_2d_button)
-
-	_desk_close_book_button = Button.new()
-	_desk_close_book_button.text = "Fechar livro"
-	_desk_close_book_button.focus_mode = Control.FOCUS_NONE
-	_desk_close_book_button.add_theme_font_size_override("font_size", 12)
-	_desk_close_book_button.pressed.connect(_on_desk_close_book_pressed)
-	desk_book_row.add_child(_desk_close_book_button)
-
-	var bar_panel: PanelContainer = PanelContainer.new()
-	bar_panel.name = "DeskBarPanel"
-	var bar_style: StyleBoxFlat = StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.05, 0.055, 0.072, 0.88)
-	bar_style.border_color = Color(0.24, 0.25, 0.28, 0.88)
-	bar_style.set_border_width_all(1)
-	bar_style.set_corner_radius_all(5)
-	bar_style.content_margin_left = 10
-	bar_style.content_margin_right = 10
-	bar_style.content_margin_top = 6
-	bar_style.content_margin_bottom = 6
-	bar_panel.add_theme_stylebox_override("panel", bar_style)
-	stack.add_child(bar_panel)
-
-	var bar_content: VBoxContainer = VBoxContainer.new()
-	bar_content.add_theme_constant_override("separation", 4)
-	bar_panel.add_child(bar_content)
-
-	var controls_row: HBoxContainer = HBoxContainer.new()
-	controls_row.add_theme_constant_override("separation", 5)
-	bar_content.add_child(controls_row)
-
-	_raise_all_button = Button.new()
-	_raise_all_button.text = "Erguer todas"
-	_raise_all_button.focus_mode = Control.FOCUS_NONE
-	_raise_all_button.pressed.connect(_on_raise_all_pressed)
-	controls_row.add_child(_raise_all_button)
-
-	_open_reader_button = Button.new()
-	_open_reader_button.text = "Abrir"
-	_open_reader_button.disabled = true
-	_open_reader_button.focus_mode = Control.FOCUS_NONE
-	_open_reader_button.pressed.connect(_on_open_reader_pressed)
-	controls_row.add_child(_open_reader_button)
-
-	_import_button = Button.new()
-	_import_button.text = "Importar"
-	_import_button.focus_mode = Control.FOCUS_NONE
-	_import_button.pressed.connect(_on_import_pressed)
-	controls_row.add_child(_import_button)
-
-	_walk_mode_button = Button.new()
-	_walk_mode_button.text = "Andar (Tab)"
-	_walk_mode_button.focus_mode = Control.FOCUS_NONE
-	_walk_mode_button.pressed.connect(_on_walk_mode_pressed)
-	controls_row.add_child(_walk_mode_button)
-
-	_desk_shortcut_button = Button.new()
-	_desk_shortcut_button.text = "Mesa (R)"
-	_desk_shortcut_button.focus_mode = Control.FOCUS_NONE
-	_desk_shortcut_button.pressed.connect(_on_return_to_desk_pressed)
-	controls_row.add_child(_desk_shortcut_button)
-
-	_tag_selector = OptionButton.new()
-	_tag_selector.custom_minimum_size = Vector2(110.0, 0.0)
-	_tag_selector.focus_mode = Control.FOCUS_NONE
-	controls_row.add_child(_tag_selector)
-
-	_tag_input = LineEdit.new()
-	_tag_input.placeholder_text = "#mecha"
-	_tag_input.custom_minimum_size = Vector2(112.0, 0.0)
-	_tag_input.text_submitted.connect(_on_tag_input_submitted)
-	controls_row.add_child(_tag_input)
-
-	_filter_button = Button.new()
-	_filter_button.text = "Filtrar"
-	_filter_button.focus_mode = Control.FOCUS_NONE
-	_filter_button.pressed.connect(_on_filter_pressed)
-	controls_row.add_child(_filter_button)
-
-	_collapse_button = Button.new()
-	_collapse_button.text = "Recolher"
-	_collapse_button.focus_mode = Control.FOCUS_NONE
-	_collapse_button.pressed.connect(_on_collapse_pressed)
-	controls_row.add_child(_collapse_button)
-
-	var status_row: HBoxContainer = HBoxContainer.new()
-	status_row.add_theme_constant_override("separation", 6)
-	bar_content.add_child(status_row)
-
-	_status_label = Label.new()
-	_status_label.text = "Origem: carregando... | Estantes: 0 | Itens: 0"
-	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status_label.custom_minimum_size = Vector2(260.0, 0.0)
-	_status_label.clip_text = true
-	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_status_label.add_theme_font_size_override("font_size", 12)
-	_status_label.add_theme_color_override("font_color", Color(0.74, 0.75, 0.78, 1.0))
-	status_row.add_child(_status_label)
-
-	_search_button = Button.new()
-	_search_button.name = "SearchPaletteButton"
-	_search_button.text = "Buscar"
-	_search_button.tooltip_text = "Busca global (Ctrl+K)"
-	_search_button.focus_mode = Control.FOCUS_NONE
-	_search_button.add_theme_font_size_override("font_size", 12)
-	_search_button.pressed.connect(_on_search_palette_pressed)
-	status_row.add_child(_search_button)
-
-	_manager_button = Button.new()
-	_manager_button.name = "LibraryManagerButton"
-	_manager_button.text = "Acervo"
-	_manager_button.tooltip_text = "Gerenciar acervo (M)"
-	_manager_button.focus_mode = Control.FOCUS_NONE
-	_manager_button.add_theme_font_size_override("font_size", 12)
-	_manager_button.pressed.connect(_on_library_manager_pressed)
-	status_row.add_child(_manager_button)
-
-	_settings_button = Button.new()
-	_settings_button.name = "SettingsButton"
-	_settings_button.text = "Config"
-	_settings_button.tooltip_text = "Configurações (Esc)"
-	_settings_button.focus_mode = Control.FOCUS_NONE
-	_settings_button.add_theme_font_size_override("font_size", 12)
-	_settings_button.pressed.connect(_on_settings_pressed)
-	status_row.add_child(_settings_button)
-
-	_help_button = Button.new()
-	_help_button.name = "HelpButton"
-	_help_button.text = "Ajuda"
-	_help_button.tooltip_text = "Ajuda e atalhos (F1)"
-	_help_button.focus_mode = Control.FOCUS_NONE
-	_help_button.add_theme_font_size_override("font_size", 12)
-	_help_button.pressed.connect(_on_help_pressed)
-	status_row.add_child(_help_button)
-
-	_events_button = Button.new()
-	_events_button.text = "Eventos: ON"
-	_events_button.focus_mode = Control.FOCUS_NONE
-	_events_button.add_theme_font_size_override("font_size", 12)
-	_events_button.pressed.connect(_on_events_toggle_pressed)
-	status_row.add_child(_events_button)
-
-	_audio_button = Button.new()
-	_audio_button.text = "Som: ON"
-	_audio_button.focus_mode = Control.FOCUS_NONE
-	_audio_button.add_theme_font_size_override("font_size", 12)
-	_audio_button.pressed.connect(_on_audio_mute_toggle_pressed)
-	status_row.add_child(_audio_button)
+	# 6. Micro-guia de teclas ultra discreto (canto superior direito)
+	_key_guide_label = Label.new()
+	_key_guide_label.name = "KeyGuideLabel"
+	_key_guide_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_key_guide_label.anchor_left = 1.0
+	_key_guide_label.anchor_right = 1.0
+	_key_guide_label.anchor_top = 0.0
+	_key_guide_label.anchor_bottom = 0.0
+	_key_guide_label.offset_left = -320.0
+	_key_guide_label.offset_right = -18.0
+	_key_guide_label.offset_top = 14.0
+	_key_guide_label.offset_bottom = 34.0
+	_key_guide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_key_guide_label.add_theme_font_size_override("font_size", 12)
+	_key_guide_label.add_theme_color_override("font_color", COLOR_KEY_GUIDE)
+	_key_guide_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.55))
+	_key_guide_label.add_theme_constant_override("shadow_offset_y", 1)
+	_gameplay_root.add_child(_key_guide_label)
+	_refresh_key_guide()
 
 
 func _on_raise_all_pressed() -> void:
@@ -603,13 +753,8 @@ func _on_desk_favorite_pressed() -> void:
 
 
 func _on_filter_pressed() -> void:
-	var typed: String = _tag_input.text.strip_edges()
-	if not typed.is_empty():
-		filter_tag_requested.emit(typed)
-		return
-	var selected_idx: int = _tag_selector.selected
-	if selected_idx >= 0 and selected_idx < _tag_values.size():
-		filter_tag_requested.emit(_tag_values[selected_idx])
+	if not _tag_values.is_empty():
+		filter_tag_requested.emit(_tag_values[0])
 		return
 	filter_tag_requested.emit("")
 

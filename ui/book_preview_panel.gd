@@ -174,6 +174,9 @@ func show_preview(
 
 	_kill_fade_tween()
 	visible = true
+	if not _can_run_tween():
+		modulate.a = 1.0
+		return
 	var tween: Tween = create_tween()
 	_fade_tween = tween
 	tween.tween_property(self, "modulate:a", 1.0, FADE_IN_DURATION_SEC)
@@ -182,7 +185,7 @@ func show_preview(
 func hide_preview(immediate: bool = false) -> void:
 	_current_key = ""
 	_kill_fade_tween()
-	if immediate:
+	if immediate or not _can_run_tween():
 		modulate.a = 0.0
 		visible = false
 		return
@@ -193,6 +196,10 @@ func hide_preview(immediate: bool = false) -> void:
 	_fade_tween = tween
 	tween.tween_property(self, "modulate:a", 0.0, FADE_OUT_DURATION_SEC)
 	tween.tween_callback(_on_fade_out_finished)
+
+
+func _can_run_tween() -> bool:
+	return is_inside_tree() and DisplayServer.get_name() != "headless"
 
 
 func _on_fade_out_finished() -> void:
@@ -234,19 +241,25 @@ func _apply_preview_data(data: Dictionary) -> void:
 	_excerpt_label.text = str(data.get("excerpt", EMPTY_NOTE_TEXT))
 
 
+func _build_serif_font() -> SystemFont:
+	var font: SystemFont = SystemFont.new()
+	font.font_names = PackedStringArray(["Georgia", "Palatino Linotype", "Cambria", "Times New Roman", "Serif"])
+	return font
+
+
 func _build_ui() -> void:
 	_panel = PanelContainer.new()
 	_panel.name = "PreviewCard"
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.clip_contents = true
 	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = Color(0.032, 0.036, 0.044, 0.90)
-	style.border_color = Color(0.32, 0.34, 0.38, 0.85)
+	style.bg_color = Color(0.055, 0.044, 0.036, 0.88)
+	style.border_color = Color(0.71, 0.56, 0.34, 0.58)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(3)
+	style.set_corner_radius_all(6)
 	style.content_margin_left = 0
 	style.content_margin_right = 14
-	style.content_margin_top = 12
+	style.content_margin_top = 0
 	style.content_margin_bottom = 12
 	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
@@ -262,10 +275,29 @@ func _build_ui() -> void:
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
+	var outer_col: VBoxContainer = VBoxContainer.new()
+	outer_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer_col.add_theme_constant_override("separation", 0)
+	_panel.add_child(outer_col)
+
+	var top_accent: ColorRect = ColorRect.new()
+	top_accent.name = "TopAccentBar"
+	top_accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_accent.custom_minimum_size = Vector2(0.0, 2.0)
+	top_accent.color = Color(0.90, 0.72, 0.40, 0.72)
+	outer_col.add_child(top_accent)
+
+	var body_margin: MarginContainer = MarginContainer.new()
+	body_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body_margin.add_theme_constant_override("margin_top", 10)
+	outer_col.add_child(body_margin)
+
 	var row: HBoxContainer = HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 12)
-	_panel.add_child(row)
+	body_margin.add_child(row)
 
 	_accent_bar = ColorRect.new()
 	_accent_bar.name = "AccentBar"
@@ -290,27 +322,28 @@ func _build_ui() -> void:
 	_format_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_format_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_format_label.add_theme_font_size_override("font_size", 11)
-	_format_label.add_theme_color_override("font_color", Color(0.68, 0.70, 0.74, 1.0))
+	_format_label.add_theme_color_override("font_color", Color(0.90, 0.72, 0.40, 0.95))
 	top_meta.add_child(_format_label)
 
 	_position_label = Label.new()
 	_position_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_position_label.add_theme_font_size_override("font_size", 11)
-	_position_label.add_theme_color_override("font_color", Color(0.60, 0.62, 0.66, 1.0))
+	_position_label.add_theme_color_override("font_color", Color(0.74, 0.67, 0.57, 0.88))
 	top_meta.add_child(_position_label)
 
 	_title_label = Label.new()
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_title_label.add_theme_font_size_override("font_size", 16)
-	_title_label.add_theme_color_override("font_color", Color(0.93, 0.91, 0.87, 1.0))
+	_title_label.add_theme_font_override("font", _build_serif_font())
+	_title_label.add_theme_font_size_override("font_size", 17)
+	_title_label.add_theme_color_override("font_color", Color(0.95, 0.90, 0.81, 1.0))
 	content.add_child(_title_label)
 
 	_source_locator_label = Label.new()
 	_source_locator_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_source_locator_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_source_locator_label.add_theme_font_size_override("font_size", 12)
-	_source_locator_label.add_theme_color_override("font_color", Color(0.64, 0.66, 0.71, 1.0))
+	_source_locator_label.add_theme_color_override("font_color", Color(0.74, 0.67, 0.57, 0.88))
 	content.add_child(_source_locator_label)
 
 	_shelf_row_label = Label.new()
@@ -319,20 +352,20 @@ func _build_ui() -> void:
 	_shelf_row_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_shelf_row_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_shelf_row_label.add_theme_font_size_override("font_size", 11)
-	_shelf_row_label.add_theme_color_override("font_color", Color(0.76, 0.70, 0.58, 1.0))
+	_shelf_row_label.add_theme_color_override("font_color", Color(0.84, 0.72, 0.48, 0.92))
 	content.add_child(_shelf_row_label)
 
 	_tags_label = Label.new()
 	_tags_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tags_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tags_label.add_theme_font_size_override("font_size", 12)
-	_tags_label.add_theme_color_override("font_color", Color(0.84, 0.72, 0.50, 1.0))
+	_tags_label.add_theme_color_override("font_color", Color(0.90, 0.72, 0.40, 0.95))
 	content.add_child(_tags_label)
 
 	var divider: ColorRect = ColorRect.new()
 	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	divider.custom_minimum_size = Vector2(0.0, 1.0)
-	divider.color = Color(0.24, 0.26, 0.30, 0.8)
+	divider.color = Color(0.58, 0.45, 0.28, 0.35)
 	content.add_child(divider)
 
 	_excerpt_label = Label.new()
@@ -340,7 +373,7 @@ func _build_ui() -> void:
 	_excerpt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_excerpt_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_excerpt_label.add_theme_font_size_override("font_size", 13)
-	_excerpt_label.add_theme_color_override("font_color", Color(0.80, 0.81, 0.84, 1.0))
+	_excerpt_label.add_theme_color_override("font_color", Color(0.88, 0.83, 0.75, 0.94))
 	content.add_child(_excerpt_label)
 
 

@@ -581,10 +581,10 @@ func test_modal_exclusivity_search_manager_and_reading_badges() -> bool:
 		printerr("  Esc com modal aberto deveria apenas fechar o modal sem abrir SettingsPanel.")
 		ok = false
 
-	# Esc com cena livre abre SettingsPanel
+	# Esc com cena livre abre PauseMenuPanel
 	scene._unhandled_input(_make_key_event(KEY_ESCAPE))
-	if not scene._settings_panel.visible:
-		printerr("  Esc em estado livre deveria abrir SettingsPanel.")
+	if scene.get_pause_menu_panel() == null or not scene.get_pause_menu_panel().visible:
+		printerr("  Esc em estado livre deveria abrir PauseMenuPanel.")
 		ok = false
 	scene._close_topmost_modal()
 
