@@ -29,6 +29,9 @@ const MIN_READER_FONT_SIZE: int = 13
 const MAX_READER_FONT_SIZE: int = 28
 const MIN_READER_COLUMN_WIDTH: int = 560
 const MAX_READER_COLUMN_WIDTH: int = 1120
+const MIN_HORROR_INTENSITY: int = 1
+const MAX_HORROR_INTENSITY: int = 3
+const DEFAULT_HORROR_INTENSITY: int = 2
 
 # Áudio
 var master_volume: float = 1.0
@@ -48,6 +51,8 @@ var mood_preset: String = "amber_vigil"
 var event_profile: String = "full_liminal"
 var architecture_mode: String = "organic"
 var grain_intensity: float = 1.0
+var horror_intensity: int = DEFAULT_HORROR_INTENSITY
+var enabled_phobias: Dictionary = PsychologicalEventCatalog.get_default_enabled_phobias()
 
 # Leitor 2D
 var reader_theme: String = "sepia_night"
@@ -81,6 +86,8 @@ func reset_defaults() -> void:
 	event_profile = "full_liminal"
 	architecture_mode = "organic"
 	grain_intensity = 1.0
+	horror_intensity = DEFAULT_HORROR_INTENSITY
+	enabled_phobias = PsychologicalEventCatalog.get_default_enabled_phobias()
 
 	reader_theme = "sepia_night"
 	reader_font_size = 16
@@ -108,6 +115,12 @@ func clamp_all() -> void:
 	architecture_mode = clean_arch if VALID_ARCHITECTURE_MODES.has(clean_arch) else "organic"
 
 	grain_intensity = clampf(grain_intensity, MIN_GRAIN_INTENSITY, MAX_GRAIN_INTENSITY)
+	horror_intensity = clampi(horror_intensity, MIN_HORROR_INTENSITY, MAX_HORROR_INTENSITY)
+
+	var sanitized_phobias: Dictionary = {}
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		sanitized_phobias[phobia_id] = bool(enabled_phobias.get(phobia_id, true))
+	enabled_phobias = sanitized_phobias
 
 	var clean_theme: String = reader_theme.strip_edges().to_lower()
 	reader_theme = clean_theme if VALID_READER_THEMES.has(clean_theme) else "sepia_night"
@@ -152,6 +165,12 @@ func load_from_path(path: String = DEFAULT_PATH) -> int:
 	event_profile = str(config.get_value("atmosphere", "event_profile", event_profile))
 	architecture_mode = str(config.get_value("atmosphere", "architecture_mode", architecture_mode))
 	grain_intensity = _read_float(config.get_value("atmosphere", "grain_intensity", grain_intensity), grain_intensity)
+	horror_intensity = _read_int(config.get_value("atmosphere", "horror_intensity", DEFAULT_HORROR_INTENSITY), DEFAULT_HORROR_INTENSITY)
+
+	var loaded_phobias: Dictionary = PsychologicalEventCatalog.get_default_enabled_phobias()
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		loaded_phobias[phobia_id] = bool(config.get_value("phobias", phobia_id, true))
+	enabled_phobias = loaded_phobias
 
 	reader_theme = str(config.get_value("reader", "reader_theme", reader_theme))
 	reader_font_size = _read_int(config.get_value("reader", "reader_font_size", reader_font_size), reader_font_size)
@@ -191,6 +210,10 @@ func save_to_path(path: String = DEFAULT_PATH) -> int:
 	config.set_value("atmosphere", "event_profile", event_profile)
 	config.set_value("atmosphere", "architecture_mode", architecture_mode)
 	config.set_value("atmosphere", "grain_intensity", grain_intensity)
+	config.set_value("atmosphere", "horror_intensity", horror_intensity)
+
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		config.set_value("phobias", phobia_id, bool(enabled_phobias.get(phobia_id, true)))
 
 	config.set_value("reader", "reader_theme", reader_theme)
 	config.set_value("reader", "reader_font_size", reader_font_size)
@@ -249,6 +272,8 @@ func to_dictionary() -> Dictionary:
 		"event_profile": event_profile,
 		"architecture_mode": architecture_mode,
 		"grain_intensity": grain_intensity,
+		"horror_intensity": horror_intensity,
+		"enabled_phobias": enabled_phobias.duplicate(true),
 		"reader_theme": reader_theme,
 		"reader_font_size": reader_font_size,
 		"reader_column_width": reader_column_width,
@@ -286,6 +311,13 @@ func apply_from_dictionary(data: Dictionary) -> void:
 		architecture_mode = str(data["architecture_mode"])
 	if data.has("grain_intensity"):
 		grain_intensity = _read_float(data["grain_intensity"], grain_intensity)
+	if data.has("horror_intensity"):
+		horror_intensity = _read_int(data["horror_intensity"], horror_intensity)
+	if data.has("enabled_phobias") and data["enabled_phobias"] is Dictionary:
+		var incoming_phobias: Dictionary = data["enabled_phobias"] as Dictionary
+		for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+			if incoming_phobias.has(phobia_id):
+				enabled_phobias[phobia_id] = bool(incoming_phobias[phobia_id])
 
 	if data.has("reader_theme"):
 		reader_theme = str(data["reader_theme"])
@@ -305,6 +337,36 @@ func apply_from_dictionary(data: Dictionary) -> void:
 				postit_color_labels[color_key] = str(incoming_labels[color_key])
 
 	clamp_all()
+
+
+func is_phobia_enabled(phobia_id: String) -> bool:
+	var clean_id: String = phobia_id.strip_edges().to_lower()
+	if not PsychologicalEventCatalog.ALL_PHOBIAS.has(clean_id):
+		return false
+	return bool(enabled_phobias.get(clean_id, true))
+
+
+func set_phobia_enabled(phobia_id: String, enabled: bool) -> void:
+	var clean_id: String = phobia_id.strip_edges().to_lower()
+	if not PsychologicalEventCatalog.ALL_PHOBIAS.has(clean_id):
+		return
+	enabled_phobias[clean_id] = enabled
+
+
+func to_dict() -> Dictionary:
+	return to_dictionary()
+
+
+func from_dict(data: Dictionary) -> void:
+	apply_from_dictionary(data)
+
+
+func save_to_file(path: String = DEFAULT_PATH) -> int:
+	return save_to_path(path)
+
+
+func load_from_file(path: String = DEFAULT_PATH) -> int:
+	return load_from_path(path)
 
 
 static func _read_float(value: Variant, fallback: float) -> float:

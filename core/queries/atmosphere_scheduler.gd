@@ -54,16 +54,36 @@ const FLICKER_MAX_DROP: float = 0.32
 const FLICKER_MAX_BOOST: float = 0.14
 const FLICKER_MIN_FLOOR: float = 0.25
 
+const MIN_HORROR_INTENSITY: int = 1
+const MAX_HORROR_INTENSITY: int = 3
+const DEFAULT_HORROR_INTENSITY: int = 2
+const PSYCH_RECENT_WINDOW_SIZE: int = 8
+const PSYCH_RNG_SEED_XOR: int = 0x5A3C9E17
+const TENSION_DROP_BY_INTENSITY: Dictionary = {
+	1: 0.25,
+	2: 0.45,
+	3: 0.68,
+}
+
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _psych_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _enabled: bool = true
 var _min_interval_sec: float = DEFAULT_MIN_INTERVAL_SEC
 var _max_interval_sec: float = DEFAULT_MAX_INTERVAL_SEC
 var _cooldown_remaining: float = DEFAULT_MIN_INTERVAL_SEC
+var _psych_cooldown_remaining: float = DEFAULT_MIN_INTERVAL_SEC
 var _last_event_type: String = EVENT_NONE
 var _type_cooldowns: Dictionary = {}
 var _type_cooldown_remaining: Dictionary = {}
 var _event_weights: Dictionary = {}
 var _profile: String = PROFILE_LIMINAL
+
+var _horror_intensity: int = DEFAULT_HORROR_INTENSITY
+var _enabled_phobias: Dictionary = {}
+var _tension: float = 0.0
+var _psych_event_cooldowns: Dictionary = {}
+var _recent_event_ids: Array[String] = []
+var _last_psychological_event: Dictionary = {}
 
 
 func _init(
@@ -73,6 +93,7 @@ func _init(
 	p_type_cooldowns: Dictionary = {}
 ) -> void:
 	_rng.seed = p_seed
+	_psych_rng.seed = p_seed ^ PSYCH_RNG_SEED_XOR
 	_min_interval_sec = maxf(p_min_interval_sec, 0.1)
 	_max_interval_sec = maxf(p_max_interval_sec, _min_interval_sec)
 
@@ -83,14 +104,18 @@ func _init(
 			_type_cooldowns[ev_type] = maxf(float(p_type_cooldowns[raw_key]), 0.0)
 
 	_event_weights = DEFAULT_EVENT_WEIGHTS.duplicate(true)
+	_enabled_phobias = PsychologicalEventCatalog.get_default_enabled_phobias()
 	reset_pacing_state()
 	reset_timer()
 
 
 func set_enabled(p_enabled: bool) -> void:
 	_enabled = p_enabled
-	if _enabled and _profile != PROFILE_OFF and _cooldown_remaining <= 0.0:
-		reset_timer()
+	if _enabled and _profile != PROFILE_OFF:
+		if _cooldown_remaining <= 0.0:
+			reset_timer()
+		if _psych_cooldown_remaining <= 0.0:
+			_reset_psych_timer()
 
 
 func is_enabled() -> bool:
@@ -124,8 +149,10 @@ func set_profile(profile_id: String) -> void:
 	_profile = normalized
 	if _profile == PROFILE_OFF:
 		_cooldown_remaining = 0.0
+		_psych_cooldown_remaining = 0.0
 	else:
 		reset_timer()
+		_reset_psych_timer()
 
 
 func get_time_until_next() -> float:
@@ -160,6 +187,240 @@ func reset_pacing_state() -> void:
 	_type_cooldown_remaining.clear()
 	for ev_type: String in ALL_EVENT_TYPES:
 		_type_cooldown_remaining[ev_type] = 0.0
+	_psych_event_cooldowns.clear()
+	_recent_event_ids.clear()
+	_tension = 0.0
+	_last_psychological_event = {}
+	_reset_psych_timer()
+
+
+func set_horror_intensity(level: int) -> void:
+	_horror_intensity = clampi(level, MIN_HORROR_INTENSITY, MAX_HORROR_INTENSITY)
+
+
+func get_horror_intensity() -> int:
+	return _horror_intensity
+
+
+func set_enabled_phobias(phobias: Dictionary) -> void:
+	var sanitized: Dictionary = PsychologicalEventCatalog.get_default_enabled_phobias()
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		if phobias.has(phobia_id):
+			sanitized[phobia_id] = bool(phobias[phobia_id])
+	_enabled_phobias = sanitized
+
+
+func get_enabled_phobias() -> Dictionary:
+	return _enabled_phobias.duplicate(true)
+
+
+func set_phobia_enabled(phobia_id: String, enabled: bool) -> void:
+	var clean_id: String = phobia_id.strip_edges().to_lower()
+	if not PsychologicalEventCatalog.ALL_PHOBIAS.has(clean_id):
+		return
+	_enabled_phobias[clean_id] = enabled
+
+
+func is_phobia_enabled(phobia_id: String) -> bool:
+	var clean_id: String = phobia_id.strip_edges().to_lower()
+	if not PsychologicalEventCatalog.ALL_PHOBIAS.has(clean_id):
+		return false
+	return bool(_enabled_phobias.get(clean_id, true))
+
+
+func get_tension() -> float:
+	return _tension
+
+
+func set_tension(value: float) -> void:
+	if is_nan(value) or is_inf(value):
+		_tension = 0.0
+		return
+	_tension = clampf(value, 0.0, 1.0)
+
+
+func get_last_psychological_event() -> Dictionary:
+	return _last_psychological_event.duplicate(true)
+
+
+func get_eligible_psychological_events(context: Dictionary) -> Array[Dictionary]:
+	var eligible: Array[Dictionary] = []
+	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
+	var modal_open: bool = bool(context.get("modal_open", false))
+	if not _enabled or _profile == PROFILE_OFF or not events_enabled or modal_open:
+		return eligible
+
+	var effective_intensity: int = _get_effective_horror_intensity()
+	var all_events: Array[Dictionary] = PsychologicalEventCatalog.get_all_events()
+	var non_recent: Array[Dictionary] = []
+
+	for event_def: Dictionary in all_events:
+		var ev_id: String = str(event_def.get("id", ""))
+		if float(_psych_event_cooldowns.get(ev_id, 0.0)) > 0.0:
+			continue
+		if not PsychologicalEventCatalog.is_event_eligible(
+			event_def,
+			context,
+			effective_intensity,
+			_enabled_phobias
+		):
+			continue
+		eligible.append(event_def)
+		if not _recent_event_ids.has(ev_id):
+			non_recent.append(event_def)
+
+	if not non_recent.is_empty():
+		return non_recent
+	return eligible
+
+
+func step_psychological(delta: float, context: Dictionary) -> Dictionary:
+	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
+	var modal_open: bool = bool(context.get("modal_open", false))
+	if not _enabled or _profile == PROFILE_OFF or not events_enabled or modal_open or delta <= 0.0:
+		return {}
+
+	var expired_ids: Array[String] = []
+	for raw_id: Variant in _psych_event_cooldowns.keys():
+		var ev_id: String = str(raw_id)
+		var rem: float = float(_psych_event_cooldowns[ev_id]) - delta
+		if rem <= 0.0:
+			expired_ids.append(ev_id)
+		else:
+			_psych_event_cooldowns[ev_id] = rem
+	for exp_id: String in expired_ids:
+		_psych_event_cooldowns.erase(exp_id)
+
+	_advance_tension(delta, context)
+
+	_psych_cooldown_remaining -= delta
+	if _psych_cooldown_remaining > 0.0:
+		return {}
+
+	var eligible: Array[Dictionary] = get_eligible_psychological_events(context)
+	if eligible.is_empty():
+		_psych_cooldown_remaining = 0.0
+		return {}
+
+	var chosen: Dictionary = _pick_weighted_psychological_event(eligible)
+	return _commit_psychological_event(chosen)
+
+
+func force_pick_psychological_event(
+	context: Dictionary,
+	phobia_filter: String = ""
+) -> Dictionary:
+	var eligible: Array[Dictionary] = get_eligible_psychological_events(context)
+	if eligible.is_empty():
+		return {}
+
+	var clean_filter: String = phobia_filter.strip_edges().to_lower()
+	if not clean_filter.is_empty():
+		var filtered: Array[Dictionary] = []
+		for event_def: Dictionary in eligible:
+			if str(event_def.get("phobia", "")) == clean_filter:
+				filtered.append(event_def)
+		if filtered.is_empty():
+			return {}
+		eligible = filtered
+
+	var chosen: Dictionary = _pick_weighted_psychological_event(eligible)
+	return _commit_psychological_event(chosen)
+
+
+func _get_effective_horror_intensity() -> int:
+	if _profile == PROFILE_OFF:
+		return 0
+	if _profile == PROFILE_CONTEMPLATIVE:
+		return 1
+	return clampi(_horror_intensity, MIN_HORROR_INTENSITY, MAX_HORROR_INTENSITY)
+
+
+func _reset_psych_timer() -> void:
+	if _profile == PROFILE_OFF:
+		_psych_cooldown_remaining = 0.0
+		return
+	var scale: float = _get_interval_scale()
+	var tension_speedup: float = lerpf(1.0, 0.72, clampf(_tension, 0.0, 1.0))
+	_psych_cooldown_remaining = _psych_rng.randf_range(
+		_min_interval_sec * scale * tension_speedup,
+		_max_interval_sec * scale * tension_speedup
+	)
+
+
+func _advance_tension(delta: float, context: Dictionary) -> void:
+	var effective_intensity: int = _get_effective_horror_intensity()
+	var rate: float = 0.008 + float(maxi(effective_intensity - 1, 0)) * 0.004
+	if _profile == PROFILE_CONTEMPLATIVE:
+		rate *= 0.55
+
+	var lamp_off: bool = bool(context.get("lamp_off", false))
+	if not lamp_off and context.has("lamp_on"):
+		lamp_off = not bool(context["lamp_on"])
+	if lamp_off:
+		rate += 0.014
+
+	if float(context.get("idle_sec", 0.0)) > 8.0:
+		rate += 0.009
+	if bool(context.get("taygeta_active", false)):
+		rate += 0.006
+	if bool(context.get("zooming", false)):
+		rate += 0.008
+
+	_tension = clampf(_tension + rate * delta, 0.0, 1.0)
+
+
+func _pick_weighted_psychological_event(eligible: Array[Dictionary]) -> Dictionary:
+	if eligible.size() == 1:
+		return eligible[0]
+
+	var total_weight: float = 0.0
+	var weights: Array[float] = []
+	for event_def: Dictionary in eligible:
+		var base_w: float = maxf(float(event_def.get("weight", 0.5)), 0.01)
+		var ev_int: int = int(event_def.get("intensity", 1))
+		var tension_affinity: float = 1.0
+		if ev_int == 3:
+			tension_affinity = lerpf(0.35, 1.55, _tension)
+		elif ev_int == 2:
+			tension_affinity = lerpf(0.75, 1.20, _tension)
+		else:
+			tension_affinity = lerpf(1.25, 0.70, _tension)
+		var w: float = maxf(base_w * tension_affinity, 0.01)
+		weights.append(w)
+		total_weight += w
+
+	var roll: float = _psych_rng.randf() * total_weight
+	var acc: float = 0.0
+	for idx: int in range(eligible.size()):
+		acc += weights[idx]
+		if roll <= acc:
+			return eligible[idx]
+	return eligible[eligible.size() - 1]
+
+
+func _commit_psychological_event(chosen: Dictionary) -> Dictionary:
+	var ev_id: String = str(chosen.get("id", ""))
+	var ev_int: int = clampi(int(chosen.get("intensity", 1)), MIN_HORROR_INTENSITY, MAX_HORROR_INTENSITY)
+	var cd_sec: float = maxf(float(chosen.get("cooldown_sec", 45.0)), 0.0)
+	var tension_at_trigger: float = _tension
+
+	if not ev_id.is_empty():
+		_psych_event_cooldowns[ev_id] = cd_sec
+		_recent_event_ids.append(ev_id)
+		while _recent_event_ids.size() > PSYCH_RECENT_WINDOW_SIZE:
+			_recent_event_ids.remove_at(0)
+
+	var drop: float = float(TENSION_DROP_BY_INTENSITY.get(ev_int, 0.35))
+	_tension = clampf(_tension - drop, 0.0, 1.0)
+	_reset_psych_timer()
+
+	var enriched: Dictionary = chosen.duplicate(true)
+	enriched["seed"] = _psych_rng.randi()
+	enriched["tension_at_trigger"] = tension_at_trigger
+	enriched["effective_intensity"] = _get_effective_horror_intensity()
+	_last_psychological_event = enriched.duplicate(true)
+	return enriched
 
 
 func reset_timer() -> void:
