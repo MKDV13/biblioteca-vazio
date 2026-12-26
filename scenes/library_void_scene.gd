@@ -184,9 +184,40 @@ var _active_apocrypha_drop_size: Vector3 = Vector3(
 	ShelfBlock.BOOK_BASE_DEPTH
 )
 var _hovered_apocrypha_drop: bool = false
+const APOC_PROFILE_DISSOCIATION_DRIFT: String = "dissociation_drift"
+const APOC_PROFILE_WATCHER_HUSH: String = "watcher_hush"
+const APOC_PROFILE_SPATIAL_COMPRESSION: String = "spatial_compression"
+const APOC_PROFILE_ASH_STILLNESS: String = "ash_stillness"
+const APOC_PROFILE_EXAM_PRESSURE: String = "exam_pressure"
+const APOC_DISSOCIATION_LAMP_COLOR: Color = Color(1.0, 0.84, 0.42, 1.0)
+const APOC_DISSOCIATION_OVERLAY_TINT: Color = Color(0.11, 0.075, 0.020, 1.0)
+const APOC_ASH_STILLNESS_LAMP_COLOR: Color = Color(0.92, 0.88, 0.78, 1.0)
+const APOC_ASH_STILLNESS_FOG_COLOR: Color = Color(0.11, 0.105, 0.095, 1.0)
+const APOC_ASH_STILLNESS_OVERLAY_TINT: Color = Color(0.065, 0.062, 0.054, 1.0)
+
 var _active_apocryphal_book_id: String = ""
 var _apocrypha_last_page_triggered_in_open: bool = false
 var _last_apocrypha_action: String = ""
+var _active_apocrypha_reading_profile: String = ""
+var _active_apocrypha_reading_progress: float = 0.0
+var _apoc_read_lamp_color: Color = WARM_LAMP_COLOR
+var _apoc_read_lamp_color_target: Color = WARM_LAMP_COLOR
+var _apoc_read_fog_color: Color = VOID_BG_COLOR
+var _apoc_read_fog_color_target: Color = VOID_BG_COLOR
+var _apoc_read_base_mood_tint: Color = AtmosphereOverlay.DEFAULT_MOOD_TINT
+var _apoc_read_mood_tint: Color = AtmosphereOverlay.DEFAULT_MOOD_TINT
+var _apoc_read_mood_tint_target: Color = AtmosphereOverlay.DEFAULT_MOOD_TINT
+var _apoc_read_fog_scale: float = 1.0
+var _apoc_read_fog_scale_target: float = 1.0
+var _apoc_read_fov_offset: float = 0.0
+var _apoc_read_fov_offset_target: float = 0.0
+var _apoc_read_roll_rad: float = 0.0
+var _apoc_read_roll_rad_target: float = 0.0
+var _apoc_read_dust_time_scale: float = 1.0
+var _apoc_read_dust_time_scale_target: float = 1.0
+var _apoc_read_osc_time: float = 0.0
+var _apoc_read_postit_color: String = ""
+var _apoc_read_postit_orig_rot: Vector3 = Vector3.ZERO
 var _user_settings_dirty: bool = false
 var _mood_vignette_scale: float = 1.0
 var _search_highlight_source_ids: Dictionary = {}
@@ -471,6 +502,14 @@ func get_active_apocryphal_book_id() -> String:
 
 func get_last_apocrypha_action() -> String:
 	return _last_apocrypha_action
+
+
+func get_active_apocrypha_reading_profile() -> String:
+	return _active_apocrypha_reading_profile
+
+
+func get_active_apocrypha_reading_progress() -> float:
+	return _active_apocrypha_reading_progress
 
 
 func get_apocryphal_shelf_count() -> int:
@@ -972,6 +1011,7 @@ func _apply_effective_lamp_lighting() -> void:
 	var lit: bool = eff > 0.005
 	if _desk_light != null:
 		_desk_light.light_energy = _lamp_base_energy * eff
+		_desk_light.light_color = _apoc_read_lamp_color if _lamp_on else WARM_LAMP_COLOR
 	if _lamp_light_cone_material != null:
 		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", eff)
 	if _lamp_light_cone_node != null:
@@ -1058,7 +1098,7 @@ func _apply_camera_zoom_fov() -> void:
 	var base_fov: float = _get_base_fov_deg()
 	var zoom_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, ZOOM_MIN_FOV_DEG)
 	if _camera != null:
-		_camera.fov = clampf(zoom_fov + _psych_camera_fov_offset, 18.0, 90.0)
+		_camera.fov = clampf(zoom_fov + _psych_camera_fov_offset + _apoc_read_fov_offset, 18.0, 90.0)
 	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, zoom_fov)
 	if absf(mag - _last_hud_zoom_mag) > 0.02 or (mag <= 1.05 and _last_hud_zoom_mag > 1.05):
 		_last_hud_zoom_mag = mag
@@ -1115,7 +1155,7 @@ func _update_camera_micro_physics(delta: float) -> void:
 	)
 	if _camera != null:
 		_camera.position = mp.get("camera_offset", Vector3.ZERO) as Vector3
-		_camera.rotation = Vector3(0.0, 0.0, float(mp.get("camera_roll_rad", 0.0)) + _psych_camera_roll_rad)
+		_camera.rotation = Vector3(0.0, 0.0, float(mp.get("camera_roll_rad", 0.0)) + _psych_camera_roll_rad + _apoc_read_roll_rad)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.position = HAND_BOOK_BASE_POS + (mp.get("hand_sway_offset", Vector3.ZERO) as Vector3)
 	if (
@@ -1250,13 +1290,21 @@ func get_psychological_tension() -> float:
 
 func get_active_psychological_transients() -> Dictionary:
 	return {
-		"fog_scale": _psych_fog_scale,
-		"camera_roll_rad": _psych_camera_roll_rad,
-		"camera_fov_offset": _psych_camera_fov_offset,
-		"dust_time_scale": _psych_dust_time_scale,
+		"fog_scale": _psych_fog_scale * _apoc_read_fog_scale,
+		"camera_roll_rad": _psych_camera_roll_rad + _apoc_read_roll_rad,
+		"camera_fov_offset": _psych_camera_fov_offset + _apoc_read_fov_offset,
+		"dust_time_scale": _get_effective_dust_time_scale(),
 		"lamp_override_factor": _psych_lamp_override_factor,
 		"taygeta_dim_factor": _psych_taygeta_dim_factor,
 	}
+
+
+func _get_effective_dust_time_scale() -> float:
+	if not _active_apocrypha_reading_profile.is_empty() and not is_equal_approx(_apoc_read_dust_time_scale, 1.0):
+		if _psych_dust_scale_remaining > 0.0:
+			return minf(_psych_dust_time_scale, _apoc_read_dust_time_scale)
+		return _apoc_read_dust_time_scale
+	return _psych_dust_time_scale
 
 
 func trigger_psychological_event_by_id(event_id: String) -> bool:
@@ -1379,6 +1427,7 @@ func _reset_psychological_transients() -> void:
 		_restore_psych_lectern_creep()
 
 	_psych_watcher_zoom_vanish = false
+	_clear_apocrypha_reading_modulation()
 	if _atmosphere_overlay != null:
 		_atmosphere_overlay.clear_visual_pulses()
 	if _hud != null:
@@ -1470,10 +1519,12 @@ func _step_psychological_transients(delta: float) -> void:
 	if not is_equal_approx(_psych_camera_roll_rad, _psych_camera_roll_target):
 		_psych_camera_roll_rad = move_toward(_psych_camera_roll_rad, _psych_camera_roll_target, safe_delta * deg_to_rad(2.2))
 		cam_dirty = true
+	_step_apocrypha_reading_modulation(safe_delta)
+
 	if cam_dirty:
 		_apply_camera_zoom_fov()
 		if _camera != null and (_camera_micro_physics == null or not is_inside_tree()):
-			_camera.rotation = Vector3(0.0, 0.0, _psych_camera_roll_rad)
+			_camera.rotation = Vector3(0.0, 0.0, _psych_camera_roll_rad + _apoc_read_roll_rad)
 
 	# 5. Poeira GPU controlada por dust_time
 	if _psych_dust_scale_remaining > 0.0:
@@ -1482,7 +1533,7 @@ func _step_psychological_transients(delta: float) -> void:
 			_psych_dust_scale_target = 1.0
 	if not is_equal_approx(_psych_dust_time_scale, _psych_dust_scale_target):
 		_psych_dust_time_scale = move_toward(_psych_dust_time_scale, _psych_dust_scale_target, safe_delta * 2.2)
-	_psych_dust_time += safe_delta * _psych_dust_time_scale
+	_psych_dust_time += safe_delta * _get_effective_dust_time_scale()
 	if _dust_material != null:
 		_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
 
@@ -1765,6 +1816,8 @@ func _perform_reversible_postit_curl(ev_seed: int, duration_sec: float) -> void:
 		return
 	if not _psych_postit_curl_color.is_empty():
 		_restore_psych_postit_curl()
+	if not _apoc_read_postit_color.is_empty():
+		_restore_apocrypha_reading_postit()
 	var colors: Array = _postit_pads.keys()
 	colors.sort()
 	var start_idx: int = posmod(ev_seed, colors.size())
@@ -3019,8 +3072,9 @@ func _apply_environment_atmosphere() -> void:
 		BASE_FOG_DENSITY
 		* float(mood_profile.get("fog_density_scale", 1.0))
 		* arch_fog_scale
-		* clampf(_psych_fog_scale, 0.35, 2.6)
+		* clampf(_psych_fog_scale * _apoc_read_fog_scale, 0.35, 2.6)
 	)
+	_void_environment.fog_light_color = _apoc_read_fog_color
 	_void_environment.ambient_light_energy = (
 		BASE_AMBIENT_ENERGY
 		* float(mood_profile.get("ambient_energy_scale", 1.0))
@@ -3093,7 +3147,11 @@ func _apply_user_settings() -> void:
 	if _atmosphere_overlay != null:
 		var tint_var: Variant = mood_profile.get("vignette_tint", AtmosphereOverlay.DEFAULT_MOOD_TINT)
 		if tint_var is Color:
-			_atmosphere_overlay.set_mood_tint(tint_var as Color)
+			_apoc_read_base_mood_tint = tint_var as Color
+			if _active_apocrypha_reading_profile.is_empty():
+				_apoc_read_mood_tint = _apoc_read_base_mood_tint
+				_apoc_read_mood_tint_target = _apoc_read_base_mood_tint
+			_atmosphere_overlay.set_mood_tint(_apoc_read_mood_tint)
 		_sync_atmosphere_overlay_intensity()
 
 	_sync_taygeta_architecture(false)
@@ -3598,6 +3656,9 @@ func open_apocryphal_book_on_desk(
 
 	_active_apocryphal_book_id = clean_id
 	_apocrypha_last_page_triggered_in_open = false
+	_active_apocrypha_reading_profile = str(book_def.get("ambient_reading_profile", "")).strip_edges().to_lower()
+	_active_apocrypha_reading_progress = 0.0
+	_apoc_read_osc_time = 0.0
 	_carried_shelf = host_shelf
 	_carried_slot_index = host_slot_index
 	_carried_book_group = book_group
@@ -3622,12 +3683,243 @@ func open_apocryphal_book_on_desk(
 	else:
 		_on_desk_cover_opened()
 
+	_update_apocrypha_reading_modulation(false)
+
 	var on_open_ev: String = str(book_def.get("on_open_event_id", "")).strip_edges()
 	if not on_open_ev.is_empty():
 		trigger_psychological_event_by_id(on_open_ev)
 
 	_check_apocryphal_last_page_hooks()
 	return true
+
+
+func _restore_apocrypha_reading_postit() -> void:
+	var color_key: String = _apoc_read_postit_color
+	_apoc_read_postit_color = ""
+	if color_key.is_empty():
+		_apoc_read_postit_orig_rot = Vector3.ZERO
+		return
+	if _dragging_postit_color != color_key and _psych_postit_curl_color != color_key:
+		var pad_var: Variant = _postit_pads.get(color_key, null)
+		if pad_var is StaticBody3D and is_instance_valid(pad_var):
+			(pad_var as StaticBody3D).rotation = _apoc_read_postit_orig_rot
+	_apoc_read_postit_orig_rot = Vector3.ZERO
+
+
+func _apply_apocrypha_reading_postit_tilt(progress: float, page_index: int) -> void:
+	if _postit_pads.is_empty():
+		return
+	if _apoc_read_postit_color.is_empty():
+		var colors: Array = _postit_pads.keys()
+		colors.sort()
+		var pick_idx: int = posmod(page_index, colors.size())
+		for offset: int in range(colors.size()):
+			var candidate_color: String = str(colors[(pick_idx + offset) % colors.size()])
+			if candidate_color == _dragging_postit_color or candidate_color == _psych_postit_curl_color:
+				continue
+			var pad_var: Variant = _postit_pads.get(candidate_color, null)
+			if pad_var is StaticBody3D and is_instance_valid(pad_var):
+				_apoc_read_postit_color = candidate_color
+				_apoc_read_postit_orig_rot = (pad_var as StaticBody3D).rotation
+				break
+	if _apoc_read_postit_color.is_empty():
+		return
+	if _dragging_postit_color == _apoc_read_postit_color or _psych_postit_curl_color == _apoc_read_postit_color:
+		return
+	var target_var: Variant = _postit_pads.get(_apoc_read_postit_color, null)
+	if target_var is StaticBody3D and is_instance_valid(target_var):
+		var tilt_deg: float = clampf(1.2 + 2.6 * progress, 0.0, 3.8)
+		var yaw_delta_deg: float = clampf((1.0 + 1.8 * progress) * (-1.0 if (page_index & 1) == 0 else 1.0), -3.5, 3.5)
+		(target_var as StaticBody3D).rotation = Vector3(
+			_apoc_read_postit_orig_rot.x + deg_to_rad(tilt_deg),
+			_apoc_read_postit_orig_rot.y + deg_to_rad(yaw_delta_deg),
+			_apoc_read_postit_orig_rot.z
+		)
+
+
+func _clear_apocrypha_reading_modulation() -> void:
+	var had_any: bool = (
+		not _active_apocrypha_reading_profile.is_empty()
+		or _active_apocrypha_reading_progress > 0.0
+		or not _apoc_read_postit_color.is_empty()
+		or not is_equal_approx(_apoc_read_fog_scale, 1.0)
+		or not is_equal_approx(_apoc_read_fov_offset, 0.0)
+		or not is_equal_approx(_apoc_read_roll_rad, 0.0)
+		or not is_equal_approx(_apoc_read_dust_time_scale, 1.0)
+		or not _apoc_read_lamp_color.is_equal_approx(WARM_LAMP_COLOR)
+		or not _apoc_read_fog_color.is_equal_approx(VOID_BG_COLOR)
+		or not _apoc_read_mood_tint.is_equal_approx(_apoc_read_base_mood_tint)
+	)
+	_active_apocrypha_reading_profile = ""
+	_active_apocrypha_reading_progress = 0.0
+	_apoc_read_osc_time = 0.0
+	_apoc_read_lamp_color = WARM_LAMP_COLOR
+	_apoc_read_lamp_color_target = WARM_LAMP_COLOR
+	_apoc_read_fog_color = VOID_BG_COLOR
+	_apoc_read_fog_color_target = VOID_BG_COLOR
+	_apoc_read_mood_tint = _apoc_read_base_mood_tint
+	_apoc_read_mood_tint_target = _apoc_read_base_mood_tint
+	_apoc_read_fog_scale = 1.0
+	_apoc_read_fog_scale_target = 1.0
+	_apoc_read_fov_offset = 0.0
+	_apoc_read_fov_offset_target = 0.0
+	_apoc_read_roll_rad = 0.0
+	_apoc_read_roll_rad_target = 0.0
+	_apoc_read_dust_time_scale = 1.0
+	_apoc_read_dust_time_scale_target = 1.0
+	_restore_apocrypha_reading_postit()
+	if had_any:
+		_apply_effective_lamp_lighting()
+		_apply_environment_atmosphere()
+		if _atmosphere_overlay != null:
+			_atmosphere_overlay.set_mood_tint(_apoc_read_base_mood_tint)
+		_apply_camera_zoom_fov()
+		if _camera != null:
+			_camera.rotation = Vector3(0.0, 0.0, _psych_camera_roll_rad)
+
+
+func _update_apocrypha_reading_modulation(page_turned: bool) -> void:
+	if _active_apocryphal_book_id.is_empty() or _active_apocrypha_reading_profile.is_empty():
+		return
+	var total_pages: int = _carried_projection.items.size() if _carried_projection != null else 1
+	var current_page: int = clampi(_book_anim_state.item_index, 0, maxi(total_pages - 1, 0))
+	var progress: float = clampf(float(current_page) / float(maxi(1, total_pages - 1)), 0.0, 1.0)
+	_active_apocrypha_reading_progress = progress
+
+	_apoc_read_lamp_color_target = WARM_LAMP_COLOR
+	_apoc_read_fog_color_target = VOID_BG_COLOR
+	_apoc_read_mood_tint_target = _apoc_read_base_mood_tint
+	_apoc_read_fog_scale_target = 1.0
+	_apoc_read_fov_offset_target = 0.0
+	_apoc_read_roll_rad_target = 0.0
+	_apoc_read_dust_time_scale_target = 1.0
+
+	match _active_apocrypha_reading_profile:
+		APOC_PROFILE_DISSOCIATION_DRIFT:
+			if _lamp_on:
+				_apoc_read_lamp_color_target = WARM_LAMP_COLOR.lerp(APOC_DISSOCIATION_LAMP_COLOR, 0.62 * progress)
+			_apoc_read_mood_tint_target = _apoc_read_base_mood_tint.lerp(APOC_DISSOCIATION_OVERLAY_TINT, 0.75 * progress)
+			if progress < 0.45:
+				_apoc_read_dust_time_scale_target = lerpf(1.0, 0.35, progress / 0.45)
+			else:
+				var wave: float = 0.5 + 0.5 * sin(_apoc_read_osc_time * 1.15)
+				_apoc_read_dust_time_scale_target = lerpf(-0.55, 0.15, wave)
+			if progress >= 0.35:
+				var roll_t: float = clampf((progress - 0.35) / 0.65, 0.0, 1.0)
+				_apoc_read_roll_rad_target = deg_to_rad(lerpf(0.15, 0.65, roll_t))
+				if page_turned:
+					if _atmosphere_overlay != null:
+						_atmosphere_overlay.trigger_visual_pulse(
+							AtmosphereOverlay.PULSE_PERIPHERAL_TREMOR,
+							clampf(0.28 + 0.35 * progress, 0.0, 0.85),
+							1.6
+						)
+					_apply_apocrypha_reading_postit_tilt(progress, current_page)
+		APOC_PROFILE_WATCHER_HUSH:
+			_apoc_read_fog_scale_target = lerpf(1.0, 0.86, progress)
+			if page_turned:
+				if progress >= 0.60 and _atmosphere_overlay != null:
+					_atmosphere_overlay.trigger_visual_pulse(
+						AtmosphereOverlay.PULSE_VIGNETTE,
+						clampf(0.24 + 0.26 * progress, 0.0, 0.60),
+						1.8
+					)
+				if progress >= 0.75 and _audio_player != null:
+					_audio_player.duck_ambient(2.2, 0.35)
+		APOC_PROFILE_SPATIAL_COMPRESSION:
+			_apoc_read_fog_scale_target = lerpf(1.0, 0.78, progress)
+			_apoc_read_fov_offset_target = -2.5 * progress
+			if page_turned and progress >= 0.60 and _atmosphere_overlay != null:
+				_atmosphere_overlay.trigger_visual_pulse(
+					AtmosphereOverlay.PULSE_TUNNEL_SQUEEZE,
+					clampf(0.22 + 0.28 * progress, 0.0, 0.55),
+					1.7
+				)
+		APOC_PROFILE_ASH_STILLNESS:
+			_apoc_read_dust_time_scale_target = lerpf(1.0, 0.28, progress)
+			if _lamp_on:
+				_apoc_read_lamp_color_target = WARM_LAMP_COLOR.lerp(APOC_ASH_STILLNESS_LAMP_COLOR, 0.58 * progress)
+			_apoc_read_fog_color_target = VOID_BG_COLOR.lerp(APOC_ASH_STILLNESS_FOG_COLOR, 0.55 * progress)
+			_apoc_read_mood_tint_target = _apoc_read_base_mood_tint.lerp(APOC_ASH_STILLNESS_OVERLAY_TINT, 0.55 * progress)
+		APOC_PROFILE_EXAM_PRESSURE:
+			_apoc_read_fog_scale_target = lerpf(1.0, 0.90, progress)
+			if page_turned and progress > 0.0 and _atmosphere_overlay != null:
+				_atmosphere_overlay.trigger_visual_pulse(
+					AtmosphereOverlay.PULSE_VIGNETTE,
+					clampf(0.18 + 0.24 * progress, 0.0, 0.48),
+					1.4
+				)
+
+	if not is_inside_tree():
+		_step_apocrypha_reading_modulation(0.25)
+
+
+func _step_apocrypha_reading_modulation(delta: float) -> void:
+	if _active_apocrypha_reading_profile.is_empty():
+		return
+	var progress: float = _active_apocrypha_reading_progress
+	if _active_apocrypha_reading_profile == APOC_PROFILE_DISSOCIATION_DRIFT:
+		_apoc_read_lamp_color_target = (
+			WARM_LAMP_COLOR.lerp(APOC_DISSOCIATION_LAMP_COLOR, 0.62 * progress)
+			if _lamp_on
+			else WARM_LAMP_COLOR
+		)
+		if progress >= 0.45:
+			_apoc_read_osc_time += delta
+			var wave: float = 0.5 + 0.5 * sin(_apoc_read_osc_time * 1.15)
+			_apoc_read_dust_time_scale_target = lerpf(-0.55, 0.15, wave)
+	elif _active_apocrypha_reading_profile == APOC_PROFILE_ASH_STILLNESS:
+		_apoc_read_lamp_color_target = (
+			WARM_LAMP_COLOR.lerp(APOC_ASH_STILLNESS_LAMP_COLOR, 0.58 * progress)
+			if _lamp_on
+			else WARM_LAMP_COLOR
+		)
+
+	var weight: float = clampf(delta * 4.5, 0.0, 1.0)
+	var lamp_dirty: bool = false
+	var fog_dirty: bool = false
+	var overlay_dirty: bool = false
+	var cam_dirty: bool = false
+
+	if not _apoc_read_lamp_color.is_equal_approx(_apoc_read_lamp_color_target):
+		_apoc_read_lamp_color = _apoc_read_lamp_color.lerp(_apoc_read_lamp_color_target, weight)
+		lamp_dirty = true
+	if not _apoc_read_fog_color.is_equal_approx(_apoc_read_fog_color_target):
+		_apoc_read_fog_color = _apoc_read_fog_color.lerp(_apoc_read_fog_color_target, weight)
+		fog_dirty = true
+	if not is_equal_approx(_apoc_read_fog_scale, _apoc_read_fog_scale_target):
+		_apoc_read_fog_scale = lerpf(_apoc_read_fog_scale, _apoc_read_fog_scale_target, weight)
+		if absf(_apoc_read_fog_scale - _apoc_read_fog_scale_target) < 0.0005:
+			_apoc_read_fog_scale = _apoc_read_fog_scale_target
+		fog_dirty = true
+	if not _apoc_read_mood_tint.is_equal_approx(_apoc_read_mood_tint_target):
+		_apoc_read_mood_tint = _apoc_read_mood_tint.lerp(_apoc_read_mood_tint_target, weight)
+		overlay_dirty = true
+	if not is_equal_approx(_apoc_read_fov_offset, _apoc_read_fov_offset_target):
+		_apoc_read_fov_offset = lerpf(_apoc_read_fov_offset, _apoc_read_fov_offset_target, weight)
+		if absf(_apoc_read_fov_offset - _apoc_read_fov_offset_target) < 0.005:
+			_apoc_read_fov_offset = _apoc_read_fov_offset_target
+		cam_dirty = true
+	if not is_equal_approx(_apoc_read_roll_rad, _apoc_read_roll_rad_target):
+		_apoc_read_roll_rad = lerpf(_apoc_read_roll_rad, _apoc_read_roll_rad_target, weight)
+		if absf(_apoc_read_roll_rad - _apoc_read_roll_rad_target) < 0.0001:
+			_apoc_read_roll_rad = _apoc_read_roll_rad_target
+		cam_dirty = true
+	if not is_equal_approx(_apoc_read_dust_time_scale, _apoc_read_dust_time_scale_target):
+		_apoc_read_dust_time_scale = lerpf(_apoc_read_dust_time_scale, _apoc_read_dust_time_scale_target, weight)
+		if absf(_apoc_read_dust_time_scale - _apoc_read_dust_time_scale_target) < 0.002:
+			_apoc_read_dust_time_scale = _apoc_read_dust_time_scale_target
+
+	if lamp_dirty:
+		_apply_effective_lamp_lighting()
+	if fog_dirty:
+		_apply_environment_atmosphere()
+	if overlay_dirty and _atmosphere_overlay != null:
+		_atmosphere_overlay.set_mood_tint(_apoc_read_mood_tint)
+	if cam_dirty:
+		_apply_camera_zoom_fov()
+		if _camera != null and (_camera_micro_physics == null or not is_inside_tree()):
+			_camera.rotation = Vector3(0.0, 0.0, _psych_camera_roll_rad + _apoc_read_roll_rad)
 
 
 func _check_apocryphal_last_page_hooks() -> void:
@@ -4018,6 +4310,7 @@ func _open_source_on_desk(
 ) -> bool:
 	if _snapshot == null or source_id.strip_edges().is_empty():
 		return false
+	_clear_apocrypha_reading_modulation()
 	var target_proj: ShelfProjection = _build_projection_for_source(source_id)
 	if target_proj == null or target_proj.items.is_empty():
 		return false
@@ -4322,6 +4615,7 @@ func _pickup_book(
 
 	if _book_anim_state.has_active_book():
 		_cancel_book_interaction(true)
+	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, true)
 
 	if not _book_anim_state.begin_pickup(
@@ -4577,6 +4871,8 @@ func _jump_desk_book_to_page(target_page_index: int) -> void:
 		_audio_player.play_page_turn_foley(dir)
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
+	if not _active_apocryphal_book_id.is_empty():
+		_update_apocrypha_reading_modulation(true)
 	_check_apocryphal_last_page_hooks()
 
 
@@ -4595,6 +4891,8 @@ func _on_desk_page_turn_finished() -> void:
 			_desk_book_rig.set_reading_progress(_book_anim_state.item_index, _carried_projection.items.size())
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
+	if not _active_apocryphal_book_id.is_empty():
+		_update_apocrypha_reading_modulation(true)
 	_check_apocryphal_last_page_hooks()
 
 
@@ -4699,6 +4997,7 @@ func _open_current_book_in_reader_2d() -> void:
 
 
 func _close_desk_book_animated() -> void:
+	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, false)
 	if not _book_anim_state.begin_closing():
 		_cancel_book_interaction(true)
@@ -4754,6 +5053,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	pending_postit_color = ""
 	_active_apocryphal_book_id = ""
 	_apocrypha_last_page_triggered_in_open = false
+	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, true)
 	if _desk_book_rig != null:
 		_desk_book_rig.clear_postits()
@@ -5285,6 +5585,8 @@ func _begin_postit_pad_drag(color: String, screen_pos: Vector2) -> void:
 		_pending_postit_color = ""
 		_pending_postit_hold_sec = 0.0
 		return
+	if _apoc_read_postit_color == color:
+		_restore_apocrypha_reading_postit()
 	_clear_hover_highlight(false)
 	_pending_postit_color = ""
 	_pending_postit_hold_sec = 0.0

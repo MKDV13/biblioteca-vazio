@@ -212,8 +212,8 @@ func test_apocrypha_catalog_data_driven_integrity() -> bool:
 			printerr("  Rótulo inválido para categoria '%s': '%s'." % [cat, label])
 			return false
 
-	if ApocryphaCatalog.get_book_count() != 8:
-		printerr("  Esperado 8 livros apócrifos, obtido %d." % ApocryphaCatalog.get_book_count())
+	if ApocryphaCatalog.get_builtin_book_count() != 8 or ApocryphaCatalog.get_book_count() < 8:
+		printerr("  Esperado 8 livros apócrifos embutidos e >= 8 no total, obtido builtin=%d total=%d." % [ApocryphaCatalog.get_builtin_book_count(), ApocryphaCatalog.get_book_count()])
 		return false
 
 	var books: Array[Dictionary] = ApocryphaCatalog.get_all_books()

@@ -22,9 +22,14 @@ const CATEGORY_LABELS: Dictionary = {
 
 const SOURCE_ID_PREFIX: String = "apocrypha:"
 const EXPECTED_BOOK_COUNT: int = 8
+const BUILTIN_BOOK_COUNT: int = 8
+const EXTERNAL_BOOKS_PATHS: Array[String] = ["res://data/apocrypha_dreams.json"]
 
 static var _cached_books: Array[Dictionary] = []
 static var _cached_by_id: Dictionary = {}
+static var _catalog_loaded: bool = false
+static var _builtin_book_count: int = 0
+static var _external_book_count: int = 0
 
 
 static func is_apocryphal_source_id(source_id: String) -> bool:
@@ -90,6 +95,126 @@ static func get_book_count() -> int:
 	return _cached_books.size()
 
 
+static func get_builtin_book_count() -> int:
+	_ensure_catalog()
+	return _builtin_book_count
+
+
+static func get_external_book_count() -> int:
+	_ensure_catalog()
+	return _external_book_count
+
+
+static func load_books_from_json_text(json_text: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if json_text.strip_edges().is_empty():
+		return result
+
+	var json: JSON = JSON.new()
+	if json.parse(json_text) != OK:
+		return result
+	if not (json.data is Dictionary):
+		return result
+
+	var root: Dictionary = json.data as Dictionary
+	var books_var: Variant = root.get("books", null)
+	if not (books_var is Array):
+		return result
+
+	var seen_ids: Dictionary = {}
+	var books_arr: Array = books_var as Array
+	for item_var: Variant in books_arr:
+		if not (item_var is Dictionary):
+			continue
+		var entry: Dictionary = item_var as Dictionary
+		var p_id: String = str(entry.get("id", "")).strip_edges()
+		if p_id.is_empty() or seen_ids.has(p_id):
+			continue
+		var p_category: String = str(entry.get("category", "")).strip_edges().to_lower()
+		if not ALL_CATEGORIES.has(p_category):
+			continue
+		var pages_var: Variant = entry.get("pages", null)
+		if not (pages_var is Array):
+			continue
+		var raw_pages: Array = pages_var as Array
+		if raw_pages.is_empty():
+			continue
+
+		var normalized_pages: Array[Dictionary] = []
+		for page_var: Variant in raw_pages:
+			if not (page_var is Dictionary):
+				continue
+			var p_dict: Dictionary = page_var as Dictionary
+			var heading: String = str(p_dict.get("heading", "")).strip_edges()
+			var body: String = str(p_dict.get("body", ""))
+			var footnote: String = str(p_dict.get("footnote", "")).strip_edges()
+			var diagram: String = str(p_dict.get("diagram", "")).strip_edges()
+			if heading.is_empty() and body.strip_edges().is_empty():
+				continue
+			normalized_pages.append(_make_page(heading, body, footnote, diagram))
+		if normalized_pages.is_empty():
+			continue
+
+		var p_title: String = str(entry.get("title", "")).strip_edges()
+		if p_title.is_empty():
+			p_title = p_id
+		var p_subtitle: String = str(entry.get("subtitle", "")).strip_edges()
+		var p_series_id: String = str(entry.get("series_id", "")).strip_edges()
+		var p_series_label: String = str(entry.get("series_label", "")).strip_edges()
+		var p_series_order: int = maxi(_read_int(entry.get("series_order", 0)), 0)
+		var p_cover_color_hex: String = str(entry.get("cover_color_hex", "#3A2322")).strip_edges()
+		if p_cover_color_hex.is_empty():
+			p_cover_color_hex = "#3A2322"
+		var p_cover_style: String = str(entry.get("cover_style", "linen")).strip_edges().to_lower()
+		if p_cover_style.is_empty():
+			p_cover_style = "linen"
+		var p_spawn_mode: String = str(entry.get("spawn_mode", "shelf_or_drop")).strip_edges().to_lower()
+		if p_spawn_mode.is_empty():
+			p_spawn_mode = "shelf_or_drop"
+		var p_min_tension: float = clampf(_read_float(entry.get("min_tension", 0.0)), 0.0, 1.0)
+		var p_on_open_event_id: String = str(entry.get("on_open_event_id", "")).strip_edges()
+		var p_on_last_page_event_id: String = str(entry.get("on_last_page_event_id", "")).strip_edges()
+		var p_on_last_page_action: String = str(entry.get("on_last_page_action", "")).strip_edges()
+		var p_ambient_profile: String = str(entry.get("ambient_reading_profile", "")).strip_edges().to_lower()
+
+		seen_ids[p_id] = true
+		result.append(_make_book(
+			p_id,
+			p_title,
+			p_subtitle,
+			p_category,
+			p_series_id,
+			p_series_label,
+			p_series_order,
+			p_cover_color_hex,
+			p_cover_style,
+			p_spawn_mode,
+			p_min_tension,
+			p_on_open_event_id,
+			p_on_last_page_event_id,
+			p_on_last_page_action,
+			normalized_pages,
+			p_ambient_profile
+		))
+	return result
+
+
+static func _read_int(value: Variant) -> int:
+	if value is int:
+		return value as int
+	if value is float:
+		return int(value as float)
+	return 0
+
+
+static func _read_float(value: Variant) -> float:
+	if value is float:
+		return value as float
+	if value is int:
+		return float(value as int)
+	return 0.0
+
+
 static func _make_page(
 	heading: String,
 	body: String,
@@ -119,7 +244,8 @@ static func _make_book(
 	p_on_open_event_id: String,
 	p_on_last_page_event_id: String,
 	p_on_last_page_action: String,
-	p_pages: Array[Dictionary]
+	p_pages: Array[Dictionary],
+	p_ambient_reading_profile: String = ""
 ) -> Dictionary:
 	var pages_copy: Array[Dictionary] = []
 	for page: Dictionary in p_pages:
@@ -139,6 +265,7 @@ static func _make_book(
 		"on_open_event_id": p_on_open_event_id,
 		"on_last_page_event_id": p_on_last_page_event_id,
 		"on_last_page_action": p_on_last_page_action,
+		"ambient_reading_profile": p_ambient_reading_profile.strip_edges().to_lower(),
 		"pages": pages_copy,
 	}
 
@@ -149,10 +276,12 @@ static func _register(book_def: Dictionary) -> void:
 
 
 static func _ensure_catalog() -> void:
-	if _cached_books.size() == EXPECTED_BOOK_COUNT:
+	if _catalog_loaded:
 		return
 	_cached_books.clear()
 	_cached_by_id.clear()
+	_builtin_book_count = 0
+	_external_book_count = 0
 
 	# 1. Serie taygeta_ledger (category = history, 3 volumes ordenados)
 	_register(_make_book(
@@ -453,3 +582,21 @@ static func _ensure_catalog() -> void:
 			),
 		]
 	))
+
+	_builtin_book_count = _cached_books.size()
+	for ext_path: String in EXTERNAL_BOOKS_PATHS:
+		if not FileAccess.file_exists(ext_path):
+			continue
+		var file: FileAccess = FileAccess.open(ext_path, FileAccess.READ)
+		if file == null:
+			continue
+		var raw_text: String = file.get_as_text()
+		file.close()
+		var loaded_books: Array[Dictionary] = load_books_from_json_text(raw_text)
+		for ext_book: Dictionary in loaded_books:
+			var ext_id: String = str(ext_book.get("id", "")).strip_edges()
+			if ext_id.is_empty() or _cached_by_id.has(ext_id):
+				continue
+			_register(ext_book)
+			_external_book_count += 1
+	_catalog_loaded = true

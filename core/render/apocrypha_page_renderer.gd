@@ -13,6 +13,31 @@ const GLYPH_STEP_X: int = ProceduralPageComposer.GLYPH_STEP_X
 const LINE_STEP_Y: int = ProceduralPageComposer.LINE_STEP_Y
 
 const GLYPH_NULL_SIGN: Array = [15, 19, 21, 21, 21, 25, 30]
+const GLYPH_MIDDLE_DOT: Array = [0, 0, 0, 12, 12, 0, 0]
+
+const PTBR_CHAR_NORMALIZE_MAP: Dictionary = {
+	"á": "A", "à": "A", "â": "A", "ã": "A", "ä": "A", "å": "A",
+	"Á": "A", "À": "A", "Â": "A", "Ã": "A", "Ä": "A", "Å": "A",
+	"é": "E", "è": "E", "ê": "E", "ë": "E",
+	"É": "E", "È": "E", "Ê": "E", "Ë": "E",
+	"í": "I", "ì": "I", "î": "I", "ï": "I",
+	"Í": "I", "Ì": "I", "Î": "I", "Ï": "I",
+	"ó": "O", "ò": "O", "ô": "O", "õ": "O", "ö": "O",
+	"Ó": "O", "Ò": "O", "Ô": "O", "Õ": "O", "Ö": "O",
+	"ú": "U", "ù": "U", "û": "U", "ü": "U",
+	"Ú": "U", "Ù": "U", "Û": "U", "Ü": "U",
+	"ç": "C", "Ç": "C",
+	"ñ": "N", "Ñ": "N",
+	"ý": "Y", "ÿ": "Y", "Ý": "Y",
+	"ª": "A", "º": "O",
+	"Ø": "Ø", "ø": "Ø",
+	"·": "·", "•": "·",
+	"\u2014": "-", "\u2013": "-", "\u2212": "-",
+	"\u201c": "\"", "\u201d": "\"", "«": "\"", "»": "\"",
+	"\u2018": "'", "\u2019": "'",
+	"…": "...",
+	"\u00a0": " ", "\t": " ",
+}
 
 const INK_HEADING_COLOR: Color = Color(0.11, 0.08, 0.05, 1.0)
 const INK_BODY_COLOR: Color = Color(0.17, 0.13, 0.09, 1.0)
@@ -180,9 +205,13 @@ class _RgbCanvas extends RefCounted:
 			if cursor_x >= x_limit:
 				break
 			var ch: String = text.substr(i, 1)
-			var glyph_rows: Array = GLYPH_NULL_SIGN if ch == "Ø" else (
-				ProceduralPageComposer.GLYPH_5X7.get(ch, ProceduralPageComposer.GLYPH_5X7["."]) as Array
-			)
+			var glyph_rows: Array
+			if ch == "Ø":
+				glyph_rows = GLYPH_NULL_SIGN
+			elif ch == "·":
+				glyph_rows = GLYPH_MIDDLE_DOT
+			else:
+				glyph_rows = ProceduralPageComposer.GLYPH_5X7.get(ch, ProceduralPageComposer.GLYPH_5X7["."]) as Array
 			if ch != " ":
 				for gy: int in range(GLYPH_H):
 					var row_bits: int = int(glyph_rows[gy])
@@ -260,17 +289,21 @@ static func _get_base_paper_rgb8(width: int, height: int) -> PackedByteArray:
 	return bytes.duplicate()
 
 
-static func _normalize_text(text: String) -> String:
+static func normalize_text_for_apocrypha(text: String) -> String:
 	if text.is_empty():
 		return ""
 	var out: String = ""
 	for i: int in range(text.length()):
 		var ch: String = text.substr(i, 1)
-		if ch == "Ø" or ch == "ø":
-			out += "Ø"
+		if PTBR_CHAR_NORMALIZE_MAP.has(ch):
+			out += str(PTBR_CHAR_NORMALIZE_MAP[ch])
 		else:
 			out += ProceduralPageComposer.normalize_text_for_bitmap(ch)
 	return out
+
+
+static func _normalize_text(text: String) -> String:
+	return normalize_text_for_apocrypha(text)
 
 
 static func _render_flyleaf_page(
@@ -414,16 +447,23 @@ static func _render_content_page(
 				cursor_y += LINE_STEP_Y + 2
 
 	if not diagram.is_empty():
-		var box_size: int = mini(135, mini(content_w - 16, maxi(63, footnote_y - body_y - 36)))
+		var max_diag_bottom: int = footnote_y - 24
+		var avail_diag_h: int = maxi(54, max_diag_bottom - (cursor_y + 10))
+		var box_size: int = mini(135, mini(content_w - 16, avail_diag_h))
 		# Para Esponja de Menger nivel 3 nitida, ajusta para multiplo de 27 quando couber
-		if diagram == "menger_section" and box_size >= 135:
-			box_size = 135
-		elif diagram == "menger_section" and box_size >= 108:
-			box_size = 108
-		elif diagram == "menger_section" and box_size >= 81:
-			box_size = 81
+		if diagram == "menger_section":
+			if box_size >= 135:
+				box_size = 135
+			elif box_size >= 108:
+				box_size = 108
+			elif box_size >= 81:
+				box_size = 81
+			elif box_size >= 54:
+				box_size = 54
 		var diag_x: int = content_x + ((content_w - box_size) >> 1)
-		var diag_y: int = maxi(cursor_y + 10, footnote_y - box_size - 26)
+		var diag_min_y: int = cursor_y + 10
+		var diag_max_y: int = maxi(diag_min_y, max_diag_bottom - box_size)
+		var diag_y: int = clampi(footnote_y - box_size - 26, diag_min_y, diag_max_y)
 		_draw_diagram(canvas, diagram, diag_x, diag_y, box_size, content_x, content_x_end)
 
 	var footnote: String = _normalize_text(str(page_def.get("footnote", "")).strip_edges())
