@@ -13,13 +13,21 @@ signal audio_mute_toggle_requested
 signal desk_page_turn_requested(delta: int)
 signal desk_open_reader_2d_requested
 signal desk_close_book_requested
+signal search_palette_requested
+signal library_manager_requested
+signal settings_requested
+signal help_requested
+signal desk_favorite_toggle_requested
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
+var _interaction_hint_banner: PanelContainer = null
+var _interaction_hint_label: Label = null
 var _carry_banner: PanelContainer = null
 var _carry_label: Label = null
 var _desk_book_banner: PanelContainer = null
 var _desk_book_label: Label = null
+var _desk_favorite_button: Button = null
 var _desk_prev_button: Button = null
 var _desk_next_button: Button = null
 var _desk_reader_2d_button: Button = null
@@ -35,6 +43,10 @@ var _tag_input: LineEdit = null
 var _filter_button: Button = null
 var _collapse_button: Button = null
 var _status_label: Label = null
+var _search_button: Button = null
+var _manager_button: Button = null
+var _settings_button: Button = null
+var _help_button: Button = null
 var _events_button: Button = null
 var _audio_button: Button = null
 var _tag_values: Array[String] = []
@@ -42,6 +54,8 @@ var _controls_enabled: bool = true
 var _last_shelf_count: int = 0
 var _has_carried_book: bool = false
 var _has_desk_book: bool = false
+var _interaction_hint_text: String = ""
+var _desk_book_favorite: bool = false
 
 
 func _ready() -> void:
@@ -142,6 +156,34 @@ func set_desk_book_mode(
 	_desk_next_button.disabled = turning or not can_next
 	_desk_reader_2d_button.disabled = not _controls_enabled
 	_desk_close_book_button.disabled = false
+	if _desk_favorite_button != null:
+		_desk_favorite_button.disabled = not _controls_enabled
+
+
+func set_desk_book_favorite(is_favorite: bool) -> void:
+	_desk_book_favorite = is_favorite
+	if _desk_favorite_button == null:
+		return
+	if is_favorite:
+		_desk_favorite_button.text = "★"
+		_desk_favorite_button.tooltip_text = "Remover dos favoritos"
+		_desk_favorite_button.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36, 1.0))
+	else:
+		_desk_favorite_button.text = "☆"
+		_desk_favorite_button.tooltip_text = "Marcar como favorito"
+		_desk_favorite_button.add_theme_color_override("font_color", Color(0.92, 0.86, 0.74, 1.0))
+
+
+func set_interaction_hint(text: String) -> void:
+	_interaction_hint_text = text.strip_edges()
+	if _interaction_hint_banner == null or _interaction_hint_label == null:
+		return
+	_interaction_hint_label.text = _interaction_hint_text
+	_interaction_hint_banner.visible = not _interaction_hint_text.is_empty()
+
+
+func get_interaction_hint() -> String:
+	return _interaction_hint_text
 
 
 func show_error(message: String) -> void:
@@ -177,6 +219,12 @@ func set_controls_enabled(enabled: bool) -> void:
 		_filter_button.disabled = not enabled
 	if _collapse_button != null:
 		_collapse_button.disabled = not enabled
+	if _search_button != null:
+		_search_button.disabled = not enabled
+	if _manager_button != null:
+		_manager_button.disabled = not enabled
+	if _desk_favorite_button != null:
+		_desk_favorite_button.disabled = not enabled
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.disabled = not enabled
 
@@ -215,6 +263,30 @@ func _build_ui() -> void:
 	var stack: VBoxContainer = VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 5)
 	anchor_box.add_child(stack)
+
+	_interaction_hint_banner = PanelContainer.new()
+	_interaction_hint_banner.name = "InteractionHintBanner"
+	_interaction_hint_banner.visible = false
+	_interaction_hint_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_interaction_hint_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var hint_style: StyleBoxFlat = StyleBoxFlat.new()
+	hint_style.bg_color = Color(0.06, 0.052, 0.042, 0.84)
+	hint_style.border_color = Color(0.46, 0.37, 0.25, 0.72)
+	hint_style.set_border_width_all(1)
+	hint_style.set_corner_radius_all(4)
+	hint_style.content_margin_left = 10
+	hint_style.content_margin_right = 10
+	hint_style.content_margin_top = 2
+	hint_style.content_margin_bottom = 2
+	_interaction_hint_banner.add_theme_stylebox_override("panel", hint_style)
+	stack.add_child(_interaction_hint_banner)
+
+	_interaction_hint_label = Label.new()
+	_interaction_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_interaction_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_interaction_hint_label.add_theme_font_size_override("font_size", 12)
+	_interaction_hint_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.76, 1.0))
+	_interaction_hint_banner.add_child(_interaction_hint_label)
 
 	_error_banner = PanelContainer.new()
 	_error_banner.name = "ErrorBanner"
@@ -285,6 +357,17 @@ func _build_ui() -> void:
 	_desk_book_label.add_theme_font_size_override("font_size", 12)
 	_desk_book_label.add_theme_color_override("font_color", Color(0.96, 0.89, 0.75, 1.0))
 	desk_book_row.add_child(_desk_book_label)
+
+	_desk_favorite_button = Button.new()
+	_desk_favorite_button.name = "DeskFavoriteButton"
+	_desk_favorite_button.text = "☆"
+	_desk_favorite_button.custom_minimum_size = Vector2(30.0, 0.0)
+	_desk_favorite_button.focus_mode = Control.FOCUS_NONE
+	_desk_favorite_button.add_theme_font_size_override("font_size", 13)
+	_desk_favorite_button.tooltip_text = "Marcar como favorito"
+	_desk_favorite_button.pressed.connect(_on_desk_favorite_pressed)
+	desk_book_row.add_child(_desk_favorite_button)
+	set_desk_book_favorite(_desk_book_favorite)
 
 	_desk_prev_button = Button.new()
 	_desk_prev_button.text = "◀ Anterior"
@@ -397,9 +480,48 @@ func _build_ui() -> void:
 	_status_label = Label.new()
 	_status_label.text = "Origem: carregando... | Estantes: 0 | Itens: 0"
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.custom_minimum_size = Vector2(260.0, 0.0)
+	_status_label.clip_text = true
+	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_font_size_override("font_size", 12)
 	_status_label.add_theme_color_override("font_color", Color(0.74, 0.75, 0.78, 1.0))
 	status_row.add_child(_status_label)
+
+	_search_button = Button.new()
+	_search_button.name = "SearchPaletteButton"
+	_search_button.text = "Buscar"
+	_search_button.tooltip_text = "Busca global (Ctrl+K)"
+	_search_button.focus_mode = Control.FOCUS_NONE
+	_search_button.add_theme_font_size_override("font_size", 12)
+	_search_button.pressed.connect(_on_search_palette_pressed)
+	status_row.add_child(_search_button)
+
+	_manager_button = Button.new()
+	_manager_button.name = "LibraryManagerButton"
+	_manager_button.text = "Acervo"
+	_manager_button.tooltip_text = "Gerenciar acervo (M)"
+	_manager_button.focus_mode = Control.FOCUS_NONE
+	_manager_button.add_theme_font_size_override("font_size", 12)
+	_manager_button.pressed.connect(_on_library_manager_pressed)
+	status_row.add_child(_manager_button)
+
+	_settings_button = Button.new()
+	_settings_button.name = "SettingsButton"
+	_settings_button.text = "Config"
+	_settings_button.tooltip_text = "Configurações (Esc)"
+	_settings_button.focus_mode = Control.FOCUS_NONE
+	_settings_button.add_theme_font_size_override("font_size", 12)
+	_settings_button.pressed.connect(_on_settings_pressed)
+	status_row.add_child(_settings_button)
+
+	_help_button = Button.new()
+	_help_button.name = "HelpButton"
+	_help_button.text = "Ajuda"
+	_help_button.tooltip_text = "Ajuda e atalhos (F1)"
+	_help_button.focus_mode = Control.FOCUS_NONE
+	_help_button.add_theme_font_size_override("font_size", 12)
+	_help_button.pressed.connect(_on_help_pressed)
+	status_row.add_child(_help_button)
 
 	_events_button = Button.new()
 	_events_button.text = "Eventos: ON"
@@ -458,6 +580,26 @@ func _on_desk_reader_2d_pressed() -> void:
 
 func _on_desk_close_book_pressed() -> void:
 	desk_close_book_requested.emit()
+
+
+func _on_search_palette_pressed() -> void:
+	search_palette_requested.emit()
+
+
+func _on_library_manager_pressed() -> void:
+	library_manager_requested.emit()
+
+
+func _on_settings_pressed() -> void:
+	settings_requested.emit()
+
+
+func _on_help_pressed() -> void:
+	help_requested.emit()
+
+
+func _on_desk_favorite_pressed() -> void:
+	desk_favorite_toggle_requested.emit()
 
 
 func _on_filter_pressed() -> void:

@@ -5,10 +5,17 @@ const COLLISION_LAYER_FLOOR: int = 4
 const COLLISION_LAYER_DESK: int = 8
 
 const VOID_BG_COLOR: Color = Color(0.018, 0.019, 0.024, 1.0)
+const BASE_AMBIENT_ENERGY: float = 0.36
+const BASE_FOG_DENSITY: float = 0.068
 const WARM_LAMP_COLOR: Color = Color(1.0, 0.72, 0.41, 1.0)
 const WARM_LAMP_BASE_ENERGY: float = 2.75
 const BULB_BASE_COLOR: Color = Color(1.0, 0.87, 0.60, 1.0)
 const DESK_WOOD_HIGHLIGHT: Color = Color(0.24, 0.17, 0.11, 1.0)
+const DESK_BOUNCE_STRENGTH_NORMAL: float = 0.16
+const DESK_BOUNCE_STRENGTH_HOVER: float = 0.25
+const DUST_PARTICLE_COUNT: int = 42
+const DUST_TURBULENCE_DECAY_SPEED: float = 1.45
+const HAND_BOOK_BASE_POS: Vector3 = Vector3(0.30, -0.25, -0.54)
 const MATERIAL_TEX_SIZE: int = 256
 const MAX_LIVE_PAGE_CACHE: int = 16
 const MAX_LIVE_PAGE_MEDIA_CACHE: int = 4
@@ -57,6 +64,17 @@ const DEFAULT_IDLE_STATUS: String = "WASD anda · Tab alterna mira · clique em 
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
 var _origin_label: String = "indisponível"
+var _user_settings: UserSettings = UserSettings.new()
+var _reading_state: ReadingStateStore = ReadingStateStore.new()
+var _settings_path: String = UserSettings.DEFAULT_PATH
+var _reading_state_path: String = ReadingStateStore.DEFAULT_PATH
+var _auto_save_enabled: bool = true
+var _user_settings_dirty: bool = false
+var _syncing_volume_slider: bool = false
+var _mood_vignette_scale: float = 1.0
+var _search_highlight_source_ids: Dictionary = {}
+var _async_import_worker: AsyncImportWorker = AsyncImportWorker.new()
+var _async_import_active: bool = false
 
 var _shelves_root: Node3D = null
 var _active_shelves: Array[ShelfBlock] = []
@@ -115,12 +133,19 @@ var _live_page_media_cache_order: Array[String] = []
 var _live_page_applied_left_key: String = ""
 var _live_page_applied_right_key: String = ""
 var _desk_book_rig: DeskBookRig = null
+var _recent_books_stack: DeskRecentBooksStack = null
+var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
+var _desk_bounce_material: ShaderMaterial = null
 var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
 var _bulb_material: StandardMaterial3D = null
 var _lamp_light_cone_material: ShaderMaterial = null
+var _dust_multimesh_node: MultiMeshInstance3D = null
+var _dust_material: ShaderMaterial = null
+var _dust_turbulence_impulse: float = 0.0
+var _void_environment: Environment = null
 var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
 var _bulb_base_albedo: Color = BULB_BASE_COLOR
 var _bulb_base_emission_enabled: bool = false
@@ -143,6 +168,9 @@ var _target_yaw: float = 0.0
 var _target_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
+var _prev_camera_yaw: float = 0.0
+var _last_planar_speed: float = 0.0
+var _camera_micro_physics: CameraMicroPhysics = CameraMicroPhysics.new()
 
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _scheduler: AtmosphereScheduler = AtmosphereScheduler.new()
@@ -158,11 +186,78 @@ var _hud: DeskHud = null
 var _preview_panel: BookPreviewPanel = null
 var _reader_panel: BookReaderPanel = null
 var _import_panel: ImportDialogPanel = null
+var _library_manager: LibraryManagerPanel = null
+var _command_palette: CommandPalettePanel = null
+var _settings_panel: SettingsPanel = null
+var _help_overlay: HelpOverlay = null
 var _master_volume_slider: HSlider = null
+
+
+static func map_mood_preset_to_atmosphere_id(mood_preset: String) -> String:
+	var clean: String = mood_preset.strip_edges().to_lower()
+	match clean:
+		"amber_vigil":
+			return ProceduralAtmosphereProfile.MOOD_LIMINAL
+		"cold_rain":
+			return ProceduralAtmosphereProfile.MOOD_RAINY
+		"pure_silence":
+			return ProceduralAtmosphereProfile.MOOD_CALM
+		_:
+			return ProceduralAtmosphereProfile.DEFAULT_MOOD
+
+
+static func map_event_profile_to_scheduler_id(event_profile: String) -> String:
+	var clean: String = event_profile.strip_edges().to_lower()
+	match clean:
+		"off":
+			return AtmosphereScheduler.PROFILE_OFF
+		"contemplative":
+			return AtmosphereScheduler.PROFILE_CONTEMPLATIVE
+		"full_liminal":
+			return AtmosphereScheduler.PROFILE_LIMINAL
+		_:
+			return AtmosphereScheduler.PROFILE_LIMINAL
+
+
+static func map_reader_theme_to_panel_id(reader_theme: String) -> String:
+	var clean: String = reader_theme.strip_edges().to_lower()
+	match clean:
+		"ivory_paper":
+			return BookReaderPanel.THEME_PAPER
+		"sepia_night":
+			return BookReaderPanel.THEME_SEPIA
+		"high_contrast":
+			return BookReaderPanel.THEME_HIGH_CONTRAST
+		_:
+			return BookReaderPanel.THEME_PAPER
+
+
+func configure_persistence_paths(
+	settings_path: String,
+	reading_state_path: String,
+	auto_save: bool = false
+) -> void:
+	_settings_path = settings_path.strip_edges()
+	_reading_state_path = reading_state_path.strip_edges()
+	_auto_save_enabled = auto_save
+
+
+func get_user_settings() -> UserSettings:
+	return _user_settings
+
+
+func get_reading_state() -> ReadingStateStore:
+	return _reading_state
 
 
 func _ready() -> void:
 	_event_rng.randomize()
+	_user_settings = UserSettings.new()
+	if not _settings_path.is_empty():
+		_user_settings.load_from_path(_settings_path)
+	_reading_state = ReadingStateStore.new()
+	if not _reading_state_path.is_empty():
+		_reading_state.load_from_path(_reading_state_path)
 	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
 	_build_floor()
@@ -180,6 +275,11 @@ func _ready() -> void:
 	_build_preview_overlay()
 	_build_reader_overlay()
 	_build_import_overlay()
+	_build_library_manager_overlay()
+	_build_command_palette_overlay()
+	_build_settings_overlay()
+	_build_help_overlay()
+	_apply_user_settings()
 	_load_initial_catalog()
 	_material_factory.start_prewarm_library_assets(
 		MATERIAL_TEX_SIZE,
@@ -191,6 +291,17 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _async_import_worker != null:
+		_async_import_worker.wait_and_cleanup()
+	_async_import_active = false
+	if _auto_save_enabled:
+		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
+			_reading_state.save_to_path(_reading_state_path)
+		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
+			_user_settings.save_to_path(_settings_path)
+			_user_settings_dirty = false
+	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
+		_recent_books_stack.clear_stack()
 	_shutdown_live_page_workers()
 	if _material_factory != null:
 		_material_factory.shutdown_prewarm()
@@ -202,47 +313,70 @@ func _exit_tree() -> void:
 		_spine_label_atlas.clear()
 
 
+func _mark_input_handled() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
+			if key_event.keycode == KEY_F1:
+				_on_help_toggle_requested()
+				_mark_input_handled()
+				return
+
+			if key_event.ctrl_pressed and key_event.keycode == KEY_K:
+				_on_search_palette_toggle_requested()
+				_mark_input_handled()
+				return
+
 			if key_event.keycode == KEY_ESCAPE:
-				if _import_panel != null and _import_panel.visible:
-					_import_panel.close_dialog()
-					get_viewport().set_input_as_handled()
-				elif _reader_panel != null and _reader_panel.visible:
-					_reader_panel.close_reader()
-					get_viewport().set_input_as_handled()
+				if _close_topmost_modal():
+					_mark_input_handled()
 				elif _mouse_captured:
 					_set_mouse_captured(false)
-					get_viewport().set_input_as_handled()
+					_mark_input_handled()
 				elif _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
 					_close_desk_book_animated()
-					get_viewport().set_input_as_handled()
+					_mark_input_handled()
 				elif _book_anim_state.has_active_book():
 					_cancel_book_interaction(true)
-					get_viewport().set_input_as_handled()
+					_mark_input_handled()
+				else:
+					_on_open_settings_requested()
+					_mark_input_handled()
 				return
 
 			if _is_modal_open() or _is_text_input_focused():
 				return
 
+			if key_event.keycode == KEY_M:
+				_on_open_library_manager_requested()
+				_mark_input_handled()
+				return
+			if key_event.keycode == KEY_E:
+				_handle_primary_interact(_get_viewport_center())
+				_mark_input_handled()
+				return
 			if key_event.keycode == KEY_TAB:
 				_set_mouse_captured(not _mouse_captured)
-				get_viewport().set_input_as_handled()
+				_mark_input_handled()
 				return
 			if key_event.keycode == KEY_R:
 				_return_to_desk()
-				get_viewport().set_input_as_handled()
+				_mark_input_handled()
 				return
 			if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
 				if key_event.keycode == KEY_LEFT:
 					_on_desk_page_turn_requested(-1)
-					get_viewport().set_input_as_handled()
+					_mark_input_handled()
 					return
 				if key_event.keycode == KEY_RIGHT:
 					_on_desk_page_turn_requested(1)
-					get_viewport().set_input_as_handled()
+					_mark_input_handled()
 					return
 		return
 
@@ -270,9 +404,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		if _mouse_captured or _is_looking:
-			_target_yaw -= motion.relative.x * CAMERA_LOOK_SENSITIVITY
+			var sens: float = _user_settings.mouse_sensitivity if _user_settings != null else CAMERA_LOOK_SENSITIVITY
+			var y_sign: float = 1.0 if (_user_settings != null and _user_settings.invert_y) else -1.0
+			_target_yaw -= motion.relative.x * sens
 			_target_pitch = clampf(
-				_target_pitch - motion.relative.y * CAMERA_LOOK_SENSITIVITY,
+				_target_pitch + motion.relative.y * sens * y_sign,
 				CAMERA_PITCH_MIN_RAD,
 				CAMERA_PITCH_MAX_RAD
 			)
@@ -284,8 +420,10 @@ func _process(delta: float) -> void:
 	if _material_factory != null and not _material_factory.is_prewarm_ready():
 		_material_factory.poll_prewarm_step(1)
 	_poll_live_page_jobs()
+	_poll_async_import_worker()
 	_tick_shelf_cascade(delta)
 	_update_lamp_flicker(delta)
+	_update_dust_turbulence(delta)
 
 	if _camera_pivot != null:
 		var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
@@ -293,6 +431,7 @@ func _process(delta: float) -> void:
 		_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
 
+	_update_camera_micro_physics(delta)
 	_update_temporal_events(delta)
 
 
@@ -300,6 +439,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_reset_walk_state()
 	elif what == NOTIFICATION_PREDELETE:
+		if _async_import_worker != null:
+			_async_import_worker.wait_and_cleanup()
 		_shutdown_live_page_workers()
 
 
@@ -307,6 +448,7 @@ func _reset_walk_state() -> void:
 	_walk_latched = true
 	_is_looking = false
 	_left_pressing = false
+	_last_planar_speed = 0.0
 	if _player_body != null:
 		_player_body.velocity = Vector3.ZERO
 
@@ -322,6 +464,7 @@ func _physics_process(_delta: float) -> void:
 
 	if _is_modal_open():
 		_player_body.velocity = Vector3.ZERO
+		_last_planar_speed = 0.0
 		return
 
 	if not _is_text_input_focused():
@@ -341,8 +484,10 @@ func _physics_process(_delta: float) -> void:
 			)
 			clamped_pos.y = 0.0
 			_player_body.position = clamped_pos
+		_last_planar_speed = Vector2(_player_body.velocity.x, _player_body.velocity.z).length()
 	else:
 		_player_body.velocity = Vector3.ZERO
+		_last_planar_speed = 0.0
 
 	if _mouse_captured:
 		_update_hover_at(_get_viewport_center())
@@ -385,6 +530,10 @@ func _apply_lamp_flicker_factor(factor: float) -> void:
 		_desk_light.light_energy = _lamp_base_energy * factor
 	if _lamp_light_cone_material != null:
 		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", factor)
+	if _desk_bounce_material != null:
+		_desk_bounce_material.set_shader_parameter("lamp_flicker", factor)
+	if _dust_material != null:
+		_dust_material.set_shader_parameter("flicker_multiplier", factor)
 	if _bulb_material != null:
 		_bulb_material.albedo_color = Color(
 			_bulb_base_albedo.r * factor,
@@ -405,6 +554,10 @@ func _restore_lamp_flicker() -> void:
 		_desk_light.light_energy = _lamp_base_energy
 	if _lamp_light_cone_material != null:
 		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", 1.0)
+	if _desk_bounce_material != null:
+		_desk_bounce_material.set_shader_parameter("lamp_flicker", 1.0)
+	if _dust_material != null:
+		_dust_material.set_shader_parameter("flicker_multiplier", 1.0)
 	if _bulb_material != null:
 		_bulb_material.albedo_color = _bulb_base_albedo
 		_bulb_material.emission_enabled = _bulb_base_emission_enabled
@@ -412,12 +565,65 @@ func _restore_lamp_flicker() -> void:
 		_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy
 
 
+func _pulse_dust_turbulence(strength: float) -> void:
+	_dust_turbulence_impulse = clampf(maxf(_dust_turbulence_impulse, strength), 0.0, 2.0)
+	if _dust_material != null:
+		_dust_material.set_shader_parameter("turbulence_impulse", _dust_turbulence_impulse)
+
+
+func _update_dust_turbulence(delta: float) -> void:
+	if _dust_turbulence_impulse <= 0.0:
+		return
+	_dust_turbulence_impulse = move_toward(_dust_turbulence_impulse, 0.0, maxf(delta, 0.0) * DUST_TURBULENCE_DECAY_SPEED)
+	if _dust_material != null:
+		_dust_material.set_shader_parameter("turbulence_impulse", _dust_turbulence_impulse)
+
+
+func _update_camera_micro_physics(delta: float) -> void:
+	if _camera_micro_physics == null:
+		return
+	var yaw_delta: float = _current_yaw - _prev_camera_yaw
+	_prev_camera_yaw = _current_yaw
+	var modal_open: bool = _is_modal_open()
+	var effective_speed: float = 0.0 if (modal_open or _is_text_input_focused()) else _last_planar_speed
+	var mp: Dictionary = _camera_micro_physics.step(
+		delta,
+		effective_speed,
+		WALK_SPEED,
+		true,
+		0.0 if modal_open else yaw_delta
+	)
+	if _camera != null:
+		_camera.position = mp.get("camera_offset", Vector3.ZERO) as Vector3
+		_camera.rotation = Vector3(0.0, 0.0, float(mp.get("camera_roll_rad", 0.0)))
+	if _hand_book_pivot != null:
+		_hand_book_pivot.position = HAND_BOOK_BASE_POS + (mp.get("hand_sway_offset", Vector3.ZERO) as Vector3)
+	if (
+		bool(mp.get("footstep_triggered", false))
+		and not modal_open
+		and _audio_player != null
+		and _user_settings != null
+		and _user_settings.footsteps_enabled
+		and _player_body != null
+	):
+		var step_pos: Vector3 = _player_body.global_position if _player_body.is_inside_tree() else _player_body.position
+		_audio_player.play_footstep_3d(step_pos, int(mp.get("step_index", 0)))
+
+
+func _sync_atmosphere_overlay_intensity() -> void:
+	if _atmosphere_overlay == null:
+		return
+	var user_grain: float = _user_settings.grain_intensity if _user_settings != null else 1.0
+	var modal_scale: float = 0.35 if _is_modal_open() else 1.0
+	var effective: float = clampf(user_grain * _mood_vignette_scale * modal_scale, 0.0, 1.2)
+	_atmosphere_overlay.set_intensity_scale(effective)
+
+
 func _update_temporal_events(delta: float) -> void:
 	var modal_open: bool = _is_modal_open()
 	if modal_open or not _scheduler.is_enabled():
 		_restore_lamp_flicker()
-	if _atmosphere_overlay != null:
-		_atmosphere_overlay.set_intensity_scale(0.35 if modal_open else 1.0)
+	_sync_atmosphere_overlay_intensity()
 
 	if _active_watcher != null:
 		if not is_instance_valid(_active_watcher):
@@ -511,7 +717,12 @@ func _trigger_distant_sound_event() -> void:
 	if _audio_player == null or _audio_player.is_muted():
 		return
 	var cue: Dictionary = AtmosphereEventFx.pick_distant_sound_cue(_scheduler.get_rng())
-	_audio_player.play_distant_sound_cue(cue)
+	var pan: float = clampf(float(cue.get("pan", 0.0)), -0.85, 0.85)
+	var cue_world_pos: Vector3 = Vector3(pan * 7.5, 1.5, -5.5)
+	if _camera != null and _camera.is_inside_tree():
+		var cam_basis: Basis = _camera.global_transform.basis
+		cue_world_pos = _camera.global_position + cam_basis.x * (pan * 7.0) - cam_basis.z * 6.5
+	_audio_player.play_distant_sound_cue_3d(cue, cue_world_pos)
 
 
 func _trigger_book_nudge_event() -> void:
@@ -567,15 +778,18 @@ func _trigger_book_fall_event() -> void:
 	var thickness_factor: float = ShelfBookGroup.compute_thickness_factor(
 		target_group.page_count if target_group != null else 1
 	)
+	var impact_pos: Vector3 = target_shelf.get_book_world_position(target_idx)
+	impact_pos.y = 0.08
 	target_shelf.drop_book(
 		target_idx,
-		Callable(self, "_on_book_fall_impact").bind(thickness_factor)
+		Callable(self, "_on_book_fall_impact").bind(thickness_factor, impact_pos)
 	)
 
 
-func _on_book_fall_impact(thickness_factor: float = 1.0) -> void:
+func _on_book_fall_impact(thickness_factor: float = 1.0, world_pos: Vector3 = Vector3.ZERO) -> void:
+	_pulse_dust_turbulence(0.60)
 	if _audio_player != null:
-		_audio_player.play_book_thud(thickness_factor)
+		_audio_player.play_book_thud_3d(world_pos, thickness_factor)
 
 
 func _trigger_shelf_watcher_event() -> void:
@@ -661,7 +875,56 @@ func _is_text_input_focused() -> bool:
 func _is_modal_open() -> bool:
 	var reader_open: bool = _reader_panel != null and _reader_panel.visible
 	var import_open: bool = _import_panel != null and _import_panel.visible
-	return reader_open or import_open
+	var manager_open: bool = _library_manager != null and _library_manager.visible
+	var palette_open: bool = _command_palette != null and _command_palette.visible
+	var settings_open: bool = _settings_panel != null and _settings_panel.visible
+	var help_open: bool = _help_overlay != null and _help_overlay.visible
+	return reader_open or import_open or manager_open or palette_open or settings_open or help_open
+
+
+func _close_topmost_modal() -> bool:
+	if _help_overlay != null and _help_overlay.visible:
+		_help_overlay.close_help()
+		return true
+	if _settings_panel != null and _settings_panel.visible:
+		_settings_panel.close_settings()
+		return true
+	if _command_palette != null and _command_palette.visible:
+		_command_palette.close_palette()
+		return true
+	if _library_manager != null and _library_manager.visible:
+		_library_manager.close_manager()
+		return true
+	if _import_panel != null and _import_panel.visible:
+		_import_panel.close_dialog()
+		return true
+	if _reader_panel != null and _reader_panel.visible:
+		_reader_panel.close_reader()
+		return true
+	return false
+
+
+func _prepare_for_modal(target_modal: Control = null) -> void:
+	if _reader_panel != null and _reader_panel != target_modal and _reader_panel.visible:
+		_reader_panel.close_reader()
+	if _import_panel != null and _import_panel != target_modal and _import_panel.visible:
+		_import_panel.close_dialog()
+	if _library_manager != null and _library_manager != target_modal and _library_manager.visible:
+		_library_manager.close_manager()
+	if _command_palette != null and _command_palette != target_modal and _command_palette.visible:
+		_command_palette.close_palette()
+	if _settings_panel != null and _settings_panel != target_modal and _settings_panel.visible:
+		_settings_panel.close_settings()
+	if _help_overlay != null and _help_overlay != target_modal and _help_overlay.visible:
+		_help_overlay.close_help()
+	_clear_active_watcher()
+	_set_mouse_captured(false)
+	_is_looking = false
+	_left_pressing = false
+	_clear_hover_highlight(true)
+	_reset_walk_state()
+	_restore_lamp_flicker()
+	_sync_atmosphere_overlay_intensity()
 
 
 func _get_viewport_center() -> Vector2:
@@ -729,13 +992,14 @@ func _build_environment() -> void:
 	env.background_color = VOID_BG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.088, 0.084, 0.080, 1.0)
-	env.ambient_light_energy = 0.36
+	env.ambient_light_energy = BASE_AMBIENT_ENERGY
 
 	env.fog_enabled = true
 	env.fog_light_color = VOID_BG_COLOR
 	env.fog_light_energy = 1.0
-	env.fog_density = 0.068
+	env.fog_density = BASE_FOG_DENSITY
 
+	_void_environment = env
 	world_env.environment = env
 	add_child(world_env)
 
@@ -758,6 +1022,19 @@ func _build_floor() -> void:
 	)
 	floor_body.add_child(floor_mesh_node)
 
+	_floor_compass_ring = MeshInstance3D.new()
+	_floor_compass_ring.name = "FloorCompassRing"
+	_floor_compass_ring.mesh = ProceduralMeshBakery.build_floor_compass_ring_mesh(
+		1.65,
+		1.71,
+		0.003,
+		48
+	)
+	_floor_compass_ring.material_override = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
+	_floor_compass_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_floor_compass_ring.position = Vector3(0.0, 0.0005, 0.0)
+	floor_body.add_child(_floor_compass_ring)
+
 	var floor_shape_node: CollisionShape3D = CollisionShape3D.new()
 	floor_shape_node.name = "FloorCollider"
 	var floor_box: BoxShape3D = BoxShape3D.new()
@@ -774,7 +1051,24 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.collision_mask = 0
 	add_child(desk_root)
 
+	var lamp_x: float = 0.88
+	var lamp_z: float = -0.30
+	var lamp_base_height: float = 0.04
+	var lamp_stem_height: float = 0.442
+	var lamp_shade_height: float = 0.15
+	var lamp_shade_bottom_radius: float = 0.19
+	var lamp_shade_bottom_y: float = (
+		lamp_base_height + lamp_stem_height - lamp_shade_height * 0.18
+	)
+
 	_desk_top_material = _material_factory.get_wood_material("desk_wood")
+	_desk_bounce_material = (
+		_material_factory.get_faux_bounce_material(
+			_desk_top_material,
+			Vector3(lamp_x - 0.24, DESK_SURFACE_Y + 0.02, lamp_z + 0.16),
+			DESK_BOUNCE_STRENGTH_NORMAL
+		).duplicate() as ShaderMaterial
+	)
 	_desk_wood_node = MeshInstance3D.new()
 	_desk_wood_node.name = "DeskWoodMesh"
 	var desk_top_size: Vector3 = Vector3(2.2, 0.08, 1.05)
@@ -788,7 +1082,7 @@ func _build_desk_and_warm_light() -> void:
 		6,
 		501
 	)
-	_desk_wood_node.material_override = _desk_top_material
+	_desk_wood_node.material_override = _desk_bounce_material
 	desk_root.add_child(_desk_wood_node)
 
 	var desk_collider: CollisionShape3D = CollisionShape3D.new()
@@ -831,15 +1125,12 @@ func _build_desk_and_warm_light() -> void:
 	_desk_book_rig.rotation = Vector3(0.0, deg_to_rad(-5.0), 0.0)
 	desk_root.add_child(_desk_book_rig)
 
-	var lamp_x: float = 0.88
-	var lamp_z: float = -0.30
-	var lamp_base_height: float = 0.04
-	var lamp_stem_height: float = 0.442
-	var lamp_shade_height: float = 0.15
-	var lamp_shade_bottom_radius: float = 0.19
-	var lamp_shade_bottom_y: float = (
-		lamp_base_height + lamp_stem_height - lamp_shade_height * 0.18
-	)
+	_recent_books_stack = DeskRecentBooksStack.new()
+	_recent_books_stack.name = "DeskRecentBooksStack"
+	_recent_books_stack.set_material_factory(_material_factory)
+	_recent_books_stack.position = Vector3(-0.66, DESK_SURFACE_Y, -0.04)
+	desk_root.add_child(_recent_books_stack)
+
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
 	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
 	lamp_metal_node.name = "LampMetalMesh"
@@ -923,26 +1214,53 @@ func _build_desk_and_warm_light() -> void:
 	_lamp_base_energy = _desk_light.light_energy
 	desk_root.add_child(_desk_light)
 
-	var dust_particles: CPUParticles3D = CPUParticles3D.new()
-	dust_particles.name = "LampDustParticles"
-	dust_particles.amount = 24
-	dust_particles.lifetime = 4.0
-	dust_particles.preprocess = 4.0
-	dust_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	dust_particles.emission_box_extents = Vector3(0.16, 0.06, 0.14)
-	dust_particles.direction = Vector3(0.0, -1.0, 0.0)
-	dust_particles.spread = 48.0
-	dust_particles.gravity = Vector3(0.0, -0.003, 0.0)
-	dust_particles.initial_velocity_min = 0.002
-	dust_particles.initial_velocity_max = 0.012
-	dust_particles.mesh = QuadMesh.new()
-	(dust_particles.mesh as QuadMesh).size = Vector2(0.015, 0.015)
-	dust_particles.material_override = _material_factory.get_dust_particle_material()
-	dust_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dust_particles.position = Vector3(lamp_x - 0.04, DESK_SURFACE_Y + 0.38, lamp_z)
-	desk_root.add_child(dust_particles)
+	_build_gpu_dust_multimesh(
+		desk_root,
+		Vector3(lamp_x, DESK_SURFACE_Y + lamp_shade_bottom_y, lamp_z)
+	)
 
 	_build_postit_pads(desk_root)
+
+
+func _build_gpu_dust_multimesh(desk_root: StaticBody3D, origin: Vector3) -> void:
+	_dust_multimesh_node = MultiMeshInstance3D.new()
+	_dust_multimesh_node.name = "LampDustMultiMesh"
+	_dust_multimesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dust_multimesh_node.extra_cull_margin = 1.0
+	_dust_multimesh_node.position = origin
+
+	var dust_quad: QuadMesh = QuadMesh.new()
+	dust_quad.size = Vector2(0.014, 0.014)
+
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.mesh = dust_quad
+	mm.instance_count = DUST_PARTICLE_COUNT
+
+	var dust_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	dust_rng.seed = 9025
+	for idx: int in range(DUST_PARTICLE_COUNT):
+		var scale_factor: float = dust_rng.randf_range(0.65, 1.35)
+		mm.set_instance_transform(
+			idx,
+			Transform3D(Basis.from_scale(Vector3(scale_factor, scale_factor, scale_factor)), Vector3.ZERO)
+		)
+		mm.set_instance_custom_data(
+			idx,
+			Color(
+				dust_rng.randf_range(0.0, TAU),
+				dust_rng.randf_range(0.08, 1.0),
+				dust_rng.randf_range(0.18, 0.52),
+				dust_rng.randf_range(0.0, 1.0)
+			)
+		)
+
+	_dust_material = _material_factory.get_gpu_dust_multimesh_material().duplicate() as ShaderMaterial
+	_dust_multimesh_node.multimesh = mm
+	_dust_multimesh_node.material_override = _dust_material
+	desk_root.add_child(_dust_multimesh_node)
 
 
 func _add_contact_shadow(
@@ -1018,7 +1336,20 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 
 
 func _set_desk_top_highlight(enabled: bool) -> void:
-	if _desk_wood_node == null or _desk_top_material == null:
+	if _desk_wood_node == null:
+		return
+	if _desk_bounce_material != null:
+		_desk_bounce_material.set_shader_parameter(
+			"bounce_strength",
+			DESK_BOUNCE_STRENGTH_HOVER if enabled else DESK_BOUNCE_STRENGTH_NORMAL
+		)
+		_desk_bounce_material.set_shader_parameter(
+			"albedo_color",
+			Color(1.06, 1.04, 1.0, 1.0) if enabled else Color.WHITE
+		)
+		_desk_wood_node.material_override = _desk_bounce_material
+		return
+	if _desk_top_material == null:
 		return
 	if enabled:
 		if _desk_top_hover_material == null:
@@ -1065,7 +1396,7 @@ func _build_player_and_camera() -> void:
 
 	_hand_book_pivot = Node3D.new()
 	_hand_book_pivot.name = "HandBookPivot"
-	_hand_book_pivot.position = Vector3(0.30, -0.25, -0.54)
+	_hand_book_pivot.position = HAND_BOOK_BASE_POS
 	_hand_book_pivot.rotation = Vector3(deg_to_rad(14.0), deg_to_rad(-24.0), deg_to_rad(6.0))
 	_hand_book_pivot.visible = false
 	_camera.add_child(_hand_book_pivot)
@@ -1135,9 +1466,13 @@ func _find_audio_toggle_button(node: Node) -> Button:
 
 
 func _on_master_volume_changed(value: float) -> void:
-	if _audio_player == null:
+	if _syncing_volume_slider or _audio_player == null:
 		return
-	_audio_player.set_master_volume(value / 100.0)
+	var norm_vol: float = clampf(value / 100.0, 0.0, 1.0)
+	_audio_player.set_master_volume(norm_vol)
+	if _user_settings != null:
+		_user_settings.master_volume = norm_vol
+		_user_settings_dirty = true
 	if _master_volume_slider != null:
 		_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(round(value))
 
@@ -1170,6 +1505,11 @@ func _build_hud() -> void:
 	_hud.desk_page_turn_requested.connect(_on_desk_page_turn_requested)
 	_hud.desk_open_reader_2d_requested.connect(_open_current_book_in_reader_2d)
 	_hud.desk_close_book_requested.connect(_close_desk_book_animated)
+	_hud.search_palette_requested.connect(_on_search_palette_toggle_requested)
+	_hud.library_manager_requested.connect(_on_open_library_manager_requested)
+	_hud.settings_requested.connect(_on_open_settings_requested)
+	_hud.help_requested.connect(_on_help_toggle_requested)
+	_hud.desk_favorite_toggle_requested.connect(_on_desk_favorite_toggle_requested)
 	_hud.set_events_enabled(_scheduler.is_enabled())
 	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 
@@ -1214,6 +1554,124 @@ func _build_import_overlay() -> void:
 	import_layer.add_child(_import_panel)
 	_import_panel.closed.connect(_on_import_closed)
 	_import_panel.import_requested.connect(_on_import_path_requested)
+	_import_panel.import_cancel_requested.connect(_on_import_cancel_requested)
+
+
+func _build_library_manager_overlay() -> void:
+	var manager_layer: CanvasLayer = CanvasLayer.new()
+	manager_layer.name = "LibraryManagerLayer"
+	manager_layer.layer = 13
+	add_child(manager_layer)
+
+	_library_manager = LibraryManagerPanel.new()
+	_library_manager.name = "LibraryManagerPanel"
+	manager_layer.add_child(_library_manager)
+	_library_manager.closed.connect(_on_generic_modal_closed)
+	_library_manager.rename_source_requested.connect(_on_manager_rename_source_requested)
+	_library_manager.recolor_source_requested.connect(_on_manager_recolor_source_requested)
+	_library_manager.sync_source_requested.connect(_on_manager_sync_source_requested)
+	_library_manager.export_source_requested.connect(_on_manager_export_source_requested)
+	_library_manager.remove_source_requested.connect(_on_manager_remove_source_requested)
+
+
+func _build_command_palette_overlay() -> void:
+	var palette_layer: CanvasLayer = CanvasLayer.new()
+	palette_layer.name = "CommandPaletteLayer"
+	palette_layer.layer = 14
+	add_child(palette_layer)
+
+	_command_palette = CommandPalettePanel.new()
+	_command_palette.name = "CommandPalettePanel"
+	palette_layer.add_child(_command_palette)
+	_command_palette.closed.connect(_on_generic_modal_closed)
+	_command_palette.result_selected.connect(_on_command_palette_result_selected)
+	_command_palette.action_selected.connect(_on_command_palette_action_selected)
+
+
+func _build_settings_overlay() -> void:
+	var settings_layer: CanvasLayer = CanvasLayer.new()
+	settings_layer.name = "SettingsLayer"
+	settings_layer.layer = 15
+	add_child(settings_layer)
+
+	_settings_panel = SettingsPanel.new()
+	_settings_panel.name = "SettingsPanel"
+	settings_layer.add_child(_settings_panel)
+	_settings_panel.closed.connect(_on_generic_modal_closed)
+	_settings_panel.settings_changed.connect(_on_settings_panel_changed)
+
+
+func _build_help_overlay() -> void:
+	var help_layer: CanvasLayer = CanvasLayer.new()
+	help_layer.name = "HelpLayer"
+	help_layer.layer = 16
+	add_child(help_layer)
+
+	_help_overlay = HelpOverlay.new()
+	_help_overlay.name = "HelpOverlay"
+	help_layer.add_child(_help_overlay)
+	_help_overlay.closed.connect(_on_generic_modal_closed)
+
+
+func _apply_user_settings() -> void:
+	if _user_settings == null:
+		return
+	_user_settings.clamp_all()
+
+	var atmo_mood_id: String = map_mood_preset_to_atmosphere_id(_user_settings.mood_preset)
+	var mood_profile: Dictionary = ProceduralAtmosphereProfile.get_mood_profile(atmo_mood_id)
+	_mood_vignette_scale = float(mood_profile.get("vignette_scale", 1.0))
+
+	if _audio_player != null:
+		_audio_player.set_mood(atmo_mood_id)
+		if atmo_mood_id == ProceduralAtmosphereProfile.MOOD_CALM:
+			_audio_player.set_rain_intensity(0.0)
+		_audio_player.set_master_volume(_user_settings.master_volume)
+		_audio_player.set_muted(_user_settings.muted)
+
+	if _master_volume_slider != null:
+		_syncing_volume_slider = true
+		_master_volume_slider.value = roundf(_user_settings.master_volume * 100.0)
+		_master_volume_slider.tooltip_text = "Volume mestre: %d%%" % int(round(_master_volume_slider.value))
+		_syncing_volume_slider = false
+
+	var sched_profile_id: String = map_event_profile_to_scheduler_id(_user_settings.event_profile)
+	var events_on: bool = sched_profile_id != AtmosphereScheduler.PROFILE_OFF
+	_scheduler.set_profile(sched_profile_id)
+	_scheduler.set_enabled(events_on)
+	if not events_on:
+		_clear_active_watcher()
+		_restore_lamp_flicker()
+
+	if _hud != null:
+		_hud.set_events_enabled(events_on)
+		_hud.set_audio_muted(_user_settings.muted)
+
+	if _atmosphere_overlay != null:
+		var tint_var: Variant = mood_profile.get("vignette_tint", AtmosphereOverlay.DEFAULT_MOOD_TINT)
+		if tint_var is Color:
+			_atmosphere_overlay.set_mood_tint(tint_var as Color)
+		_sync_atmosphere_overlay_intensity()
+
+	if _void_environment != null:
+		_void_environment.fog_density = BASE_FOG_DENSITY * float(mood_profile.get("fog_density_scale", 1.0))
+		_void_environment.ambient_light_energy = BASE_AMBIENT_ENERGY * float(mood_profile.get("ambient_energy_scale", 1.0))
+
+	if _reader_panel != null:
+		_reader_panel.set_reading_theme(map_reader_theme_to_panel_id(_user_settings.reader_theme))
+		_reader_panel.set_font_size(_user_settings.reader_font_size)
+		_reader_panel.set_column_width(_user_settings.reader_column_width)
+
+	if _camera != null:
+		_camera.fov = _user_settings.fov_deg
+
+	if DisplayServer.get_name() != "headless":
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			vp.scaling_3d_scale = _user_settings.resolve_3d_scale()
+
+	if _camera_micro_physics != null:
+		_camera_micro_physics.set_enabled(_user_settings.headbob_enabled)
 
 
 func _load_initial_catalog() -> void:
@@ -1244,6 +1702,108 @@ func _load_initial_catalog() -> void:
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_hud.set_status(_origin_label, 0, 0, "WASD anda · Tab alterna mira · clique em um livro para pegar")
+	_refresh_recent_books_stack()
+
+
+func _compute_source_badge_flags(source_id: String) -> int:
+	if _reading_state == null:
+		return SpineLabelAtlas.BADGE_NONE
+	var clean_id: String = source_id.strip_edges()
+	if clean_id.is_empty():
+		return SpineLabelAtlas.BADGE_NONE
+	var flags: int = SpineLabelAtlas.BADGE_NONE
+	var state: Dictionary = _reading_state.get_state(clean_id)
+	if not state.is_empty():
+		if float(state.get("progress", 0.0)) > 0.0 or int(state.get("open_count", 0)) > 0:
+			flags |= SpineLabelAtlas.BADGE_HAS_PROGRESS
+		if bool(state.get("favorite", false)):
+			flags |= SpineLabelAtlas.BADGE_IS_FAVORITE
+	return flags
+
+
+func _build_badge_flags_by_source() -> Dictionary:
+	var result: Dictionary = {}
+	if _snapshot == null or _reading_state == null:
+		return result
+	for src: SourceRecord in _snapshot.sources:
+		if src == null:
+			continue
+		var flags: int = _compute_source_badge_flags(src.id)
+		if flags != SpineLabelAtlas.BADGE_NONE:
+			result[src.id] = flags
+	return result
+
+
+func _refresh_shelf_badges_for_source(source_id: String) -> void:
+	var clean_id: String = source_id.strip_edges()
+	if clean_id.is_empty():
+		return
+	var flags: int = _compute_source_badge_flags(clean_id)
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		for book_idx: int in range(shelf.get_book_count()):
+			var group: ShelfBookGroup = shelf.get_book_group(book_idx)
+			if group != null and group.source_id == clean_id:
+				shelf.set_book_badge_flags(book_idx, flags)
+
+
+func _refresh_recent_books_stack() -> void:
+	if _recent_books_stack == null or not is_instance_valid(_recent_books_stack):
+		return
+	if _snapshot == null or _reading_state == null:
+		_recent_books_stack.clear_stack()
+		return
+	var exclude_id: String = ""
+	if _book_anim_state.has_active_book():
+		exclude_id = _book_anim_state.source_id
+	var recent_ids: PackedStringArray = _reading_state.get_recent_sources(
+		DeskRecentBooksStack.MAX_RECENT_BOOKS,
+		exclude_id
+	)
+	var entries: Array[Dictionary] = []
+	for sid: String in recent_ids:
+		var src: SourceRecord = _snapshot.get_source(sid)
+		if src == null:
+			continue
+		entries.append({
+			"source_id": src.id,
+			"title": src.title if not src.title.is_empty() else src.id,
+			"book_key": src.id,
+			"page_count": maxi(src.item_count, 1),
+			"dominant_color": src.dominant_color,
+		})
+	_recent_books_stack.configure_recent_books(entries)
+
+
+func _record_reading_open(source_id: String, page_index: int, total_items: int, locator: String) -> void:
+	if _reading_state == null or source_id.strip_edges().is_empty():
+		return
+	_reading_state.record_open(source_id, page_index, total_items, locator)
+	_refresh_shelf_badges_for_source(source_id)
+	_refresh_recent_books_stack()
+
+
+func _update_reading_position(source_id: String, page_index: int, total_items: int, locator: String) -> void:
+	if _reading_state == null or source_id.strip_edges().is_empty():
+		return
+	_reading_state.update_position(source_id, page_index, total_items, locator)
+	_refresh_shelf_badges_for_source(source_id)
+
+
+func _on_desk_favorite_toggle_requested() -> void:
+	if _reading_state == null or not _book_anim_state.has_active_book():
+		return
+	var src_id: String = _book_anim_state.source_id.strip_edges()
+	if src_id.is_empty():
+		return
+	var next_fav: bool = not _reading_state.is_favorite(src_id)
+	_reading_state.set_favorite(src_id, next_fav)
+	if _hud != null:
+		_hud.set_desk_book_favorite(next_fav)
+	_refresh_shelf_badges_for_source(src_id)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
 
 
 func _on_walk_mode_toggle_requested() -> void:
@@ -1253,6 +1813,11 @@ func _on_walk_mode_toggle_requested() -> void:
 func _on_events_toggle_requested() -> void:
 	var next_state: bool = not _scheduler.is_enabled()
 	_scheduler.set_enabled(next_state)
+	if next_state and _scheduler.get_profile() == AtmosphereScheduler.PROFILE_OFF:
+		_scheduler.set_profile(AtmosphereScheduler.PROFILE_LIMINAL)
+	if _user_settings != null:
+		_user_settings.event_profile = "full_liminal" if next_state else "off"
+		_user_settings_dirty = true
 	if not next_state:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
@@ -1267,6 +1832,9 @@ func _on_audio_mute_toggle_requested() -> void:
 		return
 	var next_muted: bool = not _audio_player.is_muted()
 	_audio_player.set_muted(next_muted)
+	if _user_settings != null:
+		_user_settings.muted = next_muted
+		_user_settings_dirty = true
 	if _hud != null:
 		_hud.set_audio_muted(next_muted)
 	if not next_muted:
@@ -1280,6 +1848,7 @@ func _on_raise_all_requested() -> void:
 		_audio_player.play_ui_click()
 	_view_mode = "all"
 	_current_filter_tag = ""
+	_search_highlight_source_ids.clear()
 	var projections: Array[ShelfProjection] = ShelfQuery.build_all_shelves(
 		_snapshot,
 		"by_source",
@@ -1315,6 +1884,7 @@ func _on_collapse_requested() -> void:
 		_audio_player.play_ui_click()
 	_view_mode = "none"
 	_current_filter_tag = ""
+	_search_highlight_source_ids.clear()
 	_retire_active_shelves()
 	_hud.set_status(_origin_label, 0, 0, "Estantes recolhidas")
 
@@ -1334,16 +1904,8 @@ func _on_open_reader_requested() -> void:
 func _on_open_import_requested() -> void:
 	if _snapshot == null or _import_panel == null:
 		return
-	if _reader_panel != null and _reader_panel.visible:
-		_reader_panel.close_reader()
+	_prepare_for_modal(_import_panel)
 	_cancel_book_interaction(true)
-	_clear_active_watcher()
-	_set_mouse_captured(false)
-	_is_looking = false
-	_left_pressing = false
-	_clear_hover_highlight(true)
-	_reset_walk_state()
-	_restore_lamp_flicker()
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_import_panel.open_dialog()
@@ -1352,43 +1914,443 @@ func _on_open_import_requested() -> void:
 func _on_import_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
+	_sync_atmosphere_overlay_intensity()
+
+
+func _on_generic_modal_closed() -> void:
+	_is_looking = false
+	_left_pressing = false
+	_sync_atmosphere_overlay_intensity()
+
+
+func _on_import_cancel_requested() -> void:
+	if _async_import_worker != null and _async_import_worker.is_running():
+		_async_import_worker.cancel()
 
 
 func _on_import_path_requested(raw_path: String, custom_title: String, dominant_color: String) -> void:
 	if _snapshot == null:
 		_import_panel.show_error("Catálogo não carregado.")
 		return
+	if _async_import_worker == null:
+		_async_import_worker = AsyncImportWorker.new()
+	if _async_import_worker.is_running():
+		_import_panel.show_error("Já existe uma importação em andamento.")
+		return
 
-	var result: ImportResult = CatalogImporter.import_path(
+	var started: bool = _async_import_worker.start_import(
 		_snapshot,
 		raw_path,
 		custom_title,
 		dominant_color
 	)
-	if not result.ok or result.snapshot == null:
-		_import_panel.show_import_result(result, false)
+	if not started:
+		_import_panel.show_error("Não foi possível iniciar a importação em segundo plano.")
+		return
+	_async_import_active = true
+	_import_panel.set_import_in_progress(true, "Importando '%s' em segundo plano..." % raw_path.get_file(), -1.0)
+
+
+func _poll_async_import_worker() -> void:
+	if not _async_import_active or _async_import_worker == null:
+		return
+	var polled: Dictionary = _async_import_worker.poll_result()
+	if not bool(polled.get("done", false)):
+		return
+
+	_async_import_active = false
+	if _import_panel != null:
+		_import_panel.set_import_in_progress(false)
+
+	var was_cancelled: bool = bool(polled.get("cancelled", false))
+	var result: ImportResult = polled.get("result", null) as ImportResult
+	var next_snap: CatalogSnapshot = polled.get("snapshot", null) as CatalogSnapshot
+
+	if was_cancelled or result == null or not result.ok or next_snap == null:
+		if _import_panel != null:
+			_import_panel.show_import_result(result, false)
 		return
 
 	var must_save: bool = result.has_changes() or not FileAccess.file_exists(CatalogRepository.USER_CATALOG_PATH)
 	if must_save:
-		var save_err: Error = _repository.save_user_catalog(result.snapshot)
+		var save_err: Error = _repository.save_user_catalog(next_snap)
 		if save_err != OK:
 			var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
-			_import_panel.show_error(io_msg)
-			_hud.show_error(io_msg)
+			if _import_panel != null:
+				_import_panel.show_error(io_msg)
+			if _hud != null:
+				_hud.show_error(io_msg)
 			return
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 
-	_snapshot = result.snapshot
+	_apply_catalog_snapshot_mutation(next_snap)
+	if _import_panel != null:
+		_import_panel.show_import_result(result, must_save)
+
+
+func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
+	_snapshot = next_snap
 	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
 		_media_loader.clear_cache()
 	if _spine_label_atlas != null:
 		_spine_label_atlas.clear()
-	_hud.clear_error()
-	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
+	if _hud != null:
+		_hud.clear_error()
+		_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_rebuild_active_view_after_mutation()
-	_import_panel.show_import_result(result, must_save)
+	_refresh_recent_books_stack()
+	if _library_manager != null and _library_manager.visible:
+		_library_manager.refresh_sources(_snapshot)
+
+
+func _on_open_library_manager_requested() -> void:
+	if _snapshot == null or _library_manager == null:
+		return
+	if _library_manager.visible:
+		_library_manager.close_manager()
+		return
+	_prepare_for_modal(_library_manager)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_library_manager.open_manager(_snapshot)
+
+
+func _on_search_palette_toggle_requested() -> void:
+	if _command_palette == null:
+		return
+	if _command_palette.visible:
+		_command_palette.close_palette()
+		return
+	if _snapshot == null:
+		return
+	_prepare_for_modal(_command_palette)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_command_palette.open_palette(_snapshot, _reading_state)
+
+
+func _on_open_settings_requested() -> void:
+	if _settings_panel == null:
+		return
+	if _settings_panel.visible:
+		_settings_panel.close_settings()
+		return
+	_prepare_for_modal(_settings_panel)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_settings_panel.open_settings(_user_settings)
+
+
+func _on_help_toggle_requested() -> void:
+	if _help_overlay == null:
+		return
+	if _help_overlay.visible:
+		_help_overlay.close_help()
+		return
+	_prepare_for_modal(_help_overlay)
+	if _audio_player != null:
+		_audio_player.play_ui_click()
+	_help_overlay.open_help()
+
+
+func _on_settings_panel_changed(settings: UserSettings) -> void:
+	if settings == null:
+		return
+	if _user_settings == null:
+		_user_settings = UserSettings.new()
+	_user_settings.apply_from_dictionary(settings.to_dictionary())
+	_user_settings_dirty = true
+	_apply_user_settings()
+
+
+func _on_command_palette_action_selected(action_id: String) -> void:
+	match action_id:
+		"raise_all":
+			_on_raise_all_requested()
+		"collapse_all":
+			_on_collapse_requested()
+		"return_to_desk":
+			_return_to_desk()
+		"open_import":
+			_on_open_import_requested()
+		"open_manager":
+			_on_open_library_manager_requested()
+		"open_settings":
+			_on_open_settings_requested()
+		"open_help":
+			_on_help_toggle_requested()
+
+
+func _on_command_palette_result_selected(result: Dictionary) -> void:
+	if _snapshot == null or result.is_empty():
+		return
+	var source_id: String = str(result.get("source_id", "")).strip_edges()
+	if source_id.is_empty():
+		return
+	var item_index: int = maxi(int(result.get("item_index", 0)), 0)
+	var match_kind: String = str(result.get("match_kind", "source"))
+
+	_search_highlight_source_ids = {}
+	if _command_palette != null:
+		_search_highlight_source_ids = _command_palette.get_matching_source_ids()
+	_search_highlight_source_ids[source_id] = true
+
+	var found_shelf: ShelfBlock = _find_active_shelf_with_source(source_id)
+	if found_shelf == null:
+		var all_projs: Array[ShelfProjection] = ShelfQuery.build_all_shelves(
+			_snapshot,
+			"by_source",
+			MAX_SHELVES
+		)
+		var contains_target: bool = false
+		for proj: ShelfProjection in all_projs:
+			if _projection_has_source(proj, source_id):
+				contains_target = true
+				break
+		if contains_target:
+			_view_mode = "all"
+			_current_filter_tag = ""
+			_present_projections(all_projs, "Busca: %s" % source_id)
+		else:
+			var single_proj: ShelfProjection = _build_projection_for_source(source_id)
+			if single_proj != null and not single_proj.is_empty():
+				_view_mode = "search"
+				_current_filter_tag = ""
+				_present_projections([single_proj], "Busca: %s" % single_proj.title)
+
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf):
+			shelf.apply_search_highlight(_search_highlight_source_ids)
+
+	var open_in_reader: bool = match_kind != "source"
+	_open_source_on_desk(source_id, item_index, open_in_reader)
+
+
+func _projection_has_source(projection: ShelfProjection, source_id: String) -> bool:
+	if projection == null:
+		return false
+	for item: ShelfItem in projection.items:
+		if item != null and item.source_id == source_id:
+			return true
+	return false
+
+
+func _find_active_shelf_with_source(source_id: String) -> ShelfBlock:
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		if _projection_has_source(shelf.get_projection(), source_id):
+			return shelf
+	return null
+
+
+func _build_projection_for_source(source_id: String) -> ShelfProjection:
+	if _snapshot == null:
+		return null
+	var src: SourceRecord = _snapshot.get_source(source_id)
+	if src == null:
+		return null
+	var items: Array[ShelfItem] = []
+	for anchor: AnchorRecord in _snapshot.anchors:
+		if anchor == null or anchor.source_id != source_id:
+			continue
+		if PostitQuery.is_postit(anchor):
+			continue
+		items.append(ShelfItem.new(anchor, src, src.id, anchor.locator, anchor.title, src.get_spine_color()))
+	if items.is_empty():
+		return null
+	return ShelfProjection.new(
+		"source:" + src.id,
+		src.title if not src.title.is_empty() else src.id,
+		"source",
+		src.id,
+		items
+	)
+
+
+func _open_source_on_desk(
+	source_id: String,
+	preferred_page_index: int = -1,
+	open_in_reader: bool = false
+) -> bool:
+	if _snapshot == null or source_id.strip_edges().is_empty():
+		return false
+	var target_proj: ShelfProjection = _build_projection_for_source(source_id)
+	if target_proj == null or target_proj.items.is_empty():
+		return false
+
+	var total: int = target_proj.items.size()
+	var resolved_idx: int = (
+		clampi(preferred_page_index, 0, total - 1)
+		if preferred_page_index >= 0
+		else _reading_state.get_last_page_index(source_id, total)
+	)
+
+	var host_shelf: ShelfBlock = _find_active_shelf_with_source(source_id)
+	if host_shelf != null:
+		for b_idx: int in range(host_shelf.get_book_count()):
+			var grp: ShelfBookGroup = host_shelf.get_book_group(b_idx)
+			if grp != null and grp.source_id == source_id:
+				if _book_anim_state.has_active_book():
+					_cancel_book_interaction(true)
+				_pickup_book(host_shelf, b_idx, grp, resolved_idx)
+				if _book_anim_state.state == BookAnimationState.State.PICKING_UP:
+					if _desk_book_rig != null:
+						_desk_book_rig.cancel_transit_tween()
+					_on_pickup_arc_finished()
+				if open_in_reader:
+					_open_current_book_in_reader_2d()
+				else:
+					_begin_deposit_carried_book()
+				return true
+
+	# Fonte não está em nenhuma estante ativa: abre projeção direta no Leitor 2D ou na mesa.
+	if _book_anim_state.has_active_book():
+		_cancel_book_interaction(true)
+	if open_in_reader and _reader_panel != null:
+		_prepare_for_modal(_reader_panel)
+		_open_shelf_id = target_proj.shelf_id
+		var open_item: ShelfItem = target_proj.items[resolved_idx]
+		_record_reading_open(source_id, resolved_idx, total, open_item.locator if open_item != null else "")
+		_reader_panel.open_projection(target_proj, _snapshot, resolved_idx)
+		return true
+
+	var src: SourceRecord = _snapshot.get_source(source_id)
+	var direct_group: ShelfBookGroup = ShelfBookGroup.new(
+		"book:" + source_id,
+		source_id,
+		src,
+		target_proj.title,
+		src.get_spine_color() if src != null else SourceRecord.DEFAULT_SPINE_COLOR,
+		target_proj.items
+	)
+	if not _book_anim_state.begin_pickup(target_proj.shelf_id, source_id, resolved_idx, total):
+		return false
+	_carried_shelf = null
+	_carried_slot_index = -1
+	_carried_book_group = direct_group
+	_carried_projection = target_proj
+	_carried_item = target_proj.items[resolved_idx]
+	_carried_book_size = Vector3(
+		ShelfBlock.BOOK_BASE_WIDTH,
+		ShelfBlock.BOOK_BASE_HEIGHT,
+		ShelfBlock.BOOK_BASE_DEPTH
+	)
+	_carried_book_rib_count = ShelfBlock.resolve_book_rib_count(source_id)
+	if _desk_book_rig != null:
+		_desk_book_rig.set_book_key(source_id)
+		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
+		_desk_book_rig.set_reading_progress(resolved_idx, total)
+	_on_pickup_arc_finished()
+	_begin_deposit_carried_book()
+	return true
+
+
+func _on_manager_rename_source_requested(source_id: String, new_title: String) -> void:
+	if _snapshot == null:
+		return
+	var res: Dictionary = CatalogEditor.update_source_metadata(_snapshot, source_id, {"title": new_title})
+	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
+		if _library_manager != null:
+			_library_manager.show_feedback(str(res.get("error_message", "Falha ao renomear fonte.")), true)
+		return
+	var next_snap: CatalogSnapshot = res["snapshot"] as CatalogSnapshot
+	if _auto_save_enabled:
+		var save_err: Error = _repository.save_user_catalog(next_snap)
+		if save_err != OK:
+			if _library_manager != null:
+				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+			return
+		_origin_label = CatalogRepository.USER_CATALOG_PATH
+	_apply_catalog_snapshot_mutation(next_snap)
+	if _library_manager != null:
+		_library_manager.show_feedback("Fonte renomeada para '%s'." % new_title, false)
+
+
+func _on_manager_recolor_source_requested(source_id: String, hex_color: String) -> void:
+	if _snapshot == null:
+		return
+	var res: Dictionary = CatalogEditor.update_source_metadata(_snapshot, source_id, {"dominant_color": hex_color})
+	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
+		if _library_manager != null:
+			_library_manager.show_feedback(str(res.get("error_message", "Falha ao recolorir fonte.")), true)
+		return
+	var next_snap: CatalogSnapshot = res["snapshot"] as CatalogSnapshot
+	if _auto_save_enabled:
+		var save_err: Error = _repository.save_user_catalog(next_snap)
+		if save_err != OK:
+			if _library_manager != null:
+				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+			return
+		_origin_label = CatalogRepository.USER_CATALOG_PATH
+	_apply_catalog_snapshot_mutation(next_snap)
+	if _library_manager != null:
+		_library_manager.show_feedback("Cor da lombada atualizada para %s." % hex_color, false)
+
+
+func _on_manager_sync_source_requested(source_id: String) -> void:
+	if _snapshot == null:
+		return
+	var sync_res: ImportResult = FolderSync.sync_folder_source(_snapshot, source_id)
+	if sync_res == null or not sync_res.ok or sync_res.snapshot == null:
+		var err_msg: String = sync_res.error_message if sync_res != null else "Falha ao sincronizar pasta."
+		if _library_manager != null:
+			_library_manager.show_feedback(err_msg, true)
+		return
+	if sync_res.has_changes() and _auto_save_enabled:
+		var save_err: Error = _repository.save_user_catalog(sync_res.snapshot)
+		if save_err != OK:
+			if _library_manager != null:
+				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+			return
+		_origin_label = CatalogRepository.USER_CATALOG_PATH
+	_apply_catalog_snapshot_mutation(sync_res.snapshot)
+	if _library_manager != null:
+		_library_manager.show_feedback(
+			"Pasta sincronizada: +%d âncora(s), %d mantida(s)." % [sync_res.added_anchors, sync_res.skipped_items],
+			false
+		)
+
+
+func _on_manager_export_source_requested(source_id: String) -> void:
+	if _snapshot == null:
+		return
+	var slug: String = AdapterUtils.slugify_id(source_id, 48)
+	var out_path: String = "user://exports/%s_postits.md" % slug
+	var color_labels: Dictionary = _user_settings.postit_color_labels if _user_settings != null else {}
+	var err: int = MarkdownExporter.export_source_postits_to_file(_snapshot, source_id, out_path, color_labels)
+	if err != OK:
+		if _library_manager != null:
+			_library_manager.show_feedback("Falha ao exportar post-its (código %d)." % err, true)
+		return
+	if _library_manager != null:
+		_library_manager.show_feedback("Post-its exportados para %s" % out_path, false)
+
+
+func _on_manager_remove_source_requested(source_id: String) -> void:
+	if _snapshot == null:
+		return
+	var res: Dictionary = CatalogEditor.delete_source(_snapshot, source_id)
+	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
+		if _library_manager != null:
+			_library_manager.show_feedback(str(res.get("error_message", "Falha ao remover fonte.")), true)
+		return
+	if _book_anim_state.has_active_book() and _book_anim_state.source_id == source_id:
+		_cancel_book_interaction(false)
+	if _reading_state != null:
+		_reading_state.remove_source(source_id)
+	var next_snap: CatalogSnapshot = res["snapshot"] as CatalogSnapshot
+	if _auto_save_enabled:
+		var save_err: Error = _repository.save_user_catalog(next_snap)
+		if save_err != OK:
+			if _library_manager != null:
+				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+			return
+		_origin_label = CatalogRepository.USER_CATALOG_PATH
+	_apply_catalog_snapshot_mutation(next_snap)
+	if _library_manager != null:
+		_library_manager.show_feedback("Fonte removida do catálogo.", false)
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
@@ -1400,6 +2362,35 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 		if not pad_color.is_empty():
 			_activate_postit_pad(pad_color)
 			return
+
+	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
+		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
+		if bool(open_hit.get("hit", false)):
+			var zone: String = str(open_hit.get("zone", ""))
+			if zone == "postit_tab":
+				_jump_desk_book_to_page(int(open_hit.get("page_index", -1)))
+				return
+			if zone == "left_page":
+				_on_desk_page_turn_requested(-1)
+				return
+			if zone == "right_page":
+				_on_desk_page_turn_requested(1)
+				return
+			if zone == "center":
+				_open_current_book_in_reader_2d()
+				return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _recent_books_stack != null and _camera != null:
+		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		var rec_hit: Dictionary = _recent_books_stack.pick_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+		if bool(rec_hit.get("hit", false)):
+			var rec_source_id: String = str(rec_hit.get("source_id", ""))
+			if not rec_source_id.is_empty():
+				_open_source_on_desk(rec_source_id, -1, false)
+				return
 
 	if _pick_desk_at(screen_pos):
 		if _book_anim_state.state == BookAnimationState.State.CARRYING:
@@ -1422,13 +2413,25 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 		_open_shelf_in_reader(clicked_shelf, 0)
 
 
-func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> void:
+func _pickup_book(
+	shelf: ShelfBlock,
+	book_index: int,
+	group: ShelfBookGroup,
+	preferred_page_index: int = -1
+) -> void:
 	if shelf == null or group == null or group.items.is_empty():
 		return
 
 	var book_projection: ShelfProjection = group.to_projection(shelf.get_projection())
 	if book_projection == null or book_projection.items.is_empty():
 		return
+
+	var total_items: int = book_projection.items.size()
+	var start_item_index: int = 0
+	if preferred_page_index >= 0:
+		start_item_index = clampi(preferred_page_index, 0, total_items - 1)
+	elif _reading_state != null:
+		start_item_index = _reading_state.get_last_page_index(group.source_id, total_items)
 
 	var start_global: Transform3D = shelf.get_book_world_transform(book_index)
 
@@ -1439,8 +2442,8 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	if not _book_anim_state.begin_pickup(
 		book_projection.shelf_id,
 		group.source_id,
-		0,
-		book_projection.items.size()
+		start_item_index,
+		total_items
 	):
 		return
 
@@ -1448,13 +2451,14 @@ func _pickup_book(shelf: ShelfBlock, book_index: int, group: ShelfBookGroup) -> 
 	_carried_slot_index = book_index
 	_carried_book_group = group
 	_carried_projection = book_projection
-	_carried_item = book_projection.items[0]
+	_carried_item = book_projection.items[start_item_index]
 	_carried_book_size = shelf.get_book_size(book_index)
 	_carried_book_rib_count = shelf.get_book_rib_count(book_index)
 	_configure_book_in_hand_mesh(group)
 	if _desk_book_rig != null:
 		_desk_book_rig.set_book_key(group.source_id)
 		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
+		_desk_book_rig.set_reading_progress(start_item_index, total_items)
 
 	shelf.set_book_carried(book_index, true)
 	_clear_hover_highlight(true)
@@ -1605,8 +2609,15 @@ func _begin_deposit_carried_book() -> void:
 func _on_deposit_arc_finished() -> void:
 	if not _book_anim_state.finish_deposit_and_open():
 		return
+	_pulse_dust_turbulence(0.85)
 	if _audio_player != null:
-		_audio_player.play_book_thud(
+		var deposit_pos: Vector3 = (
+			_desk_book_rig.global_position
+			if (_desk_book_rig != null and _desk_book_rig.is_inside_tree())
+			else Vector3(0.04, DESK_SURFACE_Y, 0.05)
+		)
+		_audio_player.play_book_thud_3d(
+			deposit_pos,
 			ShelfBookGroup.compute_thickness_factor(_get_carried_page_count())
 		)
 	if _desk_book_rig != null:
@@ -1623,6 +2634,17 @@ func _on_desk_cover_opened() -> void:
 		_audio_player.play_ui_click()
 	if _mouse_captured:
 		_set_mouse_captured(false)
+	if _carried_projection != null and not _carried_projection.items.is_empty():
+		var idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+		var item: ShelfItem = _carried_projection.items[idx]
+		_record_reading_open(
+			_book_anim_state.source_id,
+			idx,
+			_carried_projection.items.size(),
+			item.locator if item != null else ""
+		)
+		if _desk_book_rig != null:
+			_desk_book_rig.set_reading_progress(idx, _carried_projection.items.size())
 	_sync_desk_book_ui(false)
 
 
@@ -1633,7 +2655,7 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 		return
 	_request_live_page_spread(_book_anim_state.pending_item_index, true)
 	if _audio_player != null:
-		_audio_player.play_ui_click()
+		_audio_player.play_page_turn_foley(_book_anim_state.turn_direction)
 	_sync_desk_book_ui(true)
 	if _desk_book_rig != null:
 		_desk_book_rig.play_page_turn(
@@ -1644,11 +2666,46 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 		_on_desk_page_turn_finished()
 
 
+func _jump_desk_book_to_page(target_page_index: int) -> void:
+	if _is_modal_open() or _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	if _book_anim_state.state != BookAnimationState.State.OPEN_ON_DESK:
+		return
+	var total: int = _carried_projection.items.size()
+	var clamped_idx: int = clampi(target_page_index, 0, total - 1)
+	if clamped_idx == _book_anim_state.item_index:
+		return
+	var dir: int = 1 if clamped_idx > _book_anim_state.item_index else -1
+	_book_anim_state.item_index = clamped_idx
+	_book_anim_state.pending_item_index = clamped_idx
+	_carried_item = _carried_projection.items[clamped_idx]
+	_update_reading_position(
+		_book_anim_state.source_id,
+		clamped_idx,
+		total,
+		_carried_item.locator if _carried_item != null else ""
+	)
+	if _desk_book_rig != null:
+		_desk_book_rig.set_reading_progress(clamped_idx, total)
+	if _audio_player != null:
+		_audio_player.play_page_turn_foley(dir)
+	_refresh_desk_book_live_pages()
+	_sync_desk_book_ui(false)
+
+
 func _on_desk_page_turn_finished() -> void:
 	if not _book_anim_state.finish_turn_page():
 		return
 	if _carried_projection != null and _book_anim_state.item_index >= 0 and _book_anim_state.item_index < _carried_projection.items.size():
 		_carried_item = _carried_projection.items[_book_anim_state.item_index]
+		_update_reading_position(
+			_book_anim_state.source_id,
+			_book_anim_state.item_index,
+			_carried_projection.items.size(),
+			_carried_item.locator if _carried_item != null else ""
+		)
+		if _desk_book_rig != null:
+			_desk_book_rig.set_reading_progress(_book_anim_state.item_index, _carried_projection.items.size())
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
 
@@ -1659,6 +2716,9 @@ func _sync_desk_book_ui(turning: bool) -> void:
 	var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
 	var current_item: ShelfItem = _carried_projection.items[current_idx]
 	_carried_item = current_item
+
+	if _desk_book_rig != null:
+		_desk_book_rig.set_reading_progress(current_idx, _carried_projection.items.size())
 
 	var pos_text: String = "%d / %d" % [current_idx + 1, _carried_projection.items.size()]
 	var book_title: String = _carried_book_group.title if _carried_book_group != null else _carried_projection.title
@@ -1674,6 +2734,7 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			_book_anim_state.can_turn_next(),
 			turning
 		)
+		_hud.set_desk_book_favorite(_reading_state != null and _reading_state.is_favorite(_book_anim_state.source_id))
 		_hud.set_status(
 			_origin_label,
 			_active_shelves.size(),
@@ -1730,7 +2791,15 @@ func _open_current_book_in_reader_2d() -> void:
 	_reset_walk_state()
 	_open_shelf_id = _carried_projection.shelf_id
 	_restore_lamp_flicker()
+	var open_item: ShelfItem = _carried_projection.items[target_index]
+	_record_reading_open(
+		_book_anim_state.source_id,
+		target_index,
+		_carried_projection.items.size(),
+		open_item.locator if open_item != null else ""
+	)
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
+	_sync_atmosphere_overlay_intensity()
 	_refresh_desk_book_live_pages()
 
 
@@ -1817,7 +2886,13 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 		_audio_player.play_ui_click()
 	_open_shelf_id = projection.shelf_id
 	_restore_lamp_flicker()
+	if not projection.items.is_empty():
+		var clamped_idx: int = clampi(initial_index, 0, projection.items.size() - 1)
+		var open_item: ShelfItem = projection.items[clamped_idx]
+		if open_item != null and not open_item.source_id.is_empty():
+			_record_reading_open(open_item.source_id, clamped_idx, projection.items.size(), open_item.locator)
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
+	_sync_atmosphere_overlay_intensity()
 
 
 func _on_reader_closed() -> void:
@@ -1825,10 +2900,12 @@ func _on_reader_closed() -> void:
 	_open_shelf_id = ""
 	_is_looking = false
 	_left_pressing = false
+	_sync_atmosphere_overlay_intensity()
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
 		_close_desk_book_animated()
 	else:
 		_refresh_all_shelf_postit_tabs()
+		_refresh_recent_books_stack()
 
 
 func _on_reader_page_changed(item_index: int) -> void:
@@ -1838,6 +2915,14 @@ func _on_reader_page_changed(item_index: int) -> void:
 		return
 	_book_anim_state.item_index = item_index
 	_carried_item = _carried_projection.items[item_index]
+	_update_reading_position(
+		_book_anim_state.source_id,
+		item_index,
+		_carried_projection.items.size(),
+		_carried_item.locator if _carried_item != null else ""
+	)
+	if _desk_book_rig != null:
+		_desk_book_rig.set_reading_progress(item_index, _carried_projection.items.size())
 	var page_postits: Array[Dictionary] = _refresh_desk_postits()
 	_refresh_desk_book_live_pages()
 	_show_desk_book_preview(page_postits)
@@ -2073,6 +3158,7 @@ func _update_postit_pad_hover(screen_pos: Vector2) -> bool:
 		if _book_anim_state.is_open_on_desk():
 			detail = "Post-it %s — clique para anotar na página atual" % color_name
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
+		_hud.set_interaction_hint("Clique: post-it %s" % color_name)
 	return true
 
 
@@ -2335,6 +3421,37 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if _update_postit_pad_hover(screen_pos):
 		return
 
+	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
+		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
+		if bool(open_hit.get("hit", false)):
+			var zone: String = str(open_hit.get("zone", ""))
+			if _hud != null:
+				if zone == "postit_tab":
+					_hud.set_interaction_hint("Clique: ir para aba marcada")
+				elif zone == "left_page":
+					_hud.set_interaction_hint("Clique: página anterior")
+				elif zone == "right_page":
+					_hud.set_interaction_hint("Clique: próxima página")
+				else:
+					_hud.set_interaction_hint("Clique: abrir Leitor 2D")
+			if not _hovered_desk:
+				_clear_hover_highlight(false)
+				_hovered_desk = true
+				_set_desk_top_highlight(true)
+			return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _recent_books_stack != null and _camera != null:
+		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		var rec_hit: Dictionary = _recent_books_stack.pick_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+		if bool(rec_hit.get("hit", false)):
+			_clear_hover_highlight(false)
+			if _hud != null:
+				_hud.set_interaction_hint("Clique: reabrir livro recente")
+			return
+
 	var desk_interactive: bool = (
 		_book_anim_state.state == BookAnimationState.State.CARRYING
 		or _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
@@ -2344,12 +3461,19 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_clear_hover_highlight(false)
 			_hovered_desk = true
 			_set_desk_top_highlight(true)
+		if _hud != null:
+			if _book_anim_state.state == BookAnimationState.State.CARRYING:
+				_hud.set_interaction_hint("Clique: pousar na mesa")
+			else:
+				_hud.set_interaction_hint("Clique: virar página · Centro: Leitor 2D")
 		return
 
 	if _book_anim_state.is_open_on_desk():
 		if _hovered_desk:
 			_hovered_desk = false
 			_set_desk_top_highlight(false)
+		if _hud != null:
+			_hud.set_interaction_hint("")
 		return
 
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
@@ -2365,6 +3489,8 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		_hovered_book_shelf = hit_shelf
 		_hovered_book_index = hit_index
 		_hovered_book_shelf.set_book_highlighted(hit_index, true)
+		if _hud != null:
+			_hud.set_interaction_hint("Clique: pegar livro")
 		if _preview_panel != null:
 			_preview_panel.show_preview(hit_item, hit_index, hit_shelf.get_book_count())
 		return
@@ -2377,6 +3503,10 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if shelf_hit != null and is_instance_valid(shelf_hit):
 		_hovered_shelf = shelf_hit
 		_hovered_shelf.set_highlighted(true)
+		if _hud != null:
+			_hud.set_interaction_hint("Clique: abrir estante no Leitor 2D")
+	elif _hud != null:
+		_hud.set_interaction_hint("")
 
 
 func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
@@ -2397,6 +3527,9 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 		_set_postit_pad_lifted(_hovered_postit_color, false)
 		_hovered_postit_color = ""
 		_restore_idle_status()
+
+	if _hud != null:
+		_hud.set_interaction_hint("")
 
 	if _preview_panel != null and (force_hide_preview or not _book_anim_state.is_open_on_desk()):
 		_preview_panel.hide_preview(false)
@@ -2461,13 +3594,23 @@ func _spawn_next_shelf(token: int) -> void:
 	var slot: Transform3D = _shelf_cascade_slots[_shelf_cascade_next_index]
 	var shelf: ShelfBlock = ShelfBlock.new()
 	shelf.set_spine_label_atlas(_spine_label_atlas)
-	shelf.configure(projection, _material_factory, _shelf_cascade_next_index + 1)
+	shelf.configure(
+		projection,
+		_material_factory,
+		_shelf_cascade_next_index + 1,
+		_build_badge_flags_by_source()
+	)
 	var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
 	shelf.transform = Transform3D(slot.basis, hidden_origin)
 	_shelves_root.add_child(shelf)
 	shelf.rise_to()
 	_active_shelves.append(shelf)
+	if not _search_highlight_source_ids.is_empty():
+		shelf.apply_search_highlight(_search_highlight_source_ids)
 	_refresh_shelf_postit_tabs(shelf, _shelf_cascade_context)
+	_pulse_dust_turbulence(0.75)
+	if _audio_player != null:
+		_audio_player.play_shelf_rumble_3d(slot.origin, true)
 	_shelf_cascade_next_index += 1
 	_hud.set_status(
 		_origin_label,
@@ -2494,6 +3637,15 @@ func _retire_active_shelves() -> void:
 		if is_instance_valid(old_shelf):
 			old_shelf.cancel_and_free_immediately()
 	_retiring_shelves.clear()
+
+	if not _active_shelves.is_empty():
+		_pulse_dust_turbulence(0.65)
+		if _audio_player != null:
+			var first_shelf: ShelfBlock = _active_shelves[0]
+			var sink_pos: Vector3 = Vector3.ZERO
+			if is_instance_valid(first_shelf):
+				sink_pos = first_shelf.global_position if first_shelf.is_inside_tree() else first_shelf.position
+			_audio_player.play_shelf_rumble_3d(sink_pos, false)
 
 	for shelf: ShelfBlock in _active_shelves:
 		if is_instance_valid(shelf):
