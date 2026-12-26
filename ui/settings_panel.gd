@@ -17,11 +17,11 @@ const EVENT_PROFILE_OPTIONS: Array[Dictionary] = [
 ]
 
 const ARCHITECTURE_MODE_OPTIONS: Array[Dictionary] = [
-	{"id": "organic", "label": "Orgânica (pelo acervo)"},
-	{"id": "tier_0", "label": "Estúdio Íntimo"},
-	{"id": "tier_1", "label": "Galeria Inicial"},
-	{"id": "tier_2", "label": "Anfiteatro Taygeta"},
-	{"id": "tier_3", "label": "Torre Monumental"},
+	{"id": "organic", "label": "Orgânica (Vazio → Taygeta)"},
+	{"id": "tier_0", "label": "Vazio Puro"},
+	{"id": "tier_1", "label": "Galeria Taygeta (2 andares)"},
+	{"id": "tier_2", "label": "Anfiteatro Taygeta (5 andares)"},
+	{"id": "tier_3", "label": "Biblioteca de Taygeta (10 andares)"},
 ]
 
 const READER_THEME_OPTIONS: Array[Dictionary] = [

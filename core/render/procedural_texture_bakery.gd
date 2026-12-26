@@ -33,6 +33,8 @@ const FLOOR_PLANK_ROWS: int = 8
 const FLOOR_SEGMENTS_PER_ROW: int = 2
 const FLOOR_ROW_SHIFTS: Array[float] = [0.06, 0.31, 0.15, 0.40, 0.22, 0.47, 0.11, 0.35]
 
+static var _taygeta_wall_texture_cache: Dictionary = {}
+
 
 static func clamp_tex_size(tex_size: int) -> int:
 	if tex_size <= 0:
@@ -1163,3 +1165,251 @@ static func _sample_seamless_noise_rect(
 		for x: int in range(safe_w):
 			out[row_off + x] = clampf(noise.get_noise_2d(float(x), float(y)) * 0.5 + 0.5, 0.0, 1.0)
 	return out
+
+
+static func create_taygeta_bookshelf_wall_image(
+	tex_size: int = 512,
+	seed_value: int = 42
+) -> Image:
+	var safe_size: int = clamp_tex_size(tex_size)
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(safe_size * safe_size * 3)
+
+	var palette: Array[Color] = [
+		Color(0.24, 0.16, 0.11, 1.0), # couro marrom
+		Color(0.26, 0.11, 0.12, 1.0), # vinho escuro
+		Color(0.13, 0.19, 0.13, 1.0), # verde-musgo apagado
+		Color(0.12, 0.17, 0.23, 1.0), # azul-ardósia escuro
+		Color(0.30, 0.23, 0.13, 1.0), # ocre velho
+		Color(0.28, 0.22, 0.17, 1.0), # sépia
+		Color(0.18, 0.12, 0.09, 1.0), # mogno escuro
+		Color(0.21, 0.13, 0.18, 1.0), # ameixa fosca
+		Color(0.12, 0.18, 0.18, 1.0), # petróleo escuro
+		Color(0.25, 0.22, 0.19, 1.0), # linho envelhecido
+	]
+
+	var trim_u: float = 0.032
+	var top_beam_v: float = 0.075
+	var base_board_v: float = 0.955
+	var shelf_count: int = 5
+	var shelf_span_v: float = base_board_v - top_beam_v
+	var row_h_v: float = shelf_span_v / float(shelf_count)
+	var shelf_board_start_lv: float = 0.845
+	var usable_inner_u: float = 1.0 - trim_u * 2.0
+
+	# Pré-computa as 5 fileiras de lombadas (18..24 livros por fileira) com LUT 1D por coluna X.
+	var row_book_idx_luts: Array[PackedInt32Array] = []
+	var row_book_u_luts: Array[PackedFloat32Array] = []
+	var row_book_colors: Array[Array] = []
+	var row_book_heights: Array[PackedFloat32Array] = []
+	var row_book_band_flags: Array[PackedInt32Array] = []
+	var row_book_band_colors: Array[Array] = []
+
+	for row: int in range(shelf_count):
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = seed_value ^ (0x7A47 + row * 997)
+		var book_count: int = rng.randi_range(18, 24)
+		var weights: PackedFloat32Array = PackedFloat32Array()
+		var weight_sum: float = 0.0
+		var colors: Array[Color] = []
+		var heights: PackedFloat32Array = PackedFloat32Array()
+		var band_flags: PackedInt32Array = PackedInt32Array()
+		var band_colors: Array[Color] = []
+
+		for _b: int in range(book_count):
+			var w: float = rng.randf_range(0.72, 1.48)
+			weights.append(w)
+			weight_sum += w
+			var base_col: Color = palette[rng.randi_range(0, palette.size() - 1)]
+			var col: Color = Color(
+				clampf(base_col.r + rng.randf_range(-0.025, 0.025), 0.09, 0.34),
+				clampf(base_col.g + rng.randf_range(-0.025, 0.025), 0.09, 0.34),
+				clampf(base_col.b + rng.randf_range(-0.025, 0.025), 0.09, 0.34),
+				1.0
+			)
+			colors.append(col)
+			heights.append(rng.randf_range(0.58, 0.82))
+			var b_flag: int = 0
+			if rng.randf() < 0.55:
+				b_flag = 1 if rng.randf() < 0.5 else 2
+			band_flags.append(b_flag)
+			band_colors.append(Color(
+				clampf(col.r * 0.55 + 0.16, 0.16, 0.36),
+				clampf(col.g * 0.55 + 0.13, 0.14, 0.32),
+				clampf(col.b * 0.55 + 0.08, 0.09, 0.24),
+				1.0
+			))
+
+		var u_starts: PackedFloat32Array = PackedFloat32Array()
+		var u_ends: PackedFloat32Array = PackedFloat32Array()
+		var u_cursor: float = trim_u
+		for b: int in range(book_count):
+			var span: float = (weights[b] / maxf(weight_sum, 0.0001)) * usable_inner_u
+			u_starts.append(u_cursor)
+			u_cursor += span
+			u_ends.append(u_cursor if b < book_count - 1 else (1.0 - trim_u))
+
+		var idx_lut: PackedInt32Array = PackedInt32Array()
+		var u_lut: PackedFloat32Array = PackedFloat32Array()
+		idx_lut.resize(safe_size)
+		u_lut.resize(safe_size)
+		var cur_b: int = 0
+		for x: int in range(safe_size):
+			var u: float = (float(x) + 0.5) / float(safe_size)
+			if u < trim_u or u > 1.0 - trim_u:
+				idx_lut[x] = -1
+				u_lut[x] = 0.0
+				continue
+			while cur_b < book_count - 1 and u > u_ends[cur_b]:
+				cur_b += 1
+			var s_u: float = u_starts[cur_b]
+			var e_u: float = u_ends[cur_b]
+			idx_lut[x] = cur_b
+			u_lut[x] = clampf((u - s_u) / maxf(e_u - s_u, 0.0001), 0.0, 1.0)
+
+		row_book_idx_luts.append(idx_lut)
+		row_book_u_luts.append(u_lut)
+		row_book_colors.append(colors)
+		row_book_heights.append(heights)
+		row_book_band_flags.append(band_flags)
+		row_book_band_colors.append(band_colors)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	for y: int in range(safe_size):
+		var v: float = (float(y) + 0.5) * inv_size
+		var top_shadow: float = lerpf(0.46, 1.0, smoothstep(0.0, 0.26, v))
+		var bot_shadow: float = lerpf(0.84, 1.0, smoothstep(0.0, 0.08, 1.0 - v))
+		var vert_shade: float = top_shadow * bot_shadow
+		var row_pixel_off: int = y * safe_size
+
+		var is_top_beam: bool = v < top_beam_v
+		var is_base_board: bool = v > base_board_v
+		var row_idx: int = 0
+		var local_v: float = 0.0
+		if not is_top_beam and not is_base_board:
+			var rf: float = (v - top_beam_v) / row_h_v
+			row_idx = clampi(int(floor(rf)), 0, shelf_count - 1)
+			local_v = clampf(rf - float(row_idx), 0.0, 1.0)
+
+		var idx_lut: PackedInt32Array = row_book_idx_luts[row_idx]
+		var u_lut: PackedFloat32Array = row_book_u_luts[row_idx]
+		var colors: Array = row_book_colors[row_idx]
+		var heights: PackedFloat32Array = row_book_heights[row_idx]
+		var band_flags: PackedInt32Array = row_book_band_flags[row_idx]
+		var band_colors: Array = row_book_band_colors[row_idx]
+
+		for x: int in range(safe_size):
+			var u: float = (float(x) + 0.5) * inv_size
+			var edge_dist: float = minf(u, 1.0 - u)
+			var r_val: float = 0.042
+			var g_val: float = 0.032
+			var b_val: float = 0.025
+			var grain: float = (_plank_hash_unit(x * 7 + y * 31, 19, seed_value) - 0.5) * 0.022
+			var wood_wave: float = sin((u * 4.0) * TAU + float(y) * 0.035) * 0.005
+
+			if edge_dist < trim_u:
+				# Moldura lateral simétrica seamless (borda externa x=0 casa com x=safe_size-1)
+				var t_norm: float = edge_dist / trim_u
+				var bevel: float = lerpf(0.82, 1.18, smoothstep(0.60, 0.92, t_norm)) * (1.0 - smoothstep(0.92, 1.0, t_norm) * 0.34)
+				r_val = (0.085 + wood_wave) * bevel
+				g_val = (0.062 + wood_wave * 0.7) * bevel
+				b_val = (0.044 + wood_wave * 0.5) * bevel
+			elif is_top_beam:
+				var bt: float = v / top_beam_v
+				var beam_shade: float = lerpf(0.68, 1.08, smoothstep(0.55, 0.95, bt))
+				if bt > 0.88:
+					beam_shade *= 0.62
+				r_val = (0.075 + wood_wave) * beam_shade
+				g_val = (0.055 + wood_wave * 0.7) * beam_shade
+				b_val = (0.040 + wood_wave * 0.5) * beam_shade
+			elif is_base_board:
+				var ft: float = (v - base_board_v) / (1.0 - base_board_v)
+				var foot_shade: float = lerpf(1.12, 0.62, smoothstep(0.0, 0.85, ft))
+				r_val = (0.075 + wood_wave) * foot_shade
+				g_val = (0.055 + wood_wave * 0.7) * foot_shade
+				b_val = (0.040 + wood_wave * 0.5) * foot_shade
+			elif local_v >= shelf_board_start_lv:
+				# Tábua grossa da prateleira
+				var st: float = (local_v - shelf_board_start_lv) / (1.0 - shelf_board_start_lv)
+				if st < 0.22:
+					r_val = 0.135
+					g_val = 0.102
+					b_val = 0.072
+				elif st < 0.80:
+					r_val = 0.090 + wood_wave
+					g_val = 0.066 + wood_wave * 0.7
+					b_val = 0.046 + wood_wave * 0.5
+				else:
+					r_val = 0.048
+					g_val = 0.035
+					b_val = 0.025
+			else:
+				var cavity_v: float = local_v / shelf_board_start_lv
+				var under_shelf_ao: float = lerpf(0.42, 1.0, smoothstep(0.0, 0.13 / shelf_board_start_lv, cavity_v))
+				var book_idx: int = idx_lut[x]
+				if book_idx >= 0:
+					var bh: float = heights[book_idx]
+					var book_top_cv: float = 1.0 - bh
+					if cavity_v >= book_top_cv:
+						var u_book: float = u_lut[x]
+						var book_v: float = clampf((cavity_v - book_top_cv) / maxf(bh, 0.001), 0.0, 1.0)
+						var col: Color = colors[book_idx] as Color
+						var cyl_dist: float = absf(u_book - 0.5) * 2.0
+						var cyl_shade: float = lerpf(1.06, 0.55, smoothstep(0.45, 1.0, cyl_dist))
+						# Vinco escuro bem na borda entre lombadas vizinhas
+						if u_book < 0.06 or u_book > 0.94:
+							cyl_shade *= 0.62
+						var book_top_shade: float = lerpf(0.76, 1.02, smoothstep(0.0, 0.08, book_v))
+						var book_bot_shade: float = lerpf(1.0, 0.78, smoothstep(0.90, 1.0, book_v))
+						r_val = col.r * cyl_shade * book_top_shade * book_bot_shade
+						g_val = col.g * cyl_shade * book_top_shade * book_bot_shade
+						b_val = col.b * cyl_shade * book_top_shade * book_bot_shade
+
+						var b_flag: int = band_flags[book_idx]
+						if b_flag > 0:
+							var hit_band: bool = absf(book_v - 0.18) < 0.022 or absf(book_v - 0.78) < 0.022
+							if b_flag == 2:
+								hit_band = hit_band or absf(book_v - 0.26) < 0.018
+							if hit_band and u_book > 0.10 and u_book < 0.90:
+								var bcol: Color = band_colors[book_idx] as Color
+								r_val = bcol.r * cyl_shade
+								g_val = bcol.g * cyl_shade
+								b_val = bcol.b * cyl_shade
+					else:
+						# Fundo de madeira escura acima do livro
+						r_val = 0.042
+						g_val = 0.032
+						b_val = 0.025
+				r_val *= under_shelf_ao
+				g_val *= under_shelf_ao
+				b_val *= under_shelf_ao
+
+			var grain_mul: float = 1.0 + grain * 3.5
+			r_val = clampf(r_val * grain_mul * vert_shade, 0.0, 1.0)
+			g_val = clampf(g_val * grain_mul * vert_shade, 0.0, 1.0)
+			b_val = clampf(b_val * grain_mul * vert_shade, 0.0, 1.0)
+
+			var off: int = (row_pixel_off + x) * 3
+			bytes[off] = clampi(int(round(r_val * 255.0)), 0, 255)
+			bytes[off + 1] = clampi(int(round(g_val * 255.0)), 0, 255)
+			bytes[off + 2] = clampi(int(round(b_val * 255.0)), 0, 255)
+
+	var img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGB8, bytes)
+	img.generate_mipmaps()
+	return img
+
+
+static func create_taygeta_bookshelf_wall_texture(
+	tex_size: int = 512,
+	seed_value: int = 42
+) -> ImageTexture:
+	var safe_size: int = clamp_tex_size(tex_size)
+	var cache_key: String = "%d:%d" % [safe_size, seed_value]
+	if _taygeta_wall_texture_cache.has(cache_key):
+		var cached: ImageTexture = _taygeta_wall_texture_cache[cache_key] as ImageTexture
+		if cached != null:
+			return cached
+	var img: Image = create_taygeta_bookshelf_wall_image(safe_size, seed_value)
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	_taygeta_wall_texture_cache[cache_key] = tex
+	return tex

@@ -349,6 +349,7 @@ func _ready() -> void:
 	_taygeta_rig.name = "TaygetaArchitectureRig"
 	_taygeta_rig.set_material_factory(_material_factory)
 	add_child(_taygeta_rig)
+	_taygeta_rig.set_lamp_factor(clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0))
 
 	_build_audio()
 	_build_atmosphere_overlay()
@@ -744,6 +745,8 @@ func _apply_effective_lamp_lighting() -> void:
 		)
 		if _bulb_base_emission_enabled:
 			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * eff
+	if _taygeta_rig != null:
+		_taygeta_rig.set_lamp_factor(eff)
 	_sync_desk_page_lamp_bounce()
 
 
@@ -2078,6 +2081,7 @@ func _sync_taygeta_architecture(animated: bool = false) -> void:
 			_has_raised_shelves(),
 			animated
 		)
+		_taygeta_rig.set_lamp_factor(clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0))
 	_apply_environment_atmosphere()
 
 

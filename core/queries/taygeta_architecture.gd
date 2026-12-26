@@ -18,14 +18,27 @@ const VALID_MODES: Array[String] = [
 const DEFAULT_DESK_CLEARANCE: float = 4.6
 const TIER_0_ARENA_RADIUS: float = 9.5
 
+const ORGANIC_TIER_1_SHELVES: int = 16
+const ORGANIC_TIER_1_ITEMS: int = 450
+const ORGANIC_TIER_2_SHELVES: int = 22
+const ORGANIC_TIER_2_ITEMS: int = 800
+const ORGANIC_TIER_3_SHELVES: int = 30
+const ORGANIC_TIER_3_ITEMS: int = 1200
+
+const FLOOR_HEIGHT: float = 3.65
+const DRUM_SEGMENTS: int = 24
+const BALCONY_DECK_DEPTH: float = 1.05
+const CENTRAL_DAIS_INNER_RADIUS: float = 1.95
+const CENTRAL_DAIS_OUTER_RADIUS: float = 2.35
+
 const RING_0_CAPACITY: int = 7
 const RING_1_CAPACITY: int = 8
 const UPPER_GALLERY_CAPACITY: int = 9
 
-const RING_0_RADIUS: float = 5.25
+const RING_0_RADIUS: float = 4.78
 const RING_1_RADIUS: float = 7.40
-const UPPER_GALLERY_Y: float = 3.65
-const GALLERY_LEVEL_SPACING: float = 3.90
+const UPPER_GALLERY_Y: float = FLOOR_HEIGHT
+const GALLERY_LEVEL_SPACING: float = FLOOR_HEIGHT
 const GALLERY_RADIAL_OFFSET: float = 0.55
 const MONOLITH_RADIAL_OFFSET: float = 0.72
 
@@ -83,11 +96,11 @@ static func compute_growth_tier(
 			tier = 3
 			is_override = true
 		_:
-			if safe_shelves >= 15 or safe_items >= 400:
+			if safe_shelves >= ORGANIC_TIER_3_SHELVES or safe_items >= ORGANIC_TIER_3_ITEMS:
 				tier = 3
-			elif safe_shelves >= 8 or safe_items >= 160:
+			elif safe_shelves >= ORGANIC_TIER_2_SHELVES or safe_items >= ORGANIC_TIER_2_ITEMS:
 				tier = 2
-			elif safe_shelves >= 4 or safe_items >= 40:
+			elif safe_shelves >= ORGANIC_TIER_1_SHELVES or safe_items >= ORGANIC_TIER_1_ITEMS:
 				tier = 1
 			else:
 				tier = 0
@@ -96,14 +109,19 @@ static func compute_growth_tier(
 		float(tier) / 3.0
 		if is_override
 		else maxf(
-			clampf(float(safe_shelves) / 15.0, 0.0, 1.0),
-			clampf(float(safe_items) / 400.0, 0.0, 1.0)
+			clampf(float(safe_shelves) / float(ORGANIC_TIER_3_SHELVES), 0.0, 1.0),
+			clampf(float(safe_items) / float(ORGANIC_TIER_3_ITEMS), 0.0, 1.0)
 		)
 	)
 
 	var tier_id: String = "estudo_intimo"
-	var tier_name: String = "Estúdio Íntimo"
+	var tier_name: String = "Vazio Puro"
 	var arena_radius: float = TIER_0_ARENA_RADIUS
+	var drum_radius: float = 0.0
+	var drum_floors: int = 0
+	var drum_segments: int = DRUM_SEGMENTS
+	# Mantem o pódio central desligado durante todo o Tier 0 para preservar o Vazio Puro até o Tier 1.
+	var has_central_dais: bool = false
 	var pillar_count: int = 0
 	var pillar_height: float = 0.0
 	var pillar_radius: float = 0.0
@@ -115,44 +133,56 @@ static func compute_growth_tier(
 
 	if tier == 1:
 		tier_id = "galeria_inicial"
-		tier_name = "Galeria Inicial"
-		arena_radius = 11.5
-		pillar_count = 8
-		pillar_height = 11.0
-		pillar_radius = 7.4
+		tier_name = "Galeria Taygeta"
+		arena_radius = 10.0
+		drum_radius = 10.6
+		drum_floors = 2
+		has_central_dais = true
+		pillar_count = DRUM_SEGMENTS
+		pillar_height = FLOOR_HEIGHT * 2.0
+		pillar_radius = 10.45
 		upper_gallery_levels = 1
-		gallery_heights = PackedFloat32Array([UPPER_GALLERY_Y])
-		monolith_bay_count = 10
-		brass_ring_radii = PackedFloat32Array([5.2])
-		fog_density_scale = 0.90
+		gallery_heights = PackedFloat32Array([FLOOR_HEIGHT])
+		monolith_bay_count = 48
+		brass_ring_radii = PackedFloat32Array([4.75])
+		fog_density_scale = 0.92
 	elif tier == 2:
 		tier_id = "anfiteatro_taygeta"
 		tier_name = "Anfiteatro Taygeta"
-		arena_radius = 13.5
-		pillar_count = 12
-		pillar_height = 17.5
-		pillar_radius = 9.2
-		upper_gallery_levels = 2
-		gallery_heights = PackedFloat32Array([UPPER_GALLERY_Y, UPPER_GALLERY_Y + GALLERY_LEVEL_SPACING])
-		monolith_bay_count = 24
-		brass_ring_radii = PackedFloat32Array([5.2, 8.2])
-		fog_density_scale = 0.78
+		arena_radius = 11.2
+		drum_radius = 11.8
+		drum_floors = 5
+		has_central_dais = true
+		pillar_count = DRUM_SEGMENTS
+		pillar_height = FLOOR_HEIGHT * 5.0
+		pillar_radius = 11.65
+		upper_gallery_levels = 4
+		gallery_heights = PackedFloat32Array([
+			FLOOR_HEIGHT,
+			FLOOR_HEIGHT * 2.0,
+			FLOOR_HEIGHT * 3.0,
+			FLOOR_HEIGHT * 4.0,
+		])
+		monolith_bay_count = 120
+		brass_ring_radii = PackedFloat32Array([4.75, 7.60])
+		fog_density_scale = 0.84
 	elif tier >= 3:
 		tier_id = "torre_monumental"
-		tier_name = "Torre Monumental"
-		arena_radius = 15.5
-		pillar_count = 16
-		pillar_height = 24.0
-		pillar_radius = 10.8
-		upper_gallery_levels = 3
-		gallery_heights = PackedFloat32Array([
-			UPPER_GALLERY_Y,
-			UPPER_GALLERY_Y + GALLERY_LEVEL_SPACING,
-			UPPER_GALLERY_Y + GALLERY_LEVEL_SPACING * 2.0,
-		])
-		monolith_bay_count = 42
-		brass_ring_radii = PackedFloat32Array([5.2, 8.2, 10.6])
-		fog_density_scale = 0.66
+		tier_name = "Biblioteca de Taygeta"
+		arena_radius = 12.2
+		drum_radius = 12.8
+		drum_floors = 10
+		has_central_dais = true
+		pillar_count = DRUM_SEGMENTS
+		pillar_height = FLOOR_HEIGHT * 10.0
+		pillar_radius = 12.65
+		upper_gallery_levels = 9
+		gallery_heights = PackedFloat32Array()
+		for lv: int in range(1, 10):
+			gallery_heights.append(FLOOR_HEIGHT * float(lv))
+		monolith_bay_count = 240
+		brass_ring_radii = PackedFloat32Array([4.75, 7.60, 10.20])
+		fog_density_scale = 0.76
 
 	return {
 		"tier": tier,
@@ -161,6 +191,11 @@ static func compute_growth_tier(
 		"mode": clean_mode,
 		"growth_ratio": growth_ratio,
 		"arena_radius": arena_radius,
+		"floor_height": FLOOR_HEIGHT,
+		"drum_radius": drum_radius,
+		"drum_floors": drum_floors,
+		"drum_segments": drum_segments,
+		"has_central_dais": has_central_dais,
 		"pillar_count": pillar_count,
 		"pillar_height": pillar_height,
 		"pillar_radius": pillar_radius,
@@ -187,14 +222,13 @@ static func compute_taygeta_shelf_slots(
 		DEFAULT_DESK_CLEARANCE
 	)
 
-	var pillar_radius: float = float(tier_info.get("pillar_radius", 0.0))
+	var drum_radius: float = float(tier_info.get("drum_radius", 0.0))
+	var floor_h: float = float(tier_info.get("floor_height", FLOOR_HEIGHT))
 	var tier_num: int = int(tier_info.get("tier", 0))
+	var max_inner_r: float = (drum_radius - 1.15) if drum_radius > 0.0 else 9.0
 
-	var base_r1: float = RING_1_RADIUS
-	if pillar_radius > 0.0 and absf(pillar_radius - RING_1_RADIUS) < 0.70:
-		base_r1 = pillar_radius - 0.75
-
-	var r_upper: float = (pillar_radius + GALLERY_RADIAL_OFFSET) if pillar_radius > 0.0 else 8.20
+	var base_r1: float = minf(RING_1_RADIUS, max_inner_r - 0.65)
+	var r_upper: float = (drum_radius - 1.55) if drum_radius > 0.0 else 8.20
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_value ^ 0x271828
@@ -203,33 +237,36 @@ static func compute_taygeta_shelf_slots(
 	var ring1_count: int = mini(maxi(shelf_count - RING_0_CAPACITY, 0), RING_1_CAPACITY)
 	var remaining_upper: int = maxi(shelf_count - RING_0_CAPACITY - RING_1_CAPACITY, 0)
 
-	# Anel 0 — arco frontal confortável (acesso imediato a pé)
-	var step0_rad: float = deg_to_rad(28.0)
+	# Anel 0 — arco frontal abraçando o pódio central sem invadi-lo (passagens simétricas livres)
+	var step0_rad: float = deg_to_rad(30.0)
 	var span0_rad: float = step0_rad * float(maxi(ring0_count - 1, 0))
+	var r0_max: float = minf(5.00, max_inner_r - 1.5)
 	for local_idx: int in range(ring0_count):
 		var t: float = 0.5 if ring0_count == 1 else float(local_idx) / float(ring0_count - 1)
 		var angle: float = lerpf(-span0_rad * 0.5, span0_rad * 0.5, t)
 		var jitter: float = _extract_radial_jitter(base_descs, local_idx, rng, -0.08, 0.12)
-		var radius: float = maxf(RING_0_RADIUS + jitter, 5.05)
+		var radius: float = clampf(RING_0_RADIUS + jitter, 4.65, maxf(r0_max, 4.65))
 		slots.append(_make_shelf_slot(local_idx, 0, 0, 0.0, radius, angle, false, 0))
 
-	# Anel 1 — piso concêntrico (convocável)
+	# Anel 1 — piso concêntrico dentro do tambor (convocável)
 	var step1_rad: float = deg_to_rad(26.0)
 	var span1_rad: float = step1_rad * float(maxi(ring1_count - 1, 0))
+	var r1_min: float = DEFAULT_DESK_CLEARANCE + 1.5
+	var r1_max: float = maxf(max_inner_r - 0.35, r1_min)
 	for local_idx: int in range(ring1_count):
 		var slot_idx: int = RING_0_CAPACITY + local_idx
 		var t: float = 0.5 if ring1_count == 1 else float(local_idx) / float(ring1_count - 1)
 		var angle: float = lerpf(-span1_rad * 0.5, span1_rad * 0.5, t)
 		var jitter: float = _extract_radial_jitter(base_descs, slot_idx, rng, -0.06, 0.10)
-		var radius: float = maxf(base_r1 + jitter, DEFAULT_DESK_CLEARANCE + 1.5)
+		var radius: float = clampf(base_r1 + jitter, r1_min, r1_max)
 		slots.append(_make_shelf_slot(slot_idx, 1, 0, 0.0, radius, angle, true, tier_num))
 
-	# Galerias Superiores (nível 1 em y=3.65; excedentes > 24 vão para nível 2 em y=7.55)
+	# Galerias Superiores alinhadas à altura dos andares do tambor (ex.: y=3.65, 7.30...)
 	var upper_cursor: int = 0
 	var elev_tier: int = 1
 	while upper_cursor < remaining_upper:
 		var level_count: int = mini(remaining_upper - upper_cursor, UPPER_GALLERY_CAPACITY)
-		var target_y: float = UPPER_GALLERY_Y + float(elev_tier - 1) * GALLERY_LEVEL_SPACING
+		var target_y: float = floor_h * float(elev_tier)
 		var step_u_rad: float = deg_to_rad(22.0)
 		var span_u_rad: float = step_u_rad * float(maxi(level_count - 1, 0))
 		for local_idx: int in range(level_count):

@@ -2315,6 +2315,469 @@ static func build_concentric_brass_ring_mesh(
 	return mesh
 
 
+static func build_taygeta_bookshelf_drum_mesh(
+	radius: float,
+	floor_height: float,
+	floor_count: int,
+	segments: int = 24
+) -> ArrayMesh:
+	var safe_r: float = maxf(radius, 2.0)
+	var safe_fh: float = maxf(floor_height, 1.5)
+	var safe_floors: int = clampi(floor_count, 1, 20)
+	var segs: int = clampi(segments, 8, 48)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var c_bot: Color = _gray(0.92)
+	var c_top: Color = _gray(0.64)
+	var inv_segs: float = 1.0 / float(segs)
+
+	for f: int in range(safe_floors):
+		var y0: float = float(f) * safe_fh
+		var y1: float = float(f + 1) * safe_fh
+		var v_bot: float = float(safe_floors - f)
+		var v_top: float = float(safe_floors - f - 1)
+		for s: int in range(segs):
+			var a0: float = float(s) * inv_segs * TAU
+			var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+			var am: float = (float(s) + 0.5) * inv_segs * TAU
+			var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+
+			var p00: Vector3 = Vector3(sin(a0) * safe_r, y0, -cos(a0) * safe_r)
+			var p10: Vector3 = Vector3(sin(a1) * safe_r, y0, -cos(a1) * safe_r)
+			var p11: Vector3 = Vector3(sin(a1) * safe_r, y1, -cos(a1) * safe_r)
+			var p01: Vector3 = Vector3(sin(a0) * safe_r, y1, -cos(a0) * safe_r)
+
+			var u0: float = float(s)
+			var u1: float = float(s + 1)
+			_emit_quad(
+				st,
+				p00, p10, p11, p01,
+				Vector2(u0, v_bot), Vector2(u1, v_bot), Vector2(u1, v_top), Vector2(u0, v_top),
+				c_bot, c_bot, c_top, c_top,
+				n_in,
+				-1
+			)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "taygeta_bookshelf_drum")
+	return mesh
+
+
+static func build_taygeta_stone_shell_mesh(
+	radius: float,
+	floor_height: float,
+	floor_count: int,
+	segments: int = 24,
+	deck_depth: float = 1.05
+) -> ArrayMesh:
+	var safe_r: float = maxf(radius, 2.5)
+	var safe_fh: float = maxf(floor_height, 1.5)
+	var safe_floors: int = clampi(floor_count, 1, 20)
+	var segs: int = clampi(segments, 8, 48)
+	var safe_depth: float = clampf(deck_depth, 0.45, safe_r * 0.35)
+
+	var total_h: float = float(safe_floors) * safe_fh
+	var r_inner: float = safe_r - safe_depth
+	var r_outer: float = safe_r - 0.01
+	var slab_thick: float = 0.24
+	var inv_segs: float = 1.0 / float(segs)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var c_fascia_bot: Color = _gray(0.86)
+	var c_fascia_top: Color = _gray(1.00)
+	var c_soffit_in: Color = _gray(0.24)
+	var c_soffit_out: Color = _gray(0.14)
+	var c_top_in: Color = _gray(0.76)
+	var c_top_out: Color = _gray(0.56)
+	var c_cornice_bot: Color = _gray(0.72)
+	var c_cornice_top: Color = _gray(0.88)
+	var c_cornice_soffit_in: Color = _gray(0.18)
+	var c_cornice_soffit_out: Color = _gray(0.10)
+	var c_cap_dark: Color = _gray(0.02)
+
+	# 1. Anéis de laje de varanda nos andares superiores (lv = 1 .. safe_floors - 1)
+	for lv: int in range(1, safe_floors):
+		var fy: float = float(lv) * safe_fh
+		var fy_bot: float = fy - slab_thick
+		for s: int in range(segs):
+			var a0: float = float(s) * inv_segs * TAU
+			var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+			var am: float = (float(s) + 0.5) * inv_segs * TAU
+			var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+			var u0: float = float(s)
+			var u1: float = float(s + 1)
+
+			var i_b0: Vector3 = Vector3(sin(a0) * r_inner, fy_bot, -cos(a0) * r_inner)
+			var i_b1: Vector3 = Vector3(sin(a1) * r_inner, fy_bot, -cos(a1) * r_inner)
+			var i_t1: Vector3 = Vector3(sin(a1) * r_inner, fy, -cos(a1) * r_inner)
+			var i_t0: Vector3 = Vector3(sin(a0) * r_inner, fy, -cos(a0) * r_inner)
+
+			var o_b0: Vector3 = Vector3(sin(a0) * r_outer, fy_bot, -cos(a0) * r_outer)
+			var o_b1: Vector3 = Vector3(sin(a1) * r_outer, fy_bot, -cos(a1) * r_outer)
+			var o_t1: Vector3 = Vector3(sin(a1) * r_outer, fy, -cos(a1) * r_outer)
+			var o_t0: Vector3 = Vector3(sin(a0) * r_outer, fy, -cos(a0) * r_outer)
+
+			# Faixa frontal vertical
+			_emit_quad(
+				st,
+				i_b0, i_b1, i_t1, i_t0,
+				Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.25), Vector2(u0, 0.25),
+				c_fascia_bot, c_fascia_bot, c_fascia_top, c_fascia_top,
+				n_in,
+				-1
+			)
+			# Intradorso escuro
+			_emit_quad(
+				st,
+				i_b0, o_b0, o_b1, i_b1,
+				Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
+				c_soffit_in, c_soffit_out, c_soffit_out, c_soffit_in,
+				Vector3.DOWN,
+				-1
+			)
+			# Topo da passarela
+			_emit_quad(
+				st,
+				i_t0, i_t1, o_t1, o_t0,
+				Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 1.0), Vector2(u0, 1.0),
+				c_top_in, c_top_in, c_top_out, c_top_out,
+				Vector3.UP,
+				-1
+			)
+
+	# 2. Anel de cornija no topo (y = total_h)
+	var top_bot_y: float = total_h - slab_thick
+	for s: int in range(segs):
+		var a0: float = float(s) * inv_segs * TAU
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+		var am: float = (float(s) + 0.5) * inv_segs * TAU
+		var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+		var u0: float = float(s)
+		var u1: float = float(s + 1)
+
+		var i_b0: Vector3 = Vector3(sin(a0) * r_inner, top_bot_y, -cos(a0) * r_inner)
+		var i_b1: Vector3 = Vector3(sin(a1) * r_inner, top_bot_y, -cos(a1) * r_inner)
+		var i_t1: Vector3 = Vector3(sin(a1) * r_inner, total_h, -cos(a1) * r_inner)
+		var i_t0: Vector3 = Vector3(sin(a0) * r_inner, total_h, -cos(a0) * r_inner)
+		var o_b0: Vector3 = Vector3(sin(a0) * r_outer, top_bot_y, -cos(a0) * r_outer)
+		var o_b1: Vector3 = Vector3(sin(a1) * r_outer, top_bot_y, -cos(a1) * r_outer)
+
+		_emit_quad(
+			st,
+			i_b0, i_b1, i_t1, i_t0,
+			Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.25), Vector2(u0, 0.25),
+			c_cornice_bot, c_cornice_bot, c_cornice_top, c_cornice_top,
+			n_in,
+			-1
+		)
+		_emit_quad(
+			st,
+			i_b0, o_b0, o_b1, i_b1,
+			Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0), Vector2(u1, 0.0),
+			c_cornice_soffit_in, c_cornice_soffit_out, c_cornice_soffit_out, c_cornice_soffit_in,
+			Vector3.DOWN,
+			-1
+		)
+
+	# 3. Tampa circular escura de fechamento no topo (sela 100% o poço negro)
+	var cap_center: Vector3 = Vector3(0.0, total_h, 0.0)
+	var inv_diam: float = 0.5 / safe_r
+	for s: int in range(segs):
+		var a0: float = float(s) * inv_segs * TAU
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+		var p0: Vector3 = Vector3(sin(a0) * safe_r, total_h, -cos(a0) * safe_r)
+		var p1: Vector3 = Vector3(sin(a1) * safe_r, total_h, -cos(a1) * safe_r)
+		var uv0: Vector2 = Vector2(p0.x * inv_diam + 0.5, p0.z * inv_diam + 0.5)
+		var uv1: Vector2 = Vector2(p1.x * inv_diam + 0.5, p1.z * inv_diam + 0.5)
+		_emit_tri(st, cap_center, p0, p1, Vector2(0.5, 0.5), uv0, uv1, c_cap_dark, c_cap_dark, c_cap_dark, Vector3.DOWN, -1)
+
+	# 4. Pilastras clássicas verticais entre os vãos (fuste + plinto + capitéis nos andares inferiores)
+	var r_back: float = safe_r + 0.01
+	var cap_levels: int = mini(safe_floors, 4)
+	for k: int in range(segs):
+		var ak: float = float(k) * inv_segs * TAU
+		var rad: Vector3 = Vector3(sin(ak), 0.0, -cos(ak))
+		var tang: Vector3 = Vector3(cos(ak), 0.0, sin(ak))
+		var n_in: Vector3 = -rad
+		var u_base: float = float(k)
+
+		# Fuste contínuo
+		_emit_taygeta_pilaster_segment(st, rad, tang, n_in, 0.0, total_h, safe_r - 0.22, r_back, 0.13, 0.88, 0.62, false, 0.0, u_base)
+		# Plinto na base
+		_emit_taygeta_pilaster_segment(st, rad, tang, n_in, 0.0, 0.36, safe_r - 0.26, r_back, 0.165, 0.90, 0.66, true, 0.94, u_base)
+		# Capitéis sob as lajes nos primeiros andares (legíveis na penumbra)
+		for lv: int in range(1, cap_levels + 1):
+			var cy_top: float = float(lv) * safe_fh - slab_thick
+			var cy_bot: float = maxf(cy_top - 0.22, 0.36)
+			_emit_taygeta_pilaster_segment(st, rad, tang, n_in, cy_bot, cy_top, safe_r - 0.275, r_back, 0.175, 0.94, 0.68, false, 0.0, u_base)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "taygeta_stone_shell")
+	return mesh
+
+
+static func _emit_taygeta_pilaster_segment(
+	st: SurfaceTool,
+	rad: Vector3,
+	tang: Vector3,
+	n_in: Vector3,
+	y0: float,
+	y1: float,
+	r_front: float,
+	r_back: float,
+	half_w: float,
+	ao_front: float,
+	ao_side: float,
+	has_top: bool,
+	ao_top: float,
+	u_base: float
+) -> void:
+	var c_f: Color = _gray(ao_front)
+	var c_s: Color = _gray(ao_side)
+	var fl0: Vector3 = rad * r_front - tang * half_w + Vector3(0.0, y0, 0.0)
+	var fr0: Vector3 = rad * r_front + tang * half_w + Vector3(0.0, y0, 0.0)
+	var fr1: Vector3 = rad * r_front + tang * half_w + Vector3(0.0, y1, 0.0)
+	var fl1: Vector3 = rad * r_front - tang * half_w + Vector3(0.0, y1, 0.0)
+	var bl0: Vector3 = rad * r_back - tang * half_w + Vector3(0.0, y0, 0.0)
+	var br0: Vector3 = rad * r_back + tang * half_w + Vector3(0.0, y0, 0.0)
+	var br1: Vector3 = rad * r_back + tang * half_w + Vector3(0.0, y1, 0.0)
+	var bl1: Vector3 = rad * r_back - tang * half_w + Vector3(0.0, y1, 0.0)
+
+	var v0: float = y0 * 0.25
+	var v1: float = y1 * 0.25
+	var uw: float = maxf(half_w * 2.0, 0.08)
+	var ud: float = maxf(r_back - r_front, 0.08)
+
+	_emit_quad(st, fl0, fr0, fr1, fl1, Vector2(u_base, v0), Vector2(u_base + uw, v0), Vector2(u_base + uw, v1), Vector2(u_base, v1), c_f, c_f, c_f, c_f, n_in, -1)
+	_emit_quad(st, bl0, fl0, fl1, bl1, Vector2(u_base, v0), Vector2(u_base + ud, v0), Vector2(u_base + ud, v1), Vector2(u_base, v1), c_s, c_s, c_s, c_s, -tang, -1)
+	_emit_quad(st, fr0, br0, br1, fr1, Vector2(u_base, v0), Vector2(u_base + ud, v0), Vector2(u_base + ud, v1), Vector2(u_base, v1), c_s, c_s, c_s, c_s, tang, -1)
+	if has_top:
+		var c_t: Color = _gray(ao_top)
+		_emit_quad(st, fl1, fr1, br1, bl1, Vector2(u_base, 0.0), Vector2(u_base + uw, 0.0), Vector2(u_base + uw, ud), Vector2(u_base, ud), c_t, c_t, c_t, c_t, Vector3.UP, -1)
+
+
+static func build_taygeta_balustrade_ring_mesh(
+	inner_radius: float,
+	segments: int = 24,
+	rail_height: float = 0.94,
+	balusters_per_bay: int = 3
+) -> ArrayMesh:
+	var safe_r: float = maxf(inner_radius, 2.0)
+	var segs: int = clampi(segments, 8, 48)
+	var safe_h: float = clampf(rail_height, 0.45, 1.50)
+	var safe_bpb: int = clampi(balusters_per_bay, 1, 4)
+
+	var r_rail: float = safe_r + 0.05
+	var hr_in: float = r_rail - 0.038
+	var hr_out: float = r_rail + 0.038
+	var hr_bot: float = safe_h - 0.065
+	var hr_top: float = safe_h
+	var br_r: float = r_rail - 0.025
+	var bal_r: float = r_rail - 0.015
+	var bal_hw: float = 0.017
+	var inv_segs: float = 1.0 / float(segs)
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	var c_hr_in_b: Color = _gray(0.96)
+	var c_hr_in_t: Color = _gray(1.00)
+	var c_hr_top: Color = _gray(0.92)
+	var c_hr_bot: Color = _gray(0.48)
+	var c_low_b: Color = _gray(0.72)
+	var c_low_t: Color = _gray(0.84)
+	var c_post_apex: Color = _gray(0.96)
+	var c_post_side: Color = _gray(0.74)
+	var c_bal_b: Color = _gray(0.68)
+	var c_bal_t: Color = _gray(0.86)
+
+	for s: int in range(segs):
+		var a0: float = float(s) * inv_segs * TAU
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+		var am: float = (float(s) + 0.5) * inv_segs * TAU
+		var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+		var u0: float = float(s)
+		var u1: float = float(s + 1)
+
+		# 1. Corrimão superior contínuo (interna + topo + inferior)
+		var hi_b0: Vector3 = Vector3(sin(a0) * hr_in, hr_bot, -cos(a0) * hr_in)
+		var hi_b1: Vector3 = Vector3(sin(a1) * hr_in, hr_bot, -cos(a1) * hr_in)
+		var hi_t1: Vector3 = Vector3(sin(a1) * hr_in, hr_top, -cos(a1) * hr_in)
+		var hi_t0: Vector3 = Vector3(sin(a0) * hr_in, hr_top, -cos(a0) * hr_in)
+		var ho_b0: Vector3 = Vector3(sin(a0) * hr_out, hr_bot, -cos(a0) * hr_out)
+		var ho_b1: Vector3 = Vector3(sin(a1) * hr_out, hr_bot, -cos(a1) * hr_out)
+		var ho_t1: Vector3 = Vector3(sin(a1) * hr_out, hr_top, -cos(a1) * hr_out)
+		var ho_t0: Vector3 = Vector3(sin(a0) * hr_out, hr_top, -cos(a0) * hr_out)
+
+		_emit_quad(st, hi_b0, hi_b1, hi_t1, hi_t0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.2), Vector2(u0, 0.2), c_hr_in_b, c_hr_in_b, c_hr_in_t, c_hr_in_t, n_in, -1)
+		_emit_quad(st, hi_t0, hi_t1, ho_t1, ho_t0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.2), Vector2(u0, 0.2), c_hr_top, c_hr_top, c_hr_top, c_hr_top, Vector3.UP, -1)
+		_emit_quad(st, hi_b0, ho_b0, ho_b1, hi_b1, Vector2(u0, 0.0), Vector2(u0, 0.2), Vector2(u1, 0.2), Vector2(u1, 0.0), c_hr_bot, c_hr_bot, c_hr_bot, c_hr_bot, Vector3.DOWN, -1)
+
+		# 2. Barra inferior contínua (face interna)
+		var lb0: Vector3 = Vector3(sin(a0) * br_r, 0.0, -cos(a0) * br_r)
+		var lb1: Vector3 = Vector3(sin(a1) * br_r, 0.0, -cos(a1) * br_r)
+		var lt1: Vector3 = Vector3(sin(a1) * br_r, 0.075, -cos(a1) * br_r)
+		var lt0: Vector3 = Vector3(sin(a0) * br_r, 0.075, -cos(a0) * br_r)
+		_emit_quad(st, lb0, lb1, lt1, lt0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.15), Vector2(u0, 0.15), c_low_b, c_low_b, c_low_t, c_low_t, n_in, -1)
+
+		# 3. Poste principal alinhado à pilastra (perfil em V voltado ao interior)
+		var rad_p: Vector3 = Vector3(sin(a0), 0.0, -cos(a0))
+		var tan_p: Vector3 = Vector3(cos(a0), 0.0, sin(a0))
+		var p_top: float = safe_h + 0.03
+		var apex_b: Vector3 = rad_p * (r_rail - 0.055)
+		var apex_t: Vector3 = apex_b + Vector3(0.0, p_top, 0.0)
+		var sh_l_b: Vector3 = rad_p * (r_rail + 0.015) - tan_p * 0.048
+		var sh_l_t: Vector3 = sh_l_b + Vector3(0.0, p_top, 0.0)
+		var sh_r_b: Vector3 = rad_p * (r_rail + 0.015) + tan_p * 0.048
+		var sh_r_t: Vector3 = sh_r_b + Vector3(0.0, p_top, 0.0)
+		var n_pl: Vector3 = (-rad_p - tan_p * 0.65).normalized()
+		var n_pr: Vector3 = (-rad_p + tan_p * 0.65).normalized()
+
+		_emit_quad(st, sh_l_b, apex_b, apex_t, sh_l_t, Vector2(u0, 0.0), Vector2(u0 + 0.1, 0.0), Vector2(u0 + 0.1, 1.0), Vector2(u0, 1.0), c_post_side, c_post_apex, c_post_apex, c_post_side, n_pl, -1)
+		_emit_quad(st, apex_b, sh_r_b, sh_r_t, apex_t, Vector2(u0, 0.0), Vector2(u0 + 0.1, 0.0), Vector2(u0 + 0.1, 1.0), Vector2(u0, 1.0), c_post_apex, c_post_side, c_post_side, c_post_apex, n_pr, -1)
+
+		# 4. Balaústres finos opacos dentro do vão
+		var a1_unwrapped: float = (float(s) + 1.0) * inv_segs * TAU
+		for b: int in range(safe_bpb):
+			var frac: float = float(b + 1) / float(safe_bpb + 1)
+			var ba: float = lerpf(a0, a1_unwrapped, frac)
+			var brad: Vector3 = Vector3(sin(ba), 0.0, -cos(ba))
+			var btan: Vector3 = Vector3(cos(ba), 0.0, sin(ba))
+			var bn: Vector3 = -brad
+			var bc: Vector3 = brad * bal_r
+			var bb0: Vector3 = bc - btan * bal_hw + Vector3(0.0, 0.070, 0.0)
+			var bb1: Vector3 = bc + btan * bal_hw + Vector3(0.0, 0.070, 0.0)
+			var bt1: Vector3 = bc + btan * bal_hw + Vector3(0.0, hr_bot + 0.005, 0.0)
+			var bt0: Vector3 = bc - btan * bal_hw + Vector3(0.0, hr_bot + 0.005, 0.0)
+			var bu: float = u0 + frac
+			_emit_quad(st, bb0, bb1, bt1, bt0, Vector2(bu, 0.0), Vector2(bu + 0.08, 0.0), Vector2(bu + 0.08, 0.85), Vector2(bu, 0.85), c_bal_b, c_bal_b, c_bal_t, c_bal_t, bn, -1)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "taygeta_balustrade_ring")
+	return mesh
+
+
+static func build_taygeta_central_dais_mesh(
+	inner_radius: float = 1.95,
+	outer_radius: float = 2.35
+) -> Dictionary:
+	var safe_inner: float = maxf(inner_radius, 0.80)
+	var safe_outer: float = maxf(outer_radius, safe_inner + 0.15)
+	var y_step1: float = 0.006
+	var y_step2: float = 0.012
+	var segs: int = 36
+	var brass_segs: int = 32
+	var inv_segs: float = 1.0 / float(segs)
+
+	var st_stone: SurfaceTool = SurfaceTool.new()
+	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_stone.set_smooth_group(-1)
+
+	var center_top: Vector3 = Vector3(0.0, y_step2, 0.0)
+	var c_top_center: Color = _gray(0.94)
+	var c_top_edge: Color = _gray(0.86)
+	var c_riser2_b: Color = _gray(0.56)
+	var c_riser2_t: Color = _gray(0.82)
+	var c_tread1_in: Color = _gray(0.64)
+	var c_tread1_out: Color = _gray(0.84)
+	var c_riser1_b: Color = _gray(0.46)
+	var c_riser1_t: Color = _gray(0.78)
+
+	for s: int in range(segs):
+		var a0: float = float(s) * inv_segs * TAU
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
+		var am: float = (float(s) + 0.5) * inv_segs * TAU
+		var n_out: Vector3 = Vector3(sin(am), 0.0, -cos(am)).normalized()
+		var u0: float = float(s)
+		var u1: float = float(s + 1)
+
+		var in_t0: Vector3 = Vector3(sin(a0) * safe_inner, y_step2, -cos(a0) * safe_inner)
+		var in_t1: Vector3 = Vector3(sin(a1) * safe_inner, y_step2, -cos(a1) * safe_inner)
+		var in_m0: Vector3 = Vector3(sin(a0) * safe_inner, y_step1, -cos(a0) * safe_inner)
+		var in_m1: Vector3 = Vector3(sin(a1) * safe_inner, y_step1, -cos(a1) * safe_inner)
+
+		var out_m0: Vector3 = Vector3(sin(a0) * safe_outer, y_step1, -cos(a0) * safe_outer)
+		var out_m1: Vector3 = Vector3(sin(a1) * safe_outer, y_step1, -cos(a1) * safe_outer)
+		var out_b0: Vector3 = Vector3(sin(a0) * safe_outer, 0.0, -cos(a0) * safe_outer)
+		var out_b1: Vector3 = Vector3(sin(a1) * safe_outer, 0.0, -cos(a1) * safe_outer)
+
+		# Disco superior
+		_emit_tri(
+			st_stone,
+			center_top, in_t0, in_t1,
+			Vector2.ZERO,
+			Vector2(in_t0.x * 0.45, in_t0.z * 0.45),
+			Vector2(in_t1.x * 0.45, in_t1.z * 0.45),
+			c_top_center, c_top_edge, c_top_edge,
+			Vector3.UP,
+			-1
+		)
+		# Espelho do degrau 2
+		_emit_quad(st_stone, in_m0, in_m1, in_t1, in_t0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.1), Vector2(u0, 0.1), c_riser2_b, c_riser2_b, c_riser2_t, c_riser2_t, n_out, -1)
+		# Piso do degrau 1
+		_emit_quad(
+			st_stone,
+			in_m0, out_m0, out_m1, in_m1,
+			Vector2(in_m0.x * 0.45, in_m0.z * 0.45),
+			Vector2(out_m0.x * 0.45, out_m0.z * 0.45),
+			Vector2(out_m1.x * 0.45, out_m1.z * 0.45),
+			Vector2(in_m1.x * 0.45, in_m1.z * 0.45),
+			c_tread1_in, c_tread1_out, c_tread1_out, c_tread1_in,
+			Vector3.UP,
+			-1
+		)
+		# Espelho do degrau 1
+		_emit_quad(st_stone, out_b0, out_b1, out_m1, out_m0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.1), Vector2(u0, 0.1), c_riser1_b, c_riser1_b, c_riser1_t, c_riser1_t, n_out, -1)
+
+	var stone_mesh: ArrayMesh = _finalize_surface(st_stone)
+	stone_mesh.surface_set_name(0, "taygeta_central_dais_stone")
+
+	# Filete fino de latão no contorno da plataforma superior
+	var st_brass: SurfaceTool = SurfaceTool.new()
+	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_brass.set_smooth_group(-1)
+	var b_in: float = maxf(safe_inner - 0.075, 0.20)
+	var b_out: float = maxf(safe_inner - 0.025, b_in + 0.02)
+	var b_y: float = 0.0132
+	var inv_b_segs: float = 1.0 / float(brass_segs)
+	var c_b_in: Color = _gray(0.82)
+	var c_b_out: Color = _gray(0.96)
+
+	for s: int in range(brass_segs):
+		var a0: float = float(s) * inv_b_segs * TAU
+		var a1: float = 0.0 if (s + 1) == brass_segs else float(s + 1) * inv_b_segs * TAU
+		var p_in0: Vector3 = Vector3(sin(a0) * b_in, b_y, -cos(a0) * b_in)
+		var p_out0: Vector3 = Vector3(sin(a0) * b_out, b_y, -cos(a0) * b_out)
+		var p_out1: Vector3 = Vector3(sin(a1) * b_out, b_y, -cos(a1) * b_out)
+		var p_in1: Vector3 = Vector3(sin(a1) * b_in, b_y, -cos(a1) * b_in)
+		_emit_quad(
+			st_brass,
+			p_in0, p_out0, p_out1, p_in1,
+			Vector2(p_in0.x * 0.5, p_in0.z * 0.5),
+			Vector2(p_out0.x * 0.5, p_out0.z * 0.5),
+			Vector2(p_out1.x * 0.5, p_out1.z * 0.5),
+			Vector2(p_in1.x * 0.5, p_in1.z * 0.5),
+			c_b_in, c_b_out, c_b_out, c_b_in,
+			Vector3.UP,
+			-1
+		)
+
+	var brass_mesh: ArrayMesh = _finalize_surface(st_brass)
+	brass_mesh.surface_set_name(0, "taygeta_central_dais_brass")
+
+	return {
+		"stone_mesh": stone_mesh,
+		"brass_mesh": brass_mesh,
+	}
+
+
 static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
 	st.generate_normals()
 	st.generate_tangents()

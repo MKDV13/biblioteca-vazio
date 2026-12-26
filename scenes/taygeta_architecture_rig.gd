@@ -4,57 +4,134 @@ extends Node3D
 const EMERGE_DURATION_SEC: float = 0.85
 const SUBMERGE_DURATION_SEC: float = 0.45
 const MATERIAL_TEX_SIZE: int = 256
-const EXTRA_CULL_MARGIN: float = 4.0
+const WALL_TEX_SIZE: int = 512
+const WALL_TEX_SEED: int = 42
+const EXTRA_CULL_MARGIN: float = 8.0
+const ABYSS_COLOR: Vector3 = Vector3(0.008, 0.008, 0.012)
 
-const MONOLITH_BOOKS_SHADER_CODE: String = """shader_type spatial;
-render_mode cull_back;
+const BOOKSHELF_DRUM_SHADER_CODE: String = """shader_type spatial;
+render_mode unshaded, fog_disabled, cull_back;
 
-varying vec3 v_book_color;
+uniform sampler2D wall_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float lamp_factor : hint_range(0.0, 2.0) = 1.0;
+uniform float tower_height = 36.5;
+uniform float fade_start : hint_range(0.0, 1.0) = 0.42;
+uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
+
+varying float v_world_y;
 
 void vertex() {
-	v_book_color = INSTANCE_CUSTOM.rgb;
+	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
 }
 
 void fragment() {
-	float ao = clamp(UV2.x, 0.0, 1.0);
-	float is_pages = step(1.5, UV2.y);
-	vec3 page_col = vec3(0.68, 0.62, 0.50);
-	vec3 base_col = mix(v_book_color * mix(0.68, 1.0, ao), page_col * ao, is_pages);
-	ALBEDO = base_col;
-	ROUGHNESS = mix(0.78, 0.94, is_pages);
-	METALLIC = 0.0;
+	vec3 tex_col = texture(wall_texture, UV).rgb;
+	float lf = clamp(lamp_factor, 0.0, 1.0);
+	float h_norm = clamp(v_world_y / max(tower_height, 1.0), 0.0, 1.0);
+	float abyss_fade = 1.0 - smoothstep(fade_start, 0.96, h_norm);
+	float lower_falloff = mix(0.88, 0.66, smoothstep(0.0, 0.55, h_norm));
+	vec3 tint = mix(vec3(0.18, 0.19, 0.24), vec3(1.18, 0.94, 0.70), lf);
+	vec3 lit = tex_col * tint * (clamp(COLOR.r, 0.0, 1.0) * lower_falloff);
+	ALBEDO = mix(abyss_color, lit, abyss_fade);
 }
 """
 
-static var _pillar_mesh_cache: Dictionary = {}
-static var _gallery_mesh_cache: Dictionary = {}
-static var _monolith_bay_mesh: ArrayMesh = null
+const STONE_SHELL_SHADER_CODE: String = """shader_type spatial;
+render_mode unshaded, fog_disabled, cull_back;
+
+uniform vec3 stone_lit_color : source_color = vec3(0.365, 0.295, 0.215);
+uniform vec3 stone_dark_color : source_color = vec3(0.042, 0.041, 0.048);
+uniform float lamp_factor : hint_range(0.0, 2.0) = 1.0;
+uniform float tower_height = 36.5;
+uniform float fade_start : hint_range(0.0, 1.0) = 0.42;
+uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
+
+varying float v_world_y;
+
+void vertex() {
+	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
+}
+
+void fragment() {
+	float ao = clamp(COLOR.r, 0.0, 1.0);
+	float lf = clamp(lamp_factor, 0.0, 1.0);
+	float h_norm = clamp(v_world_y / max(tower_height, 1.0), 0.0, 1.0);
+	float abyss_fade = 1.0 - smoothstep(fade_start, 0.96, h_norm);
+	float grain = 0.95 + 0.05 * sin(v_world_y * 7.5 + UV.x * 19.0);
+	vec3 base_col = mix(stone_dark_color, stone_lit_color, lf);
+	vec3 lit = base_col * (ao * grain);
+	ALBEDO = mix(abyss_color, lit, abyss_fade * smoothstep(0.02, 0.08, ao));
+}
+"""
+
+const BALUSTRADE_SHADER_CODE: String = """shader_type spatial;
+render_mode unshaded, fog_disabled, cull_back;
+
+uniform vec3 wood_lit_color : source_color = vec3(0.44, 0.31, 0.18);
+uniform vec3 wood_dark_color : source_color = vec3(0.052, 0.044, 0.042);
+uniform float lamp_factor : hint_range(0.0, 2.0) = 1.0;
+uniform float tower_height = 36.5;
+uniform float fade_start : hint_range(0.0, 1.0) = 0.42;
+uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
+
+varying float v_world_y;
+
+void vertex() {
+	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
+}
+
+void fragment() {
+	float ao = clamp(COLOR.r, 0.0, 1.0);
+	float lf = clamp(lamp_factor, 0.0, 1.0);
+	float h_norm = clamp(v_world_y / max(tower_height, 1.0), 0.0, 1.0);
+	float abyss_fade = 1.0 - smoothstep(fade_start, 0.96, h_norm);
+	vec3 base_col = mix(wood_dark_color, wood_lit_color, lf);
+	ALBEDO = mix(abyss_color, base_col * ao, abyss_fade);
+}
+"""
+
+static var _drum_mesh_cache: Dictionary = {}
+static var _stone_shell_mesh_cache: Dictionary = {}
+static var _balustrade_mesh_cache: Dictionary = {}
+static var _central_dais_mesh_cache: Dictionary = {}
 static var _rings_mesh_cache: Dictionary = {}
-static var _monolith_books_material: ShaderMaterial = null
+
+static var _drum_shader: Shader = null
+static var _stone_shell_shader: Shader = null
+static var _balustrade_shader: Shader = null
+static var _dais_stone_material: StandardMaterial3D = null
 static var _fallback_material_factory: ProceduralMaterialFactory = null
 
 var _material_factory: ProceduralMaterialFactory = null
 var _nodes_built: bool = false
-var _rings_root: Node3D = null
+
+var _floor_root: Node3D = null
+var _central_dais_stone_mesh: MeshInstance3D = null
+var _central_dais_brass_mesh: MeshInstance3D = null
 var _brass_rings_mesh: MeshInstance3D = null
+
 var _rising_root: Node3D = null
-var _pillars_wood_mm: MultiMeshInstance3D = null
-var _pillars_brass_mm: MultiMeshInstance3D = null
-var _galleries_wood_mm: MultiMeshInstance3D = null
-var _galleries_brass_mm: MultiMeshInstance3D = null
-var _monolith_bays_mm: MultiMeshInstance3D = null
-var _monolith_books_mm: MultiMeshInstance3D = null
+var _bookshelf_drum_mesh: MeshInstance3D = null
+var _stone_shell_mesh: MeshInstance3D = null
+var _balustrades_mm: MultiMeshInstance3D = null
+
+var _drum_material: ShaderMaterial = null
+var _stone_shell_material: ShaderMaterial = null
+var _balustrade_material: ShaderMaterial = null
 
 var _current_tier_info: Dictionary = TaygetaArchitecture.compute_growth_tier(0, 0, TaygetaArchitecture.MODE_TIER_0)
 var _current_tier: int = 0
 var _emerged: bool = false
+var _lamp_factor: float = 1.0
 var _active_tween: Tween = null
 var _instance_counts: Dictionary = {
+	"drum_floors": 0,
+	"drum_segments": 0,
+	"balustrade_rings": 0,
+	"has_central_dais": 0,
+	"brass_rings": 0,
 	"pillars": 0,
 	"galleries": 0,
-	"monolith_bays": 0,
-	"monolith_books": 0,
-	"brass_rings": 0,
 }
 
 
@@ -77,6 +154,17 @@ func set_material_factory(factory: ProceduralMaterialFactory) -> void:
 		_apply_materials()
 
 
+func set_lamp_factor(factor: float) -> void:
+	var safe_factor: float = 0.0 if (is_nan(factor) or is_inf(factor)) else clampf(factor, 0.0, 2.0)
+	_lamp_factor = safe_factor
+	if _nodes_built:
+		_sync_shader_uniforms()
+
+
+func get_lamp_factor() -> float:
+	return _lamp_factor
+
+
 func get_current_tier() -> int:
 	return _current_tier
 
@@ -93,6 +181,52 @@ func get_instance_counts() -> Dictionary:
 	return _instance_counts.duplicate(true)
 
 
+func get_total_triangle_count() -> int:
+	if not _nodes_built:
+		return 0
+	var total: int = 0
+	var mesh_nodes: Array[MeshInstance3D] = [
+		_central_dais_stone_mesh,
+		_central_dais_brass_mesh,
+		_brass_rings_mesh,
+		_bookshelf_drum_mesh,
+		_stone_shell_mesh,
+	]
+	for node: MeshInstance3D in mesh_nodes:
+		if node != null and node.mesh is ArrayMesh:
+			total += ProceduralMeshBakery.get_triangle_count(node.mesh as ArrayMesh)
+	if _balustrades_mm != null and _balustrades_mm.multimesh != null:
+		var mm: MultiMesh = _balustrades_mm.multimesh
+		if mm.mesh is ArrayMesh and mm.instance_count > 0:
+			total += ProceduralMeshBakery.get_triangle_count(mm.mesh as ArrayMesh) * mm.instance_count
+	return total
+
+
+func get_render_node_count() -> int:
+	if not _nodes_built:
+		return 0
+	var count: int = 0
+	var mesh_nodes: Array[MeshInstance3D] = [
+		_central_dais_stone_mesh,
+		_central_dais_brass_mesh,
+		_brass_rings_mesh,
+		_bookshelf_drum_mesh,
+		_stone_shell_mesh,
+	]
+	for node: MeshInstance3D in mesh_nodes:
+		if node != null and node.mesh != null and node.visible:
+			count += 1
+	if (
+		_balustrades_mm != null
+		and _balustrades_mm.multimesh != null
+		and _balustrades_mm.multimesh.mesh != null
+		and _balustrades_mm.multimesh.instance_count > 0
+		and _balustrades_mm.visible
+	):
+		count += 1
+	return count
+
+
 func apply_tier(
 	tier_info: Dictionary,
 	seed_value: int = 42,
@@ -105,19 +239,31 @@ func apply_tier(
 	_current_tier_info = tier_info.duplicate(true)
 	_current_tier = int(_current_tier_info.get("tier", 0))
 
-	var layout: Dictionary = TaygetaArchitecture.build_architecture_layout(_current_tier_info, seed_value)
-	var pillars_raw: Array = layout.get("pillars", []) as Array
-	var galleries_raw: Array = layout.get("gallery_arcs", []) as Array
-	var monolith_bays_raw: Array = layout.get("monolith_bays", []) as Array
-	var monolith_books_raw: Array = layout.get("monolith_books", []) as Array
-	var rings_var: Variant = layout.get("brass_rings", PackedFloat32Array())
-	var brass_rings: PackedFloat32Array = rings_var as PackedFloat32Array if rings_var is PackedFloat32Array else PackedFloat32Array()
+	var drum_floors: int = int(_current_tier_info.get("drum_floors", 0))
+	var drum_segments: int = int(_current_tier_info.get("drum_segments", TaygetaArchitecture.DRUM_SEGMENTS))
+	var drum_radius: float = float(_current_tier_info.get("drum_radius", 0.0))
+	var floor_height: float = float(_current_tier_info.get("floor_height", TaygetaArchitecture.FLOOR_HEIGHT))
+	var has_dais: bool = bool(_current_tier_info.get("has_central_dais", false))
+	var raw_rings: Variant = _current_tier_info.get("brass_ring_radii", PackedFloat32Array())
+	var brass_rings: PackedFloat32Array = raw_rings as PackedFloat32Array if raw_rings is PackedFloat32Array else PackedFloat32Array()
 
-	var pillar_height: float = float(_current_tier_info.get("pillar_height", 12.0))
-	var gallery_radius: float = float(layout.get("gallery_radius", 8.4))
-	var gallery_arc_rad: float = float(layout.get("gallery_arc_rad", 0.52))
+	# 1. Pódio circular central (fixo no piso, iluminado pela OmniLight3D real)
+	if has_dais:
+		var dais_meshes: Dictionary = _get_central_dais_meshes(
+			TaygetaArchitecture.CENTRAL_DAIS_INNER_RADIUS,
+			TaygetaArchitecture.CENTRAL_DAIS_OUTER_RADIUS
+		)
+		_central_dais_stone_mesh.mesh = dais_meshes["stone_mesh"] as ArrayMesh
+		_central_dais_stone_mesh.visible = true
+		_central_dais_brass_mesh.mesh = dais_meshes["brass_mesh"] as ArrayMesh
+		_central_dais_brass_mesh.visible = true
+	else:
+		_central_dais_stone_mesh.mesh = null
+		_central_dais_stone_mesh.visible = false
+		_central_dais_brass_mesh.mesh = null
+		_central_dais_brass_mesh.visible = false
 
-	# 1. Anéis concêntricos de latão no piso (1 único draw call)
+	# 2. Anéis concêntricos de latão no piso (1 draw call)
 	if brass_rings.is_empty():
 		_brass_rings_mesh.mesh = null
 		_brass_rings_mesh.visible = false
@@ -125,41 +271,56 @@ func apply_tier(
 		_brass_rings_mesh.mesh = _get_combined_rings_mesh(brass_rings)
 		_brass_rings_mesh.visible = true
 
-	# 2. Pilares (madeira + latão)
-	if pillars_raw.is_empty() or pillar_height <= 0.0:
-		_clear_multimesh(_pillars_wood_mm)
-		_clear_multimesh(_pillars_brass_mm)
-	else:
-		var pillar_meshes: Dictionary = _get_pillar_meshes(pillar_height)
-		_populate_white_multimesh(_pillars_wood_mm, pillar_meshes["wood_mesh"] as ArrayMesh, pillars_raw)
-		_populate_white_multimesh(_pillars_brass_mm, pillar_meshes["brass_mesh"] as ArrayMesh, pillars_raw)
+	# 3. Tambor cilíndrico contínuo de estantes + carcaça de pedra + balaustradas (MultiMesh)
+	var upper_balustrade_count: int = 0
+	if drum_floors > 0 and drum_radius > 0.0:
+		var wall_tex: ImageTexture = ProceduralTextureBakery.create_taygeta_bookshelf_wall_texture(
+			WALL_TEX_SIZE,
+			seed_value if seed_value != 0 else WALL_TEX_SEED
+		)
+		if _drum_material != null:
+			_drum_material.set_shader_parameter("wall_texture", wall_tex)
 
-	# 3. Arcos de galeria (madeira + latão)
-	if galleries_raw.is_empty():
-		_clear_multimesh(_galleries_wood_mm)
-		_clear_multimesh(_galleries_brass_mm)
-	else:
-		var gallery_meshes: Dictionary = _get_gallery_meshes(gallery_radius, gallery_arc_rad)
-		_populate_white_multimesh(_galleries_wood_mm, gallery_meshes["wood_mesh"] as ArrayMesh, galleries_raw)
-		_populate_white_multimesh(_galleries_brass_mm, gallery_meshes["brass_mesh"] as ArrayMesh, galleries_raw)
+		_bookshelf_drum_mesh.mesh = _get_drum_mesh(drum_radius, floor_height, drum_floors, drum_segments)
+		_bookshelf_drum_mesh.visible = true
 
-	# 4. Baias monolíticas
-	if monolith_bays_raw.is_empty():
-		_clear_multimesh(_monolith_bays_mm)
-	else:
-		_populate_white_multimesh(_monolith_bays_mm, _get_monolith_bay_mesh(), monolith_bays_raw)
+		_stone_shell_mesh.mesh = _get_stone_shell_mesh(
+			drum_radius,
+			floor_height,
+			drum_floors,
+			drum_segments,
+			TaygetaArchitecture.BALCONY_DECK_DEPTH
+		)
+		_stone_shell_mesh.visible = true
 
-	# 5. Livros em silhueta nas baias monolíticas (1 único draw call, sem textura)
-	_populate_monolith_books_multimesh(monolith_books_raw)
+		upper_balustrade_count = maxi(drum_floors - 1, 0)
+		if upper_balustrade_count > 0:
+			var bal_radius: float = drum_radius - TaygetaArchitecture.BALCONY_DECK_DEPTH
+			var bal_mesh: ArrayMesh = _get_balustrade_mesh(bal_radius, drum_segments)
+			var bal_transforms: Array[Transform3D] = []
+			for lv: int in range(1, drum_floors):
+				bal_transforms.append(Transform3D(Basis.IDENTITY, Vector3(0.0, float(lv) * floor_height, 0.0)))
+			_populate_white_multimesh(_balustrades_mm, bal_mesh, bal_transforms)
+		else:
+			_clear_multimesh(_balustrades_mm)
+	else:
+		_bookshelf_drum_mesh.mesh = null
+		_bookshelf_drum_mesh.visible = false
+		_stone_shell_mesh.mesh = null
+		_stone_shell_mesh.visible = false
+		_clear_multimesh(_balustrades_mm)
 
 	_instance_counts = {
-		"pillars": pillars_raw.size(),
-		"galleries": galleries_raw.size(),
-		"monolith_bays": monolith_bays_raw.size(),
-		"monolith_books": monolith_books_raw.size(),
+		"drum_floors": drum_floors,
+		"drum_segments": drum_segments if drum_floors > 0 else 0,
+		"balustrade_rings": upper_balustrade_count,
+		"has_central_dais": 1 if has_dais else 0,
 		"brass_rings": brass_rings.size(),
+		"pillars": drum_segments if drum_floors > 0 else 0,
+		"galleries": upper_balustrade_count,
 	}
 
+	_sync_shader_uniforms()
 	set_emerged(emerged, animated)
 
 
@@ -169,7 +330,7 @@ func set_emerged(emerged: bool, animated: bool = true) -> void:
 	_kill_tween()
 
 	var target_y: float = 0.0 if emerged else _get_submerged_y()
-	var has_structure: bool = _current_tier > 0
+	var has_structure: bool = _current_tier > 0 and int(_current_tier_info.get("drum_floors", 0)) > 0
 
 	if not has_structure:
 		_rising_root.position.y = target_y
@@ -209,8 +370,8 @@ func _on_submerge_finished() -> void:
 
 
 func _get_submerged_y() -> float:
-	var h: float = float(_current_tier_info.get("pillar_height", 12.0))
-	return -maxf(h + 1.5, 13.5)
+	var h: float = float(_current_tier_info.get("drum_floors", 0)) * float(_current_tier_info.get("floor_height", TaygetaArchitecture.FLOOR_HEIGHT))
+	return -(maxf(h, 12.0) + 2.0)
 
 
 func _kill_tween() -> void:
@@ -223,42 +384,69 @@ func _can_run_tween() -> bool:
 	return is_inside_tree() and DisplayServer.get_name() != "headless"
 
 
+func _resolve_fade_start(tier: int) -> float:
+	if tier <= 1:
+		return 0.72
+	if tier == 2:
+		return 0.52
+	return 0.42
+
+
+func _sync_shader_uniforms() -> void:
+	var floors: int = maxi(int(_current_tier_info.get("drum_floors", 1)), 1)
+	var floor_h: float = float(_current_tier_info.get("floor_height", TaygetaArchitecture.FLOOR_HEIGHT))
+	var tower_h: float = maxf(float(floors) * floor_h, 1.0)
+	var fade_start: float = _resolve_fade_start(_current_tier)
+
+	for mat: ShaderMaterial in [_drum_material, _stone_shell_material, _balustrade_material]:
+		if mat == null:
+			continue
+		mat.set_shader_parameter("lamp_factor", _lamp_factor)
+		mat.set_shader_parameter("tower_height", tower_h)
+		mat.set_shader_parameter("fade_start", fade_start)
+		mat.set_shader_parameter("abyss_color", ABYSS_COLOR)
+
+
 func _ensure_nodes() -> void:
 	if _nodes_built:
 		return
 	_nodes_built = true
 
-	_rings_root = Node3D.new()
-	_rings_root.name = "BrassRingsRoot"
-	add_child(_rings_root)
+	_floor_root = Node3D.new()
+	_floor_root.name = "FloorArchitectureRoot"
+	add_child(_floor_root)
 
-	_brass_rings_mesh = MeshInstance3D.new()
-	_brass_rings_mesh.name = "ConcentricBrassRingsMesh"
-	_brass_rings_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_brass_rings_mesh.extra_cull_margin = EXTRA_CULL_MARGIN
-	_brass_rings_mesh.visible = false
-	_rings_root.add_child(_brass_rings_mesh)
+	_central_dais_stone_mesh = _create_mesh_node("CentralDaisStone")
+	_central_dais_brass_mesh = _create_mesh_node("CentralDaisBrass")
+	_brass_rings_mesh = _create_mesh_node("ConcentricBrassRingsMesh")
+	_floor_root.add_child(_central_dais_stone_mesh)
+	_floor_root.add_child(_central_dais_brass_mesh)
+	_floor_root.add_child(_brass_rings_mesh)
 
 	_rising_root = Node3D.new()
 	_rising_root.name = "RisingArchitectureRoot"
 	_rising_root.visible = false
 	add_child(_rising_root)
 
-	_pillars_wood_mm = _create_multimesh_node("PillarsWoodMultiMesh")
-	_pillars_brass_mm = _create_multimesh_node("PillarsBrassMultiMesh")
-	_galleries_wood_mm = _create_multimesh_node("GalleriesWoodMultiMesh")
-	_galleries_brass_mm = _create_multimesh_node("GalleriesBrassMultiMesh")
-	_monolith_bays_mm = _create_multimesh_node("MonolithBaysMultiMesh")
-	_monolith_books_mm = _create_multimesh_node("MonolithBooksMultiMesh")
+	_bookshelf_drum_mesh = _create_mesh_node("BookshelfDrum")
+	_stone_shell_mesh = _create_mesh_node("StoneShell")
+	_balustrades_mm = _create_multimesh_node("BalustradesMultiMesh")
+	_rising_root.add_child(_bookshelf_drum_mesh)
+	_rising_root.add_child(_stone_shell_mesh)
+	_rising_root.add_child(_balustrades_mm)
 
-	_rising_root.add_child(_pillars_wood_mm)
-	_rising_root.add_child(_pillars_brass_mm)
-	_rising_root.add_child(_galleries_wood_mm)
-	_rising_root.add_child(_galleries_brass_mm)
-	_rising_root.add_child(_monolith_bays_mm)
-	_rising_root.add_child(_monolith_books_mm)
-
+	_ensure_shader_materials()
 	_apply_materials()
+	_sync_shader_uniforms()
+
+
+func _create_mesh_node(node_name: String) -> MeshInstance3D:
+	var inst: MeshInstance3D = MeshInstance3D.new()
+	inst.name = node_name
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inst.extra_cull_margin = EXTRA_CULL_MARGIN
+	inst.visible = false
+	return inst
 
 
 func _create_multimesh_node(node_name: String) -> MultiMeshInstance3D:
@@ -278,29 +466,53 @@ func _get_factory() -> ProceduralMaterialFactory:
 	return _fallback_material_factory
 
 
+func _ensure_shader_materials() -> void:
+	if _drum_shader == null:
+		_drum_shader = Shader.new()
+		_drum_shader.code = BOOKSHELF_DRUM_SHADER_CODE
+	if _stone_shell_shader == null:
+		_stone_shell_shader = Shader.new()
+		_stone_shell_shader.code = STONE_SHELL_SHADER_CODE
+	if _balustrade_shader == null:
+		_balustrade_shader = Shader.new()
+		_balustrade_shader.code = BALUSTRADE_SHADER_CODE
+
+	if _drum_material == null:
+		_drum_material = ShaderMaterial.new()
+		_drum_material.shader = _drum_shader
+	if _stone_shell_material == null:
+		_stone_shell_material = ShaderMaterial.new()
+		_stone_shell_material.shader = _stone_shell_shader
+	if _balustrade_material == null:
+		_balustrade_material = ShaderMaterial.new()
+		_balustrade_material.shader = _balustrade_shader
+
+
 func _apply_materials() -> void:
+	_ensure_shader_materials()
 	var factory: ProceduralMaterialFactory = _get_factory()
-	var wood_mat: StandardMaterial3D = factory.get_wood_material("shelf_wood", MATERIAL_TEX_SIZE)
 	var brass_mat: StandardMaterial3D = factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
-	var books_mat: ShaderMaterial = _get_monolith_books_material()
+	var dais_mat: StandardMaterial3D = _get_dais_stone_material()
 
+	_central_dais_stone_mesh.material_override = dais_mat
+	_central_dais_brass_mesh.material_override = brass_mat
 	_brass_rings_mesh.material_override = brass_mat
-	_pillars_wood_mm.material_override = wood_mat
-	_pillars_brass_mm.material_override = brass_mat
-	_galleries_wood_mm.material_override = wood_mat
-	_galleries_brass_mm.material_override = brass_mat
-	_monolith_bays_mm.material_override = wood_mat
-	_monolith_books_mm.material_override = books_mat
+	_bookshelf_drum_mesh.material_override = _drum_material
+	_stone_shell_mesh.material_override = _stone_shell_material
+	_balustrades_mm.material_override = _balustrade_material
 
 
-static func _get_monolith_books_material() -> ShaderMaterial:
-	if _monolith_books_material == null:
-		var shader: Shader = Shader.new()
-		shader.code = MONOLITH_BOOKS_SHADER_CODE
-		var mat: ShaderMaterial = ShaderMaterial.new()
-		mat.shader = shader
-		_monolith_books_material = mat
-	return _monolith_books_material
+static func _get_dais_stone_material() -> StandardMaterial3D:
+	if _dais_stone_material == null:
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = Color(0.19, 0.17, 0.145, 1.0)
+		mat.roughness = 0.88
+		mat.metallic = 0.0
+		mat.metallic_specular = 0.14
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = false
+		_dais_stone_material = mat
+	return _dais_stone_material
 
 
 static func _clear_multimesh(inst: MultiMeshInstance3D) -> void:
@@ -332,55 +544,68 @@ static func _populate_white_multimesh(
 	inst.visible = true
 
 
-func _populate_monolith_books_multimesh(books: Array) -> void:
-	if _monolith_books_mm == null or books.is_empty():
-		_clear_multimesh(_monolith_books_mm)
-		return
-	var mm: MultiMesh = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.use_custom_data = true
-	mm.mesh = ShelfBlock.get_shelf_book_lod_mesh()
-	mm.instance_count = books.size()
-	for i: int in range(books.size()):
-		var entry: Dictionary = books[i] as Dictionary
-		var xf: Transform3D = entry.get("transform", Transform3D.IDENTITY) as Transform3D
-		var col: Color = entry.get("color", Color(0.24, 0.16, 0.12, 1.0)) as Color
-		mm.set_instance_transform(i, xf)
-		mm.set_instance_color(i, col)
-		mm.set_instance_custom_data(i, col)
-	_monolith_books_mm.multimesh = mm
-	_monolith_books_mm.visible = true
-
-
-static func _get_pillar_meshes(height: float) -> Dictionary:
-	var key: String = "%.2f" % height
-	if not _pillar_mesh_cache.has(key):
-		_pillar_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_pillar_mesh(0.24, height)
-	return _pillar_mesh_cache[key] as Dictionary
-
-
-static func _get_gallery_meshes(radius: float, arc_rad: float) -> Dictionary:
-	var key: String = "%.2f:%.4f" % [radius, arc_rad]
-	if not _gallery_mesh_cache.has(key):
-		_gallery_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_gallery_arc_mesh(
+static func _get_drum_mesh(
+	radius: float,
+	floor_height: float,
+	floor_count: int,
+	segments: int
+) -> ArrayMesh:
+	var key: String = "%.2f:%.2f:%d:%d" % [radius, floor_height, floor_count, segments]
+	if not _drum_mesh_cache.has(key):
+		_drum_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_bookshelf_drum_mesh(
 			radius,
-			arc_rad,
-			1.15,
-			0.92
+			floor_height,
+			floor_count,
+			segments
 		)
-	return _gallery_mesh_cache[key] as Dictionary
+	return _drum_mesh_cache[key] as ArrayMesh
 
 
-static func _get_monolith_bay_mesh() -> ArrayMesh:
-	if _monolith_bay_mesh == null:
-		_monolith_bay_mesh = ProceduralMeshBakery.build_taygeta_monolith_bay_mesh(
-			TaygetaArchitecture.MONOLITH_BAY_WIDTH,
-			TaygetaArchitecture.MONOLITH_BAY_HEIGHT,
-			TaygetaArchitecture.MONOLITH_BAY_DEPTH,
-			TaygetaArchitecture.MONOLITH_SHELF_LEVELS
+static func _get_stone_shell_mesh(
+	radius: float,
+	floor_height: float,
+	floor_count: int,
+	segments: int,
+	deck_depth: float
+) -> ArrayMesh:
+	var key: String = "%.2f:%.2f:%d:%d:%.2f" % [radius, floor_height, floor_count, segments, deck_depth]
+	if not _stone_shell_mesh_cache.has(key):
+		_stone_shell_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_stone_shell_mesh(
+			radius,
+			floor_height,
+			floor_count,
+			segments,
+			deck_depth
 		)
-	return _monolith_bay_mesh
+	return _stone_shell_mesh_cache[key] as ArrayMesh
+
+
+static func _get_balustrade_mesh(
+	inner_radius: float,
+	segments: int
+) -> ArrayMesh:
+	var key: String = "%.2f:%d" % [inner_radius, segments]
+	if not _balustrade_mesh_cache.has(key):
+		_balustrade_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_balustrade_ring_mesh(
+			inner_radius,
+			segments,
+			0.94,
+			3
+		)
+	return _balustrade_mesh_cache[key] as ArrayMesh
+
+
+static func _get_central_dais_meshes(
+	inner_radius: float,
+	outer_radius: float
+) -> Dictionary:
+	var key: String = "%.2f:%.2f" % [inner_radius, outer_radius]
+	if not _central_dais_mesh_cache.has(key):
+		_central_dais_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_central_dais_mesh(
+			inner_radius,
+			outer_radius
+		)
+	return _central_dais_mesh_cache[key] as Dictionary
 
 
 static func _get_combined_rings_mesh(radii: PackedFloat32Array) -> ArrayMesh:
