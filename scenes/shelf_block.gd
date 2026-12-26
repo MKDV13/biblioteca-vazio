@@ -10,6 +10,8 @@ const FRAME_THICKNESS: float = ShelfBookGroup.DEFAULT_FRAME_THICKNESS
 const HIDDEN_Y_MARGIN: float = 0.6
 const RISE_DURATION_SEC: float = 0.65
 const SINK_DURATION_SEC: float = 0.35
+const REPOSITION_SINK_SEC: float = 0.24
+const REPOSITION_RISE_SEC: float = 0.42
 
 const SHELF_LEVEL_COUNT: int = ShelfBookGroup.MIN_SHELF_ROWS
 const BOOK_BASE_WIDTH: float = 0.105
@@ -86,6 +88,7 @@ var _material_factory: ProceduralMaterialFactory = null
 var _spine_label_atlas: SpineLabelAtlas = null
 var _shelf_ordinal: int = 0
 var _badge_flags_by_source: Dictionary = {}
+var _slot_descriptor: Dictionary = {}
 
 var _active_tween: Tween = null
 var _is_rising: bool = false
@@ -190,6 +193,77 @@ func get_level_count() -> int:
 
 func get_shelf_ordinal() -> int:
 	return _shelf_ordinal
+
+
+func set_slot_descriptor(desc: Dictionary) -> void:
+	_slot_descriptor = desc.duplicate(true)
+
+
+func get_slot_descriptor() -> Dictionary:
+	return _slot_descriptor.duplicate(true)
+
+
+func get_ring_index() -> int:
+	return int(_slot_descriptor.get("ring_index", 0))
+
+
+func get_elevation_tier() -> int:
+	return int(_slot_descriptor.get("elevation_tier", 0))
+
+
+func is_distant_or_elevated() -> bool:
+	return get_ring_index() >= 1 or get_elevation_tier() >= 1
+
+
+func reposition_to_slot(
+	new_slot: Dictionary,
+	animated: bool = true,
+	on_finished: Callable = Callable()
+) -> void:
+	_kill_active_tween()
+	_slot_descriptor = new_slot.duplicate(true)
+
+	var fallback_xf: Transform3D = new_slot.get("transform", transform) as Transform3D
+	var target_pos: Vector3 = new_slot.get("position", fallback_xf.origin) as Vector3
+	var target_y: float = float(new_slot.get("target_y", new_slot.get("elevation_y", target_pos.y)))
+	var target_yaw: float = float(new_slot.get("yaw", fallback_xf.basis.get_euler().y))
+	var dest_hidden_y: float = target_y + get_hidden_y()
+
+	if not animated or not _can_run_tween() or DisplayServer.get_name() == "headless":
+		position = Vector3(target_pos.x, target_y, target_pos.z)
+		rotation = Vector3(0.0, target_yaw, 0.0)
+		_is_rising = false
+		_set_all_colliders_disabled(false)
+		if on_finished.is_valid():
+			on_finished.call()
+		return
+
+	_is_rising = true
+	_set_all_colliders_disabled(true)
+	clear_book_highlights()
+	set_highlighted(false)
+
+	var start_hidden_y: float = position.y + get_hidden_y()
+	var tween: Tween = create_tween()
+	_active_tween = tween
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(self, "position:y", start_hidden_y, REPOSITION_SINK_SEC)
+	tween.tween_callback(
+		func() -> void:
+			position = Vector3(target_pos.x, dest_hidden_y, target_pos.z)
+			rotation = Vector3(0.0, target_yaw, 0.0)
+	)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(self, "position:y", target_y, REPOSITION_RISE_SEC)
+	tween.tween_callback(
+		func() -> void:
+			_is_rising = false
+			_active_tween = null
+			_set_all_colliders_disabled(false)
+			if on_finished.is_valid():
+				on_finished.call()
+	)
 
 
 func is_rising() -> bool:

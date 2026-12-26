@@ -16,6 +16,14 @@ const EVENT_PROFILE_OPTIONS: Array[Dictionary] = [
 	{"id": "full_liminal", "label": "Liminal Completo"},
 ]
 
+const ARCHITECTURE_MODE_OPTIONS: Array[Dictionary] = [
+	{"id": "organic", "label": "Orgânica (pelo acervo)"},
+	{"id": "tier_0", "label": "Estúdio Íntimo"},
+	{"id": "tier_1", "label": "Galeria Inicial"},
+	{"id": "tier_2", "label": "Anfiteatro Taygeta"},
+	{"id": "tier_3", "label": "Torre Monumental"},
+]
+
 const READER_THEME_OPTIONS: Array[Dictionary] = [
 	{"id": "ivory_paper", "label": "Papel Marfim"},
 	{"id": "sepia_night", "label": "Sépia Noturno"},
@@ -34,6 +42,7 @@ var _syncing_ui: bool = false
 
 var _mood_selector: OptionButton = null
 var _event_profile_selector: OptionButton = null
+var _architecture_mode_selector: OptionButton = null
 var _grain_slider: HSlider = null
 var _grain_value_label: Label = null
 var _reader_theme_selector: OptionButton = null
@@ -126,6 +135,13 @@ func set_event_profile(profile: String) -> void:
 	settings_changed.emit(_working_settings)
 
 
+func set_architecture_mode(mode: String) -> void:
+	_working_settings.architecture_mode = mode
+	_working_settings.clamp_all()
+	_sync_controls_from_settings()
+	settings_changed.emit(_working_settings)
+
+
 func set_reader_theme(theme_id: String) -> void:
 	_working_settings.reader_theme = theme_id
 	_working_settings.clamp_all()
@@ -192,6 +208,7 @@ func _sync_controls_from_settings() -> void:
 
 	_select_option_by_id(_mood_selector, MOOD_OPTIONS, _working_settings.mood_preset)
 	_select_option_by_id(_event_profile_selector, EVENT_PROFILE_OPTIONS, _working_settings.event_profile)
+	_select_option_by_id(_architecture_mode_selector, ARCHITECTURE_MODE_OPTIONS, _working_settings.architecture_mode)
 	_select_option_by_id(_reader_theme_selector, READER_THEME_OPTIONS, _working_settings.reader_theme)
 	_select_option_by_id(_render_scale_selector, RENDER_SCALE_OPTIONS, _working_settings.render_scale_profile)
 
@@ -256,6 +273,13 @@ func _on_event_profile_selected(index: int) -> void:
 	if _syncing_ui or index < 0 or index >= EVENT_PROFILE_OPTIONS.size():
 		return
 	_working_settings.event_profile = str(EVENT_PROFILE_OPTIONS[index]["id"])
+	_emit_changed()
+
+
+func _on_architecture_mode_selected(index: int) -> void:
+	if _syncing_ui or index < 0 or index >= ARCHITECTURE_MODE_OPTIONS.size():
+		return
+	_working_settings.architecture_mode = str(ARCHITECTURE_MODE_OPTIONS[index]["id"])
 	_emit_changed()
 
 
@@ -552,6 +576,13 @@ func _build_ui() -> void:
 		"EventProfileSelector",
 		EVENT_PROFILE_OPTIONS,
 		_on_event_profile_selected
+	)
+	_architecture_mode_selector = _create_option_row(
+		form,
+		"Arquitetura do Vazio",
+		"ArchitectureModeSelector",
+		ARCHITECTURE_MODE_OPTIONS,
+		_on_architecture_mode_selected
 	)
 	var grain_pair: Array = _create_slider_row(
 		form,

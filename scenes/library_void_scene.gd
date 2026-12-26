@@ -56,7 +56,7 @@ const ZOOM_SCROLL_STEP: float = DeskTactileMath.DEFAULT_SCROLL_STEP
 const ZOOM_HOLD_TARGET: float = DeskTactileMath.DEFAULT_HOLD_TARGET
 
 const LAYOUT_SEED: int = ShelfQuery.DEFAULT_LAYOUT_SEED
-const MAX_SHELVES: int = ShelfQuery.DEFAULT_MAX_SHELVES
+const MAX_SHELVES: int = ShelfQuery.DEFAULT_SHELVES_PER_SECTOR
 const DESK_CLEARANCE_RADIUS: float = 4.6
 const SHELF_CASCADE_INTERVAL_SEC: float = 0.18
 
@@ -109,12 +109,16 @@ var _async_import_worker: AsyncImportWorker = AsyncImportWorker.new()
 var _async_import_active: bool = false
 
 var _shelves_root: Node3D = null
+var _taygeta_rig: TaygetaArchitectureRig = null
+var _current_architecture_tier_info: Dictionary = {}
+var _active_arena_radius: float = TaygetaArchitecture.TIER_0_ARENA_RADIUS
 var _active_shelves: Array[ShelfBlock] = []
 var _retiring_shelves: Array[ShelfBlock] = []
 var _shelf_cascade_token: int = 0
 var _shelf_cascade_active_token: int = 0
 var _shelf_cascade_projections: Array[ShelfProjection] = []
 var _shelf_cascade_slots: Array[Transform3D] = []
+var _shelf_cascade_slot_descriptors: Array[Dictionary] = []
 var _shelf_cascade_context: Dictionary = {}
 var _shelf_cascade_detail: String = ""
 var _shelf_cascade_next_index: int = 0
@@ -311,6 +315,18 @@ func get_pause_menu_panel() -> PauseMenuPanel:
 	return _pause_menu
 
 
+func get_taygeta_architecture_rig() -> TaygetaArchitectureRig:
+	return _taygeta_rig
+
+
+func get_current_architecture_tier() -> int:
+	return int(_current_architecture_tier_info.get("tier", 0))
+
+
+func get_active_arena_radius() -> float:
+	return _active_arena_radius
+
+
 func _ready() -> void:
 	_event_rng.randomize()
 	_user_settings = UserSettings.new()
@@ -328,6 +344,11 @@ func _ready() -> void:
 	_shelves_root = Node3D.new()
 	_shelves_root.name = "ShelvesRoot"
 	add_child(_shelves_root)
+
+	_taygeta_rig = TaygetaArchitectureRig.new()
+	_taygeta_rig.name = "TaygetaArchitectureRig"
+	_taygeta_rig.set_material_factory(_material_factory)
+	add_child(_taygeta_rig)
 
 	_build_audio()
 	_build_atmosphere_overlay()
@@ -607,7 +628,7 @@ func _physics_process(_delta: float) -> void:
 			_player_body.move_and_slide()
 			var clamped_pos: Vector3 = WalkController.clamp_position_to_arena(
 				_player_body.position,
-				ARENA_RADIUS,
+				_active_arena_radius,
 				0.0
 			)
 			clamped_pos.y = 0.0
@@ -2012,6 +2033,54 @@ func _on_quit_requested() -> void:
 		get_tree().quit()
 
 
+func _apply_environment_atmosphere() -> void:
+	if _void_environment == null:
+		return
+	var mood_id: String = (
+		map_mood_preset_to_atmosphere_id(_user_settings.mood_preset)
+		if _user_settings != null
+		else ProceduralAtmosphereProfile.DEFAULT_MOOD
+	)
+	var mood_profile: Dictionary = ProceduralAtmosphereProfile.get_mood_profile(mood_id)
+	var arch_fog_scale: float = float(_current_architecture_tier_info.get("fog_density_scale", 1.0))
+	_void_environment.fog_density = (
+		BASE_FOG_DENSITY
+		* float(mood_profile.get("fog_density_scale", 1.0))
+		* arch_fog_scale
+	)
+	_void_environment.ambient_light_energy = (
+		BASE_AMBIENT_ENERGY
+		* float(mood_profile.get("ambient_energy_scale", 1.0))
+	)
+
+
+func _sync_taygeta_architecture(animated: bool = false) -> void:
+	var total_shelves: int = ShelfQuery.count_total_shelves(_snapshot, "by_source") if _snapshot != null else 0
+	var total_items: int = _snapshot.anchors.size() if _snapshot != null else 0
+	var arch_mode: String = (
+		_user_settings.architecture_mode
+		if _user_settings != null
+		else TaygetaArchitecture.MODE_ORGANIC
+	)
+	_current_architecture_tier_info = TaygetaArchitecture.compute_growth_tier(
+		total_shelves,
+		total_items,
+		arch_mode
+	)
+	_active_arena_radius = maxf(
+		float(_current_architecture_tier_info.get("arena_radius", TaygetaArchitecture.TIER_0_ARENA_RADIUS)),
+		TaygetaArchitecture.TIER_0_ARENA_RADIUS
+	)
+	if _taygeta_rig != null:
+		_taygeta_rig.apply_tier(
+			_current_architecture_tier_info,
+			LAYOUT_SEED,
+			_has_raised_shelves(),
+			animated
+		)
+	_apply_environment_atmosphere()
+
+
 func _apply_user_settings() -> void:
 	if _user_settings == null:
 		return
@@ -2048,9 +2117,7 @@ func _apply_user_settings() -> void:
 			_atmosphere_overlay.set_mood_tint(tint_var as Color)
 		_sync_atmosphere_overlay_intensity()
 
-	if _void_environment != null:
-		_void_environment.fog_density = BASE_FOG_DENSITY * float(mood_profile.get("fog_density_scale", 1.0))
-		_void_environment.ambient_light_energy = BASE_AMBIENT_ENERGY * float(mood_profile.get("ambient_energy_scale", 1.0))
+	_sync_taygeta_architecture(false)
 
 	if _reader_panel != null:
 		_reader_panel.set_reading_theme(map_reader_theme_to_panel_id(_user_settings.reader_theme))
@@ -2097,6 +2164,7 @@ func _load_initial_catalog() -> void:
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_hud.set_status(_origin_label, 0, 0, "WASD anda · Tab alterna mira · clique em um livro para pegar")
+	_sync_taygeta_architecture(false)
 	_sync_shelves_raised_ui()
 	_sync_pause_menu_state()
 	_refresh_recent_books_stack()
@@ -2411,6 +2479,7 @@ func _poll_async_import_worker() -> void:
 
 
 func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
+	var prev_tier: int = get_current_architecture_tier()
 	_snapshot = next_snap
 	_invalidate_live_page_generation(true, true)
 	if _media_loader != null:
@@ -2422,6 +2491,20 @@ func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
 		_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
 	_sync_pause_menu_state()
 	_rebuild_active_view_after_mutation()
+	_sync_taygeta_architecture(true)
+	if (
+		_user_settings != null
+		and _user_settings.architecture_mode == TaygetaArchitecture.MODE_ORGANIC
+		and prev_tier >= 0
+		and get_current_architecture_tier() > prev_tier
+		and _hud != null
+	):
+		_hud.set_status(
+			_origin_label,
+			_active_shelves.size(),
+			_count_active_items(),
+			"A Biblioteca expandiu: %s" % str(_current_architecture_tier_info.get("tier_name", ""))
+		)
 	_refresh_recent_books_stack()
 	if _library_manager != null and _library_manager.visible:
 		_library_manager.refresh_sources(_snapshot)
@@ -2482,9 +2565,12 @@ func _on_settings_panel_changed(settings: UserSettings) -> void:
 		return
 	if _user_settings == null:
 		_user_settings = UserSettings.new()
+	var prev_mode: String = _user_settings.architecture_mode
 	_user_settings.apply_from_dictionary(settings.to_dictionary())
 	_user_settings_dirty = true
 	_apply_user_settings()
+	if _user_settings.architecture_mode != prev_mode:
+		_sync_taygeta_architecture(true)
 
 
 func _on_command_palette_action_selected(action_id: String) -> void:
@@ -2545,6 +2631,11 @@ func _on_command_palette_result_selected(result: Dictionary) -> void:
 	for shelf: ShelfBlock in _active_shelves:
 		if is_instance_valid(shelf):
 			shelf.apply_search_highlight(_search_highlight_source_ids)
+
+	if found_shelf != null and is_instance_valid(found_shelf) and found_shelf.is_distant_or_elevated():
+		var found_idx: int = _active_shelves.find(found_shelf)
+		if found_idx >= 0:
+			summon_shelf_to_front(found_idx, true)
 
 	var open_in_reader: bool = match_kind != "source"
 	_open_source_on_desk(source_id, item_index, open_in_reader)
@@ -2834,6 +2925,11 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
 	if not book_hit.is_empty():
 		var book_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
+		if book_shelf != null and is_instance_valid(book_shelf) and book_shelf.is_distant_or_elevated():
+			var book_shelf_idx: int = _active_shelves.find(book_shelf)
+			if book_shelf_idx >= 0:
+				summon_shelf_to_front(book_shelf_idx, true)
+			return
 		var book_index: int = int(book_hit["item_index"])
 		var group: ShelfBookGroup = book_hit["group"] as ShelfBookGroup
 		_pickup_book(book_shelf, book_index, group)
@@ -2841,6 +2937,11 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 
 	var clicked_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
 	if clicked_shelf != null:
+		if clicked_shelf.is_distant_or_elevated():
+			var clicked_idx: int = _active_shelves.find(clicked_shelf)
+			if clicked_idx >= 0:
+				summon_shelf_to_front(clicked_idx, true)
+			return
 		_open_shelf_in_reader(clicked_shelf, 0)
 
 
@@ -4285,6 +4386,15 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
 	if not book_hit.is_empty():
 		var hit_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
+		if hit_shelf != null and is_instance_valid(hit_shelf) and hit_shelf.is_distant_or_elevated():
+			if hit_shelf == _hovered_shelf and _hovered_book_shelf == null:
+				return
+			_clear_hover_highlight(false)
+			_hovered_shelf = hit_shelf
+			_hovered_shelf.set_highlighted(true)
+			if _hud != null:
+				_hud.set_interaction_hint("Clique / E: convocar estante para a frente")
+			return
 		var hit_index: int = int(book_hit["item_index"])
 		var hit_item: ShelfItem = book_hit["item"] as ShelfItem
 
@@ -4310,7 +4420,10 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		_hovered_shelf = shelf_hit
 		_hovered_shelf.set_highlighted(true)
 		if _hud != null:
-			_hud.set_interaction_hint("Clique: abrir estante no Leitor 2D")
+			if shelf_hit.is_distant_or_elevated():
+				_hud.set_interaction_hint("Clique / E: convocar estante para a frente")
+			else:
+				_hud.set_interaction_hint("Clique: abrir estante no Leitor 2D")
 	elif _hud != null:
 		_hud.set_interaction_hint("")
 
@@ -4344,15 +4457,82 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 		_preview_panel.hide_preview(false)
 
 
+func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
+	if shelf_index < 0 or shelf_index >= _active_shelves.size():
+		return false
+	var target_shelf: ShelfBlock = _active_shelves[shelf_index]
+	if target_shelf == null or not is_instance_valid(target_shelf):
+		return false
+
+	var slots: Array[Dictionary] = []
+	for i: int in range(_active_shelves.size()):
+		var sh: ShelfBlock = _active_shelves[i]
+		if sh != null and is_instance_valid(sh):
+			slots.append(sh.get_slot_descriptor())
+		else:
+			slots.append({})
+
+	var cam_pos: Vector3 = PLAYER_START_POS + Vector3(0.0, PLAYER_EYE_HEIGHT, 0.0)
+	var cam_fwd: Vector3 = Vector3(0.0, 0.0, -1.0)
+	if _camera != null and _camera.is_inside_tree():
+		cam_pos = _camera.global_position
+		cam_fwd = -_camera.global_transform.basis.z
+
+	var plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
+		slots,
+		shelf_index,
+		cam_pos,
+		cam_fwd
+	)
+	if not bool(plan.get("valid", false)):
+		return false
+
+	var front_index: int = int(plan.get("front_index", -1))
+	if front_index < 0 or front_index >= _active_shelves.size():
+		return false
+	var front_shelf: ShelfBlock = _active_shelves[front_index]
+	if front_shelf == null or not is_instance_valid(front_shelf):
+		return false
+
+	var target_new_slot: Dictionary = plan["target_new_slot"] as Dictionary
+	var front_new_slot: Dictionary = plan["front_new_slot"] as Dictionary
+
+	if _book_anim_state.has_active_book() and (_carried_shelf == target_shelf or _carried_shelf == front_shelf):
+		_cancel_book_interaction(true)
+	_clear_hover_highlight(true)
+
+	target_shelf.reposition_to_slot(target_new_slot, animated)
+	front_shelf.reposition_to_slot(front_new_slot, animated)
+
+	_pulse_dust_turbulence(0.70)
+	if _audio_player != null:
+		var rumble_pos: Vector3 = target_new_slot.get("position", target_shelf.position) as Vector3
+		_audio_player.play_shelf_rumble_3d(rumble_pos, true)
+	if _hud != null:
+		var title: String = target_shelf.projection.title if target_shelf.projection != null else "Estante"
+		_hud.set_status(
+			_origin_label,
+			_active_shelves.size(),
+			_count_active_items(),
+			"Estante convocada: %s" % title
+		)
+	return true
+
+
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:
-	_retire_active_shelves()
+	_retire_active_shelves(projections.is_empty())
 
 	_shelf_cascade_projections = projections.duplicate()
-	_shelf_cascade_slots = ShelfQuery.compute_deterministic_slots(
+	_shelf_cascade_slot_descriptors = TaygetaArchitecture.compute_taygeta_shelf_slots(
 		projections.size(),
-		LAYOUT_SEED,
-		DESK_CLEARANCE_RADIUS
+		_current_architecture_tier_info,
+		LAYOUT_SEED
 	)
+	_shelf_cascade_slots.clear()
+	for slot_desc: Dictionary in _shelf_cascade_slot_descriptors:
+		_shelf_cascade_slots.append(slot_desc["transform"] as Transform3D)
+	if not projections.is_empty() and _taygeta_rig != null:
+		_taygeta_rig.set_emerged(true, true)
 	_shelf_cascade_context = _build_postit_context()
 	_shelf_cascade_detail = detail
 	_shelf_cascade_next_index = 0
@@ -4401,7 +4581,13 @@ func _spawn_next_shelf(token: int) -> void:
 	if _shelf_cascade_next_index < 0 or _shelf_cascade_next_index >= _shelf_cascade_projections.size():
 		return
 	var projection: ShelfProjection = _shelf_cascade_projections[_shelf_cascade_next_index]
+	var slot_desc: Dictionary = (
+		_shelf_cascade_slot_descriptors[_shelf_cascade_next_index]
+		if _shelf_cascade_next_index < _shelf_cascade_slot_descriptors.size()
+		else {}
+	)
 	var slot: Transform3D = _shelf_cascade_slots[_shelf_cascade_next_index]
+	var target_y: float = float(slot_desc.get("target_y", slot.origin.y))
 	var shelf: ShelfBlock = ShelfBlock.new()
 	shelf.set_spine_label_atlas(_spine_label_atlas)
 	shelf.configure(
@@ -4410,10 +4596,11 @@ func _spawn_next_shelf(token: int) -> void:
 		_shelf_cascade_next_index + 1,
 		_build_badge_flags_by_source()
 	)
-	var hidden_origin: Vector3 = Vector3(slot.origin.x, shelf.get_hidden_y(), slot.origin.z)
+	shelf.set_slot_descriptor(slot_desc)
+	var hidden_origin: Vector3 = Vector3(slot.origin.x, target_y + shelf.get_hidden_y(), slot.origin.z)
 	shelf.transform = Transform3D(slot.basis, hidden_origin)
 	_shelves_root.add_child(shelf)
-	shelf.rise_to()
+	shelf.rise_to(target_y)
 	_active_shelves.append(shelf)
 	_sync_shelves_raised_ui()
 	if not _search_highlight_source_ids.is_empty():
@@ -4432,6 +4619,7 @@ func _spawn_next_shelf(token: int) -> void:
 	if _shelf_cascade_next_index >= _shelf_cascade_projections.size():
 		_shelf_cascade_projections.clear()
 		_shelf_cascade_slots.clear()
+		_shelf_cascade_slot_descriptors.clear()
 		_shelf_cascade_context.clear()
 		_shelf_cascade_detail = ""
 		_shelf_cascade_next_index = 0
@@ -4439,7 +4627,7 @@ func _spawn_next_shelf(token: int) -> void:
 		_shelf_cascade_waiting_for_prewarm = false
 
 
-func _retire_active_shelves() -> void:
+func _retire_active_shelves(submerge_architecture: bool = true) -> void:
 	_cancel_shelf_cascade()
 	_clear_active_watcher()
 	_cancel_book_interaction(false)
@@ -4463,6 +4651,8 @@ func _retire_active_shelves() -> void:
 			shelf.sink_and_free(0.0)
 			_retiring_shelves.append(shelf)
 	_active_shelves.clear()
+	if submerge_architecture and _taygeta_rig != null:
+		_taygeta_rig.set_emerged(false, true)
 	_sync_shelves_raised_ui()
 
 
@@ -4470,6 +4660,7 @@ func _cancel_shelf_cascade() -> void:
 	_shelf_cascade_token += 1
 	_shelf_cascade_projections.clear()
 	_shelf_cascade_slots.clear()
+	_shelf_cascade_slot_descriptors.clear()
 	_shelf_cascade_context.clear()
 	_shelf_cascade_detail = ""
 	_shelf_cascade_next_index = 0

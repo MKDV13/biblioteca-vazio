@@ -5,6 +5,7 @@ const DEFAULT_PATH: String = "user://settings.cfg"
 
 const VALID_MOOD_PRESETS: Array[String] = ["amber_vigil", "cold_rain", "pure_silence"]
 const VALID_EVENT_PROFILES: Array[String] = ["off", "contemplative", "full_liminal"]
+const VALID_ARCHITECTURE_MODES: Array[String] = ["organic", "tier_0", "tier_1", "tier_2", "tier_3"]
 const VALID_READER_THEMES: Array[String] = ["ivory_paper", "sepia_night", "high_contrast"]
 const VALID_RENDER_SCALE_PROFILES: Array[String] = ["auto", "hd4000_75", "balanced_85", "native_100"]
 
@@ -45,6 +46,7 @@ var headbob_enabled: bool = true
 # Atmosfera
 var mood_preset: String = "amber_vigil"
 var event_profile: String = "full_liminal"
+var architecture_mode: String = "organic"
 var grain_intensity: float = 1.0
 
 # Leitor 2D
@@ -77,6 +79,7 @@ func reset_defaults() -> void:
 
 	mood_preset = "amber_vigil"
 	event_profile = "full_liminal"
+	architecture_mode = "organic"
 	grain_intensity = 1.0
 
 	reader_theme = "sepia_night"
@@ -100,6 +103,9 @@ func clamp_all() -> void:
 
 	var clean_profile: String = event_profile.strip_edges().to_lower()
 	event_profile = clean_profile if VALID_EVENT_PROFILES.has(clean_profile) else "full_liminal"
+
+	var clean_arch: String = architecture_mode.strip_edges().to_lower()
+	architecture_mode = clean_arch if VALID_ARCHITECTURE_MODES.has(clean_arch) else "organic"
 
 	grain_intensity = clampf(grain_intensity, MIN_GRAIN_INTENSITY, MAX_GRAIN_INTENSITY)
 
@@ -144,6 +150,7 @@ func load_from_path(path: String = DEFAULT_PATH) -> int:
 
 	mood_preset = str(config.get_value("atmosphere", "mood_preset", mood_preset))
 	event_profile = str(config.get_value("atmosphere", "event_profile", event_profile))
+	architecture_mode = str(config.get_value("atmosphere", "architecture_mode", architecture_mode))
 	grain_intensity = _read_float(config.get_value("atmosphere", "grain_intensity", grain_intensity), grain_intensity)
 
 	reader_theme = str(config.get_value("reader", "reader_theme", reader_theme))
@@ -182,6 +189,7 @@ func save_to_path(path: String = DEFAULT_PATH) -> int:
 
 	config.set_value("atmosphere", "mood_preset", mood_preset)
 	config.set_value("atmosphere", "event_profile", event_profile)
+	config.set_value("atmosphere", "architecture_mode", architecture_mode)
 	config.set_value("atmosphere", "grain_intensity", grain_intensity)
 
 	config.set_value("reader", "reader_theme", reader_theme)
@@ -239,6 +247,7 @@ func to_dictionary() -> Dictionary:
 		"headbob_enabled": headbob_enabled,
 		"mood_preset": mood_preset,
 		"event_profile": event_profile,
+		"architecture_mode": architecture_mode,
 		"grain_intensity": grain_intensity,
 		"reader_theme": reader_theme,
 		"reader_font_size": reader_font_size,
@@ -273,6 +282,8 @@ func apply_from_dictionary(data: Dictionary) -> void:
 		mood_preset = str(data["mood_preset"])
 	if data.has("event_profile"):
 		event_profile = str(data["event_profile"])
+	if data.has("architecture_mode"):
+		architecture_mode = str(data["architecture_mode"])
 	if data.has("grain_intensity"):
 		grain_intensity = _read_float(data["grain_intensity"], grain_intensity)
 

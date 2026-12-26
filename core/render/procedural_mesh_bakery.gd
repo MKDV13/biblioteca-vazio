@@ -2040,6 +2040,281 @@ static func build_desk_lectern_mesh(
 	}
 
 
+static func build_taygeta_pillar_mesh(
+	radius: float = 0.24,
+	height: float = 12.0
+) -> Dictionary:
+	var safe_r: float = maxf(radius, 0.10)
+	var safe_h: float = maxf(height, 2.5)
+	var segs: int = 8
+
+	var plinth_h: float = minf(0.38, safe_h * 0.10)
+	var cap_h: float = minf(0.42, safe_h * 0.10)
+	var plinth_r: float = safe_r * 1.38
+	var shaft_bot_r: float = safe_r
+	var shaft_top_r: float = safe_r * 0.88
+	var cap_r: float = safe_r * 1.34
+
+	# Madeira: plinto + transição + fuste octogonal + capitel + topo (88 tris)
+	var st_wood: SurfaceTool = SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_lathe_strip(st_wood, plinth_r, 0.0, 0.44, 0.0, plinth_r, plinth_h * 0.72, 0.72, 0.08, segs, 1.0, -1)
+	_add_lathe_strip(st_wood, plinth_r, plinth_h * 0.72, 0.78, 0.08, shaft_bot_r, plinth_h, 0.62, 0.12, segs, 1.0, -1)
+	_add_lathe_strip(st_wood, shaft_bot_r, plinth_h, 0.76, 0.12, shaft_top_r, safe_h - cap_h, 0.90, 0.86, segs, 1.0, -1)
+	_add_lathe_strip(st_wood, shaft_top_r, safe_h - cap_h, 0.66, 0.86, cap_r, safe_h - cap_h * 0.35, 0.92, 0.94, segs, 1.0, -1)
+	_add_lathe_strip(st_wood, cap_r, safe_h - cap_h * 0.35, 0.94, 0.94, cap_r, safe_h, 0.96, 1.0, segs, 1.0, -1)
+	_add_lathe_cap(st_wood, cap_r, safe_h, segs, true, 0.88, 0.95)
+	var wood_mesh: ArrayMesh = _finalize_surface(st_wood)
+	wood_mesh.surface_set_name(0, "taygeta_pillar_wood")
+
+	# Latão: 3 colares chanfrados (96 tris -> total 184 tris <= 220)
+	var st_brass: SurfaceTool = SurfaceTool.new()
+	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var collar_ys: Array[float] = [
+		plinth_h + 0.06,
+		minf(3.65, safe_h * 0.45),
+		safe_h - cap_h - 0.06,
+	]
+	for c_idx: int in range(collar_ys.size()):
+		var cy: float = collar_ys[c_idx]
+		var frac: float = clampf((cy - plinth_h) / maxf(safe_h - plinth_h - cap_h, 0.1), 0.0, 1.0)
+		var local_r: float = lerpf(shaft_bot_r, shaft_top_r, frac)
+		var outer_r: float = local_r + maxf(safe_r * 0.18, 0.032)
+		var half_h: float = 0.055
+		_add_lathe_strip(st_brass, local_r, cy - half_h, 0.68, 0.0, outer_r, cy, 0.96, 0.5, segs, 1.0, -1)
+		_add_lathe_strip(st_brass, outer_r, cy, 0.98, 0.5, local_r, cy + half_h, 0.72, 1.0, segs, 1.0, -1)
+	var brass_mesh: ArrayMesh = _finalize_surface(st_brass)
+	brass_mesh.surface_set_name(0, "taygeta_pillar_brass")
+
+	return {
+		"wood_mesh": wood_mesh,
+		"brass_mesh": brass_mesh,
+	}
+
+
+static func build_taygeta_gallery_arc_mesh(
+	radius: float = 8.4,
+	arc_rad: float = 0.52,
+	deck_depth: float = 1.15,
+	rail_height: float = 0.92
+) -> Dictionary:
+	var safe_r: float = maxf(radius, 2.0)
+	var safe_arc: float = clampf(arc_rad, 0.12, PI * 0.5)
+	var safe_depth: float = clampf(deck_depth, 0.55, 2.5)
+	var safe_rail_h: float = clampf(rail_height, 0.45, 1.5)
+	var arc_segs: int = 4
+
+	var r_in: float = safe_r - safe_depth * 0.5
+	var r_out: float = safe_r + safe_depth * 0.5
+	var y_top: float = 0.0
+	var y_bot: float = -0.14
+	var y_lip: float = -0.24
+	var r_lip: float = minf(r_in + 0.14, r_out - 0.10)
+
+	# Madeira: deck arqueado com moldura inferior frontal (56 tris)
+	var st_wood: SurfaceTool = SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wood.set_smooth_group(-1)
+	var c_top: Color = _gray(0.90)
+	var c_bot: Color = _gray(0.46)
+	var c_inner: Color = _gray(0.84)
+	var c_outer: Color = _gray(0.58)
+	var c_cap: Color = _gray(0.68)
+
+	for s: int in range(arc_segs):
+		var t0: float = float(s) / float(arc_segs)
+		var t1: float = float(s + 1) / float(arc_segs)
+		var a0: float = lerpf(-safe_arc * 0.5, safe_arc * 0.5, t0)
+		var a1: float = lerpf(-safe_arc * 0.5, safe_arc * 0.5, t1)
+		var am: float = (a0 + a1) * 0.5
+		var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+		var n_out: Vector3 = -n_in
+
+		var p_in_t0: Vector3 = Vector3(sin(a0) * r_in, y_top, -cos(a0) * r_in)
+		var p_in_t1: Vector3 = Vector3(sin(a1) * r_in, y_top, -cos(a1) * r_in)
+		var p_out_t0: Vector3 = Vector3(sin(a0) * r_out, y_top, -cos(a0) * r_out)
+		var p_out_t1: Vector3 = Vector3(sin(a1) * r_out, y_top, -cos(a1) * r_out)
+
+		var p_in_l0: Vector3 = Vector3(sin(a0) * r_in, y_lip, -cos(a0) * r_in)
+		var p_in_l1: Vector3 = Vector3(sin(a1) * r_in, y_lip, -cos(a1) * r_in)
+		var p_lip_l0: Vector3 = Vector3(sin(a0) * r_lip, y_lip, -cos(a0) * r_lip)
+		var p_lip_l1: Vector3 = Vector3(sin(a1) * r_lip, y_lip, -cos(a1) * r_lip)
+		var p_out_b0: Vector3 = Vector3(sin(a0) * r_out, y_bot, -cos(a0) * r_out)
+		var p_out_b1: Vector3 = Vector3(sin(a1) * r_out, y_bot, -cos(a1) * r_out)
+
+		_emit_quad(st_wood, p_in_t0, p_out_t0, p_out_t1, p_in_t1, Vector2(t0 * 2.0, 0.0), Vector2(t0 * 2.0, 1.0), Vector2(t1 * 2.0, 1.0), Vector2(t1 * 2.0, 0.0), c_top, c_top, c_top, c_top, Vector3.UP, -1)
+		_emit_quad(st_wood, p_lip_l0, p_lip_l1, p_out_b1, p_out_b0, Vector2(t0 * 2.0, 0.0), Vector2(t1 * 2.0, 0.0), Vector2(t1 * 2.0, 1.0), Vector2(t0 * 2.0, 1.0), c_bot, c_bot, c_bot, c_bot, Vector3.DOWN, -1)
+		_emit_quad(st_wood, p_in_l0, p_in_l1, p_in_t1, p_in_t0, Vector2(t0 * 2.0, 0.0), Vector2(t1 * 2.0, 0.0), Vector2(t1 * 2.0, 0.35), Vector2(t0 * 2.0, 0.35), c_bot, c_bot, c_inner, c_inner, n_in, -1)
+		_emit_quad(st_wood, p_out_b0, p_out_t0, p_out_t1, p_out_b1, Vector2(t0 * 2.0, 0.0), Vector2(t0 * 2.0, 0.25), Vector2(t1 * 2.0, 0.25), Vector2(t1 * 2.0, 0.0), c_outer, c_outer, c_outer, c_outer, n_out, -1)
+		_emit_quad(st_wood, p_in_l0, p_lip_l0, p_lip_l1, p_in_l1, Vector2(t0 * 2.0, 0.0), Vector2(t0 * 2.0, 0.2), Vector2(t1 * 2.0, 0.2), Vector2(t1 * 2.0, 0.0), c_bot, c_bot, c_bot, c_bot, Vector3.DOWN, -1)
+		var p_lip_b0: Vector3 = Vector3(sin(a0) * r_lip, y_bot, -cos(a0) * r_lip)
+		var p_lip_b1: Vector3 = Vector3(sin(a1) * r_lip, y_bot, -cos(a1) * r_lip)
+		_emit_quad(st_wood, p_lip_l0, p_lip_b0, p_lip_b1, p_lip_l1, Vector2(t0 * 2.0, 0.0), Vector2(t0 * 2.0, 0.15), Vector2(t1 * 2.0, 0.15), Vector2(t1 * 2.0, 0.0), c_bot, c_bot, c_bot, c_bot, n_out, -1)
+
+	for end_sign: float in [-1.0, 1.0]:
+		var ea: float = end_sign * safe_arc * 0.5
+		var tan_n: Vector3 = Vector3(cos(ea) * end_sign, 0.0, sin(ea) * end_sign).normalized()
+		var ei_t: Vector3 = Vector3(sin(ea) * r_in, y_top, -cos(ea) * r_in)
+		var eo_t: Vector3 = Vector3(sin(ea) * r_out, y_top, -cos(ea) * r_out)
+		var eo_b: Vector3 = Vector3(sin(ea) * r_out, y_bot, -cos(ea) * r_out)
+		var ei_l: Vector3 = Vector3(sin(ea) * r_in, y_lip, -cos(ea) * r_in)
+		_emit_quad(st_wood, ei_l, ei_t, eo_t, eo_b, Vector2(0.0, 0.0), Vector2(0.0, 0.3), Vector2(1.0, 0.3), Vector2(1.0, 0.0), c_cap, c_cap, c_cap, c_cap, tan_n, -1)
+
+	var wood_mesh: ArrayMesh = _finalize_surface(st_wood)
+	wood_mesh.surface_set_name(0, "taygeta_gallery_wood")
+
+	# Latão: corrimão superior + travessa intermediária + 3 balaústres verticais (100 tris -> total 156 <= 240)
+	var st_brass: SurfaceTool = SurfaceTool.new()
+	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_brass.set_smooth_group(-1)
+	var rail_r: float = r_in + 0.055
+	var c_brass_hi: Color = _gray(0.95)
+	var c_brass_lo: Color = _gray(0.70)
+
+	var rail_specs: Array[Dictionary] = [
+		{"y": safe_rail_h, "hw": 0.026, "hh": 0.022},
+		{"y": safe_rail_h * 0.48, "hw": 0.015, "hh": 0.014},
+	]
+	for spec: Dictionary in rail_specs:
+		var ry: float = float(spec["y"])
+		var hw: float = float(spec["hw"])
+		var hh: float = float(spec["hh"])
+		for s: int in range(arc_segs):
+			var t0: float = float(s) / float(arc_segs)
+			var t1: float = float(s + 1) / float(arc_segs)
+			var a0: float = lerpf(-safe_arc * 0.5, safe_arc * 0.5, t0)
+			var a1: float = lerpf(-safe_arc * 0.5, safe_arc * 0.5, t1)
+			var am: float = (a0 + a1) * 0.5
+			var n_in: Vector3 = Vector3(-sin(am), 0.0, cos(am)).normalized()
+			var n_out: Vector3 = -n_in
+
+			var ri: float = rail_r - hw
+			var ro: float = rail_r + hw
+			var y0: float = ry - hh
+			var y1: float = ry + hh
+			var i00: Vector3 = Vector3(sin(a0) * ri, y0, -cos(a0) * ri)
+			var i10: Vector3 = Vector3(sin(a1) * ri, y0, -cos(a1) * ri)
+			var i11: Vector3 = Vector3(sin(a1) * ri, y1, -cos(a1) * ri)
+			var i01: Vector3 = Vector3(sin(a0) * ri, y1, -cos(a0) * ri)
+			var o00: Vector3 = Vector3(sin(a0) * ro, y0, -cos(a0) * ro)
+			var o10: Vector3 = Vector3(sin(a1) * ro, y0, -cos(a1) * ro)
+			var o11: Vector3 = Vector3(sin(a1) * ro, y1, -cos(a1) * ro)
+			var o01: Vector3 = Vector3(sin(a0) * ro, y1, -cos(a0) * ro)
+
+			_emit_quad(st_brass, i01, o01, o11, i11, Vector2(t0, 0.0), Vector2(t0, 0.2), Vector2(t1, 0.2), Vector2(t1, 0.0), c_brass_hi, c_brass_hi, c_brass_hi, c_brass_hi, Vector3.UP, -1)
+			_emit_quad(st_brass, o00, i00, i10, o10, Vector2(t0, 0.0), Vector2(t0, 0.2), Vector2(t1, 0.2), Vector2(t1, 0.0), c_brass_lo, c_brass_lo, c_brass_lo, c_brass_lo, Vector3.DOWN, -1)
+			_emit_quad(st_brass, i00, i10, i11, i01, Vector2(t0, 0.0), Vector2(t1, 0.0), Vector2(t1, 0.2), Vector2(t0, 0.2), c_brass_lo, c_brass_lo, c_brass_hi, c_brass_hi, n_in, -1)
+			_emit_quad(st_brass, o10, o00, o01, o11, Vector2(t0, 0.0), Vector2(t1, 0.0), Vector2(t1, 0.2), Vector2(t0, 0.2), c_brass_lo, c_brass_lo, c_brass_hi, c_brass_hi, n_out, -1)
+
+	for b_frac: float in [-0.36, 0.0, 0.36]:
+		var ba: float = safe_arc * b_frac
+		var bp: Vector3 = Vector3(sin(ba) * rail_r, safe_rail_h * 0.5, -cos(ba) * rail_r)
+		var b_basis: Basis = Basis(Vector3.UP, -ba)
+		_add_transformed_simple_box(
+			st_brass,
+			Transform3D(b_basis, bp),
+			Vector3.ZERO,
+			Vector3(0.028, safe_rail_h, 0.028),
+			1,
+			0.70,
+			0.94,
+			Vector2(0.1, 0.2)
+		)
+
+	var brass_mesh: ArrayMesh = _finalize_surface(st_brass)
+	brass_mesh.surface_set_name(0, "taygeta_gallery_brass")
+
+	return {
+		"wood_mesh": wood_mesh,
+		"brass_mesh": brass_mesh,
+	}
+
+
+static func build_taygeta_monolith_bay_mesh(
+	width: float = 2.15,
+	height: float = 3.55,
+	depth: float = 0.44,
+	shelf_levels: int = 6
+) -> ArrayMesh:
+	var safe_w: float = maxf(width, 0.60)
+	var safe_h: float = maxf(height, 1.20)
+	var safe_d: float = maxf(depth, 0.22)
+	var levels: int = clampi(shelf_levels, 2, 8)
+	var frame_t: float = 0.055
+	var back_t: float = 0.032
+	var inner_w: float = maxf(safe_w - frame_t * 2.0, 0.20)
+	var inner_h: float = maxf(safe_h - frame_t * 2.0, 0.50)
+	var inner_d: float = maxf(safe_d - back_t, 0.10)
+	var side_x: float = safe_w * 0.5 - frame_t * 0.5
+	var side_y: float = frame_t + inner_h * 0.5
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+
+	# Base, cornija superior, laterais, painel traseiro (+Z) e friso superior (72 tris)
+	_add_simple_box(st, Vector3(0.0, frame_t * 0.5, 0.0), Vector3(safe_w, frame_t, safe_d), 0, 0.46, 0.78, Vector2(0.0, 0.0))
+	_add_simple_box(st, Vector3(0.0, safe_h - frame_t * 0.5, -0.015), Vector3(safe_w + 0.06, frame_t, safe_d + 0.03), 0, 0.52, 0.90, Vector2(0.11, 0.17))
+	_add_simple_box(st, Vector3(-side_x, side_y, 0.0), Vector3(frame_t, inner_h, safe_d), 1, 0.48, 0.84, Vector2(0.23, 0.05))
+	_add_simple_box(st, Vector3(side_x, side_y, 0.0), Vector3(frame_t, inner_h, safe_d), 1, 0.48, 0.84, Vector2(0.37, 0.09))
+	_add_simple_box(st, Vector3(0.0, side_y, safe_d * 0.5 - back_t * 0.5), Vector3(inner_w, inner_h, back_t), 1, 0.36, 0.54, Vector2(0.07, 0.31))
+	_add_simple_box(st, Vector3(0.0, safe_h - frame_t - 0.045, -safe_d * 0.5 + 0.02), Vector3(inner_w, 0.09, 0.04), 0, 0.56, 0.86, Vector2(0.19, 0.43))
+
+	# Prateleiras internas (12 tris cada; para 6 níveis = 60 tris -> total 132 <= 260)
+	var band_h: float = inner_h / float(levels)
+	var board_t: float = 0.036
+	for lv: int in range(1, levels):
+		var by: float = frame_t + float(lv) * band_h - board_t * 0.5
+		_add_simple_box(st, Vector3(0.0, by, -back_t * 0.5), Vector3(inner_w, board_t, inner_d), 0, 0.44, 0.80, Vector2(0.05 * float(lv), 0.13 * float(lv)))
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "taygeta_monolith_bay")
+	return mesh
+
+
+static func build_concentric_brass_ring_mesh(
+	radius: float = 5.2,
+	band_width: float = 0.055,
+	segments: int = 48
+) -> ArrayMesh:
+	var safe_r: float = maxf(radius, 0.25)
+	var safe_bw: float = clampf(band_width, 0.012, 0.40)
+	var segs: int = clampi(segments, 16, 96)
+	var r_in: float = maxf(safe_r - safe_bw * 0.5, 0.05)
+	var r_out: float = safe_r + safe_bw * 0.5
+	var y_pos: float = 0.003
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var c_in: Color = _gray(0.80)
+	var c_out: Color = _gray(0.94)
+	var inv_segs: float = 1.0 / float(segs)
+
+	for s: int in range(segs):
+		var a0: float = 0.0 if s == 0 else float(s) * TAU * inv_segs
+		var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * TAU * inv_segs
+		var p_in0: Vector3 = Vector3(cos(a0) * r_in, y_pos, sin(a0) * r_in)
+		var p_out0: Vector3 = Vector3(cos(a0) * r_out, y_pos, sin(a0) * r_out)
+		var p_out1: Vector3 = Vector3(cos(a1) * r_out, y_pos, sin(a1) * r_out)
+		var p_in1: Vector3 = Vector3(cos(a1) * r_in, y_pos, sin(a1) * r_in)
+		_emit_quad(
+			st,
+			p_in0, p_out0, p_out1, p_in1,
+			Vector2(p_in0.x * 0.5, p_in0.z * 0.5),
+			Vector2(p_out0.x * 0.5, p_out0.z * 0.5),
+			Vector2(p_out1.x * 0.5, p_out1.z * 0.5),
+			Vector2(p_in1.x * 0.5, p_in1.z * 0.5),
+			c_in, c_out, c_out, c_in,
+			Vector3.UP,
+			-1
+		)
+
+	var mesh: ArrayMesh = _finalize_surface(st)
+	mesh.surface_set_name(0, "concentric_brass_ring")
+	return mesh
+
+
 static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
 	st.generate_normals()
 	st.generate_tangents()
