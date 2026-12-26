@@ -159,6 +159,11 @@ signal apocrypha_last_page_action_triggered(book_id: String, action_id: String)
 const APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC: float = 240.0
 const APOCRYPHA_AUTO_SPAWN_MIN_TENSION: float = 0.72
 const APOCRYPHA_DROP_OFFSET_FROM_DESK: Vector3 = Vector3(-1.38, 0.0, 0.22)
+const MENGER_EDGE_PUSH_TRIGGER_SEC: float = 3.5
+const MENGER_EDGE_REENTRY_COOLDOWN_SEC: float = 300.0
+const MENGER_EDGE_MARGIN_METERS: float = 0.15
+const MENGER_BEACON_INTERACT_MAX_DIST: float = 5.5
+const MENGER_BEACON_PROXIMITY_DIST: float = 1.35
 
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
@@ -189,7 +194,16 @@ var _async_import_worker: AsyncImportWorker = AsyncImportWorker.new()
 var _async_import_active: bool = false
 
 var _shelves_root: Node3D = null
+var _floor_body: StaticBody3D = null
+var _desk_root: StaticBody3D = null
 var _taygeta_rig: TaygetaArchitectureRig = null
+var _menger_rig: MengerSpongeRig = null
+var _in_menger_noclip: bool = false
+var _pre_menger_walking: bool = false
+var _pre_menger_lamp_on: bool = true
+var _menger_edge_push_sec: float = 0.0
+var _menger_edge_cooldown_sec: float = 0.0
+var _hovered_menger_beacon: bool = false
 var _current_architecture_tier_info: Dictionary = {}
 var _active_arena_radius: float = TaygetaArchitecture.TIER_0_ARENA_RADIUS
 var _active_shelves: Array[ShelfBlock] = []
@@ -519,6 +533,14 @@ func _ready() -> void:
 	add_child(_taygeta_rig)
 	_taygeta_rig.set_lamp_factor(clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0))
 
+	_menger_rig = MengerSpongeRig.new()
+	_menger_rig.name = "MengerSpongeRig"
+	_menger_rig.set_active(false)
+	add_child(_menger_rig)
+
+	if not apocrypha_last_page_action_triggered.is_connected(_on_apocrypha_last_page_action_triggered):
+		apocrypha_last_page_action_triggered.connect(_on_apocrypha_last_page_action_triggered)
+
 	_build_audio()
 	_build_atmosphere_overlay()
 	_build_hud()
@@ -613,18 +635,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 			if key_event.keycode == KEY_L:
-				toggle_lamp(true)
-				_mark_input_handled()
+				if not _in_menger_noclip:
+					toggle_lamp(true)
+					_mark_input_handled()
 				return
 
 			if key_event.keycode == KEY_T:
-				if not _book_anim_state.is_animating():
+				if not _in_menger_noclip and not _book_anim_state.is_animating():
 					toggle_lectern()
 				_mark_input_handled()
 				return
 
 			if key_event.keycode == KEY_Q:
-				if not _book_anim_state.is_animating():
+				if not _in_menger_noclip and not _book_anim_state.is_animating():
 					_on_shelf_toggle_requested()
 				_mark_input_handled()
 				return
@@ -691,7 +714,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_pending_postit_color = ""
 					_pending_postit_hold_sec = 0.0
 					if (
-						not _book_anim_state.is_animating()
+						not _in_menger_noclip
+						and not _book_anim_state.is_animating()
 						and _book_anim_state.state != BookAnimationState.State.CARRYING
 					):
 						var pressed_pad: String = _pick_postit_pad_at(mouse_button.position)
@@ -783,7 +807,7 @@ func _reset_walk_state() -> void:
 		_player_body.velocity = Vector3.ZERO
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if _player_body == null:
 		return
 
@@ -795,32 +819,78 @@ func _physics_process(_delta: float) -> void:
 	if _is_modal_open():
 		_player_body.velocity = Vector3.ZERO
 		_last_planar_speed = 0.0
+		_menger_edge_push_sec = 0.0
 		return
 
 	if not _is_text_input_focused():
-		var move_input: Vector2 = gated_input
-		var vel: Vector3 = WalkController.compute_horizontal_velocity(
-			move_input,
-			_current_yaw,
-			WALK_SPEED
-		)
-		_player_body.velocity = vel
-		if not vel.is_zero_approx():
-			_player_body.move_and_slide()
-			var clamped_pos: Vector3 = WalkController.clamp_position_to_arena(
-				_player_body.position,
-				_active_arena_radius,
-				0.0
-			)
-			clamped_pos.y = 0.0
-			_player_body.position = clamped_pos
-		_last_planar_speed = Vector2(_player_body.velocity.x, _player_body.velocity.z).length()
+		_update_walk_movement(delta, gated_input)
 	else:
 		_player_body.velocity = Vector3.ZERO
 		_last_planar_speed = 0.0
+		_menger_edge_push_sec = 0.0
 
 	if _mouse_captured:
 		_update_hover_at(_get_viewport_center())
+
+
+func _update_walk_movement(delta: float, move_input: Vector2) -> void:
+	if _player_body == null:
+		return
+	var safe_delta: float = maxf(delta, 0.0)
+	var vel: Vector3 = WalkController.compute_horizontal_velocity(
+		move_input,
+		_current_yaw,
+		WALK_SPEED
+	)
+	_player_body.velocity = vel
+
+	if _in_menger_noclip:
+		var cur_pos: Vector3 = _player_body.position
+		if not vel.is_zero_approx():
+			var proposed_pos: Vector3 = cur_pos + vel * safe_delta
+			_player_body.position = MengerSpongeMath.resolve_walk_position(
+				cur_pos,
+				proposed_pos,
+				MengerSpongeMath.PLAYER_RADIUS
+			)
+		_last_planar_speed = Vector2(vel.x, vel.z).length()
+		if _menger_rig != null:
+			_menger_rig.update_shader_focus(_get_safe_camera_world_pos())
+		return
+
+	if not vel.is_zero_approx():
+		if _player_body.is_inside_tree():
+			_player_body.move_and_slide()
+		else:
+			_player_body.position += vel * safe_delta
+		var clamped_pos: Vector3 = WalkController.clamp_position_to_arena(
+			_player_body.position,
+			_active_arena_radius,
+			0.0
+		)
+		clamped_pos.y = 0.0
+		_player_body.position = clamped_pos
+	_last_planar_speed = Vector2(_player_body.velocity.x, _player_body.velocity.z).length()
+
+	var planar_pos: Vector2 = Vector2(_player_body.position.x, _player_body.position.z)
+	var planar_vel: Vector2 = Vector2(vel.x, vel.z)
+	var horror_lvl: int = _user_settings.horror_intensity if _user_settings != null else 0
+	var at_dark_edge: bool = (
+		not _lamp_on
+		and horror_lvl >= 3
+		and _scheduler.is_enabled()
+		and _menger_edge_cooldown_sec <= 0.0
+		and not _is_modal_open()
+		and not vel.is_zero_approx()
+		and planar_pos.length() >= (_active_arena_radius - MENGER_EDGE_MARGIN_METERS)
+		and planar_pos.dot(planar_vel) > 0.05
+	)
+	if at_dark_edge:
+		_menger_edge_push_sec += safe_delta
+		if _menger_edge_push_sec >= MENGER_EDGE_PUSH_TRIGGER_SEC:
+			enter_menger_noclip("edge_noclip")
+	else:
+		_menger_edge_push_sec = 0.0
 
 
 func is_lamp_on() -> bool:
@@ -836,6 +906,7 @@ func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false
 	if not enabled:
 		_restore_lamp_flicker()
 	else:
+		_menger_edge_push_sec = 0.0
 		_apply_effective_lamp_lighting()
 	if play_sound and changed and _audio_player != null:
 		_audio_player.play_lamp_switch_3d(
@@ -1727,6 +1798,10 @@ func _perform_reversible_lectern_creep(side_sign: float, duration_sec: float, so
 
 
 func _update_temporal_events(delta: float) -> void:
+	_menger_edge_cooldown_sec = maxf(0.0, _menger_edge_cooldown_sec - maxf(delta, 0.0))
+	if _in_menger_noclip:
+		_sync_atmosphere_overlay_intensity()
+		return
 	_update_behavioral_telemetry(delta)
 	var modal_open: bool = _is_modal_open()
 	if modal_open or not _scheduler.is_enabled():
@@ -2118,6 +2193,10 @@ func _return_to_desk() -> void:
 	if _is_modal_open():
 		return
 
+	if _in_menger_noclip:
+		exit_menger_noclip()
+		return
+
 	if _book_anim_state.state == BookAnimationState.State.PICKING_UP:
 		if _desk_book_rig != null:
 			_desk_book_rig.cancel_transit_tween()
@@ -2177,6 +2256,7 @@ func _build_floor() -> void:
 	floor_body.name = "VoidFloorBody"
 	floor_body.collision_layer = COLLISION_LAYER_FLOOR
 	floor_body.collision_mask = 0
+	_floor_body = floor_body
 	add_child(floor_body)
 
 	var floor_mesh_node: MeshInstance3D = MeshInstance3D.new()
@@ -2217,6 +2297,7 @@ func _build_desk_and_warm_light() -> void:
 	desk_root.name = "LibrarianDesk"
 	desk_root.collision_layer = COLLISION_LAYER_DESK
 	desk_root.collision_mask = 0
+	_desk_root = desk_root
 	add_child(desk_root)
 
 	var lamp_x: float = LAMP_POS_XZ.x
@@ -4115,6 +4196,11 @@ func _on_manager_remove_source_requested(source_id: String) -> void:
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
+	if _in_menger_noclip:
+		if _is_player_targeting_menger_beacon(screen_pos):
+			exit_menger_noclip()
+		return
+
 	if _book_anim_state.is_animating():
 		return
 
@@ -5583,6 +5669,14 @@ func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 
 
 func _update_hover_at(screen_pos: Vector2) -> void:
+	if _in_menger_noclip:
+		var targeting_beacon: bool = _is_player_targeting_menger_beacon(screen_pos)
+		if targeting_beacon != _hovered_menger_beacon:
+			_hovered_menger_beacon = targeting_beacon
+		if _hud != null:
+			_hud.set_interaction_hint("Clique / E: retornar à mesa" if targeting_beacon else "")
+		return
+
 	if _book_anim_state.is_animating():
 		return
 
@@ -6833,3 +6927,136 @@ func _refresh_desk_book_live_pages() -> void:
 	if spread_complete and _carried_projection != null and not _carried_projection.items.is_empty():
 		var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
 		_schedule_speculative_next_spread(current_idx)
+
+
+func is_in_menger_noclip() -> bool:
+	return _in_menger_noclip
+
+
+func get_menger_sponge_rig() -> MengerSpongeRig:
+	return _menger_rig
+
+
+func get_menger_edge_push_elapsed() -> float:
+	return _menger_edge_push_sec
+
+
+func _on_apocrypha_last_page_action_triggered(_book_id: String, action_id: String) -> void:
+	if action_id == "noclip_menger":
+		enter_menger_noclip("apocrypha_gate")
+
+
+func _set_library_world_visible(world_visible: bool) -> void:
+	if _floor_body != null and is_instance_valid(_floor_body):
+		_floor_body.visible = world_visible
+	if _desk_root != null and is_instance_valid(_desk_root):
+		_desk_root.visible = world_visible
+	if _shelves_root != null and is_instance_valid(_shelves_root):
+		_shelves_root.visible = world_visible
+	if _taygeta_rig != null and is_instance_valid(_taygeta_rig):
+		_taygeta_rig.visible = world_visible
+	if _active_apocrypha_drop_node != null and is_instance_valid(_active_apocrypha_drop_node):
+		_active_apocrypha_drop_node.visible = world_visible
+
+
+func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
+	if not _in_menger_noclip or _menger_rig == null:
+		return false
+	var beacon_pos: Vector3 = _menger_rig.get_return_beacon_world_position()
+	if _player_body != null:
+		var flat_dist: float = Vector2(
+			_player_body.position.x - beacon_pos.x,
+			_player_body.position.z - beacon_pos.z
+		).length()
+		if flat_dist < MENGER_BEACON_PROXIMITY_DIST:
+			return true
+	if _camera != null and _camera.is_inside_tree():
+		var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		if _menger_rig.is_aiming_at_return_beacon(ray_origin, ray_dir, MENGER_BEACON_INTERACT_MAX_DIST):
+			return true
+	return false
+
+
+func enter_menger_noclip(reason: String = "manual") -> bool:
+	if _in_menger_noclip:
+		return false
+	if _is_modal_open() and reason != "apocrypha_gate":
+		return false
+	if _menger_rig == null:
+		return false
+
+	_pre_menger_walking = _mouse_captured
+	_pre_menger_lamp_on = _lamp_on
+
+	_clear_active_watcher()
+	_restore_lamp_flicker()
+	_reset_psychological_transients()
+	_clear_hover_highlight(true)
+	if _book_anim_state.has_active_book():
+		_cancel_book_interaction(true)
+
+	_in_menger_noclip = true
+	_hovered_menger_beacon = false
+	_menger_edge_push_sec = 0.0
+	_set_library_world_visible(false)
+	_menger_rig.set_active(true)
+
+	if _void_environment != null:
+		_void_environment.background_color = Color(0.008, 0.008, 0.012, 1.0)
+
+	var spawn_pos: Vector3 = MengerSpongeMath.get_spawn_position()
+	if _player_body != null:
+		_player_body.position = spawn_pos
+		_player_body.velocity = Vector3.ZERO
+	_target_yaw = 0.0
+	_current_yaw = 0.0
+	_target_pitch = 0.0
+	_current_pitch = 0.0
+	if _camera_pivot != null:
+		_camera_pivot.position = Vector3(0.0, MengerSpongeMath.PLAYER_EYE_HEIGHT, 0.0)
+		_camera_pivot.rotation = Vector3.ZERO
+
+	_menger_rig.update_shader_focus(_get_safe_camera_world_pos())
+	if DisplayServer.get_name() != "headless":
+		_set_mouse_captured(true)
+
+	if _atmosphere_overlay != null:
+		_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.78, 1.4)
+		_atmosphere_overlay.trigger_visual_pulse("tunnel_squeeze", 0.55, 1.1)
+	if _audio_player != null:
+		_audio_player.duck_ambient(3.0, 0.15)
+		_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.9)
+	if _hud != null:
+		_hud.trigger_subliminal_whisper("Coordenada fora do catálogo", 2.8)
+		_hud.set_status(_origin_label, 0, 0, "Coordenada fora do catálogo · R retorna à mesa")
+
+	return true
+
+
+func exit_menger_noclip() -> bool:
+	if not _in_menger_noclip:
+		return false
+
+	_in_menger_noclip = false
+	_hovered_menger_beacon = false
+	_menger_edge_push_sec = 0.0
+	_menger_edge_cooldown_sec = MENGER_EDGE_REENTRY_COOLDOWN_SEC
+
+	if _menger_rig != null:
+		_menger_rig.set_active(false)
+	_set_library_world_visible(true)
+
+	if _camera_pivot != null:
+		_camera_pivot.position = Vector3(0.0, PLAYER_EYE_HEIGHT, 0.0)
+	if _void_environment != null:
+		_void_environment.background_color = VOID_BG_COLOR
+	_apply_environment_atmosphere()
+	_apply_effective_lamp_lighting()
+
+	_return_to_desk()
+
+	if _atmosphere_overlay != null:
+		_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.50, 0.60)
+
+	return true
