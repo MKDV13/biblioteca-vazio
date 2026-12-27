@@ -20,6 +20,7 @@ signal help_requested
 signal desk_favorite_toggle_requested
 signal shelf_toggle_requested
 signal desk_lectern_toggle_requested
+signal desk_page_mode_toggle_requested
 
 const COLOR_PANEL_BG: Color = Color(0.055, 0.044, 0.036, 0.84)
 const COLOR_HINT_BG: Color = Color(0.055, 0.044, 0.036, 0.74)
@@ -81,6 +82,7 @@ var _desk_favorite_button: Button = null
 var _desk_prev_button: Button = null
 var _desk_next_button: Button = null
 var _desk_lectern_button: Button = null
+var _desk_page_mode_button: Button = null
 var _desk_reader_2d_button: Button = null
 var _desk_close_book_button: Button = null
 
@@ -109,6 +111,8 @@ var _last_desk_position_text: String = ""
 var _interaction_hint_text: String = ""
 var _desk_book_favorite: bool = false
 var _desk_lectern_active: bool = false
+var _desk_page_mode_supported: bool = false
+var _desk_page_mode_is_image: bool = false
 var _zoom_magnification: float = 1.0
 
 var _style_pill_btn_normal: StyleBoxFlat = null
@@ -304,6 +308,7 @@ func refresh_localization() -> void:
 	if _desk_lectern_button != null:
 		_desk_lectern_button.text = Localization.t("hud.lectern_button")
 	set_desk_lectern_active(_desk_lectern_active)
+	set_desk_page_mode(_desk_page_mode_is_image, _desk_page_mode_supported)
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.text = Localization.t("hud.reader_2d_button")
 	if _desk_close_book_button != null:
@@ -420,6 +425,8 @@ func set_desk_book_mode(
 	_desk_next_button.disabled = turning or not can_next
 	if _desk_lectern_button != null:
 		_desk_lectern_button.disabled = not _controls_enabled
+	if _desk_page_mode_button != null:
+		_desk_page_mode_button.disabled = not _controls_enabled
 	_desk_reader_2d_button.disabled = not _controls_enabled
 	_desk_close_book_button.disabled = false
 	if _desk_favorite_button != null:
@@ -443,6 +450,45 @@ func set_desk_lectern_active(active: bool) -> void:
 
 func is_desk_lectern_active() -> bool:
 	return _desk_lectern_active
+
+
+func set_desk_page_mode(is_image: bool, supported: bool = true) -> void:
+	_ensure_ui_built()
+	_desk_page_mode_is_image = is_image
+	_desk_page_mode_supported = supported
+	if _desk_page_mode_button == null:
+		return
+	_desk_page_mode_button.visible = supported
+	if is_image:
+		_desk_page_mode_button.text = Localization.t("hud.desk_mode_image_button")
+		_desk_page_mode_button.tooltip_text = Localization.t("hud.desk_mode_to_text_tooltip")
+		_desk_page_mode_button.add_theme_color_override("font_color", COLOR_ACCENT)
+		_desk_page_mode_button.add_theme_stylebox_override("normal", _style_pill_btn_active)
+	else:
+		_desk_page_mode_button.text = Localization.t("hud.desk_mode_text_button")
+		_desk_page_mode_button.tooltip_text = Localization.t("hud.desk_mode_to_image_tooltip")
+		_desk_page_mode_button.add_theme_color_override("font_color", COLOR_TITLE)
+		_desk_page_mode_button.add_theme_stylebox_override("normal", _style_pill_btn_normal)
+
+
+func is_desk_page_mode_image() -> bool:
+	return _desk_page_mode_is_image
+
+
+func is_desk_page_mode_button_visible() -> bool:
+	return (
+		_gameplay_hud_visible
+		and _desk_book_banner != null
+		and _desk_book_banner.visible
+		and _desk_page_mode_button != null
+		and _desk_page_mode_button.visible
+	)
+
+
+func get_desk_page_mode_button_text() -> String:
+	if _desk_page_mode_button != null:
+		return _desk_page_mode_button.text
+	return ""
 
 
 func set_zoom_magnification(mag: float) -> void:
@@ -522,6 +568,8 @@ func set_controls_enabled(enabled: bool) -> void:
 		_desk_favorite_button.disabled = not enabled
 	if _desk_lectern_button != null:
 		_desk_lectern_button.disabled = not enabled
+	if _desk_page_mode_button != null:
+		_desk_page_mode_button.disabled = not enabled
 	if _desk_reader_2d_button != null:
 		_desk_reader_2d_button.disabled = not enabled
 	if _shelf_action_button != null:
@@ -831,6 +879,14 @@ func _build_ui() -> void:
 	desk_row.add_child(_desk_lectern_button)
 	set_desk_lectern_active(_desk_lectern_active)
 
+	_desk_page_mode_button = Button.new()
+	_desk_page_mode_button.name = "DeskPageModeButton"
+	_desk_page_mode_button.visible = false
+	_style_pill_button(_desk_page_mode_button)
+	_desk_page_mode_button.pressed.connect(_on_desk_page_mode_pressed)
+	desk_row.add_child(_desk_page_mode_button)
+	set_desk_page_mode(_desk_page_mode_is_image, _desk_page_mode_supported)
+
 	_desk_reader_2d_button = Button.new()
 	_desk_reader_2d_button.name = "DeskReader2DButton"
 	_desk_reader_2d_button.text = Localization.t("hud.reader_2d_button")
@@ -1074,6 +1130,10 @@ func _on_desk_next_pressed() -> void:
 
 func _on_desk_lectern_pressed() -> void:
 	desk_lectern_toggle_requested.emit()
+
+
+func _on_desk_page_mode_pressed() -> void:
+	desk_page_mode_toggle_requested.emit()
 
 
 func _on_desk_reader_2d_pressed() -> void:

@@ -133,6 +133,7 @@ var _snapshot: CatalogSnapshot = null
 var _current_item_index: int = -1
 var _current_texture: ImageTexture = null
 var _current_pdf_showing_image: bool = false
+var _prefer_image_mode: bool = false
 
 var _reading_theme: String = THEME_PAPER
 var _font_size_px: int = DEFAULT_FONT_SIZE
@@ -326,6 +327,21 @@ func get_armed_color() -> String:
 
 func get_current_item_index() -> int:
 	return _current_item_index
+
+
+func is_prefer_image_mode() -> bool:
+	return _prefer_image_mode
+
+
+func is_showing_pdf_image() -> bool:
+	return _current_pdf_showing_image
+
+
+func set_prefer_image_mode(enabled: bool) -> void:
+	_prefer_image_mode = enabled
+	var item: ShelfItem = _get_current_item()
+	if item != null and _is_pdf_page_item(item):
+		_render_item_media(item, _prefer_image_mode, true if _prefer_image_mode else false)
 
 
 func set_text_scroll_vertical(scroll_y: float) -> void:
@@ -524,6 +540,7 @@ func close_reader() -> void:
 	_projection = null
 	_current_item_index = -1
 	_current_pdf_showing_image = false
+	_prefer_image_mode = false
 	closed.emit()
 
 
@@ -718,7 +735,8 @@ func _select_item(index: int) -> void:
 	_next_button.disabled = index >= _projection.items.size() - 1
 
 	_reload_page_postits("", false)
-	_render_item_media(item, false, true)
+	var want_image: bool = _prefer_image_mode and _is_pdf_page_item(item)
+	_render_item_media(item, want_image, true)
 	if not is_inside_tree() or DisplayServer.get_name() == "headless":
 		_media_loader.preload_neighbors(_projection.items, index)
 	if index != previous_index:
@@ -775,6 +793,13 @@ func _load_and_show_media(
 			prefer_image,
 			allow_auto_image_fallback
 		)
+		if (
+			is_pdf_page
+			and prefer_image
+			and (load_result == null or not load_result.ok)
+			and (load_result == null or load_result.error_code != "FILE_NOT_FOUND")
+		):
+			load_result = _media_loader.load_item(item.source, item.locator, false, false)
 		_apply_loaded_media_result(item, load_result, is_pdf_page)
 		return
 
@@ -801,6 +826,7 @@ func _load_and_show_media(
 		"locator": item.locator,
 		"prefer_image": prefer_image,
 		"allow_auto_image_fallback": allow_auto_image_fallback,
+		"is_pdf_page": is_pdf_page,
 		"item": item,
 		"done": false,
 		"result": null,
@@ -832,12 +858,23 @@ func _media_load_worker_task(job: Dictionary) -> void:
 		return
 
 	var worker_loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var source_rec: SourceRecord = job.get("source", null) as SourceRecord
+	var job_locator: String = str(job.get("locator", ""))
+	var job_prefer_image: bool = bool(job.get("prefer_image", false))
+	var job_allow_fallback: bool = bool(job.get("allow_auto_image_fallback", true))
 	var res: MediaLoadResult = worker_loader.load_item(
-		job.get("source", null) as SourceRecord,
-		str(job.get("locator", "")),
-		bool(job.get("prefer_image", false)),
-		bool(job.get("allow_auto_image_fallback", true))
+		source_rec,
+		job_locator,
+		job_prefer_image,
+		job_allow_fallback
 	)
+	if (
+		bool(job.get("is_pdf_page", false))
+		and job_prefer_image
+		and (res == null or not res.ok)
+		and (res == null or res.error_code != "FILE_NOT_FOUND")
+	):
+		res = worker_loader.load_item(source_rec, job_locator, false, false)
 	worker_loader.clear_cache()
 
 	if _is_media_shutdown() or job_gen != _get_media_load_generation():
@@ -2533,6 +2570,8 @@ func _on_pdf_mode_toggled() -> void:
 	if item == null or not _is_pdf_page_item(item):
 		return
 	if _current_pdf_showing_image:
+		_prefer_image_mode = false
 		_render_item_media(item, false, false)
 	else:
+		_prefer_image_mode = true
 		_render_item_media(item, true, true)

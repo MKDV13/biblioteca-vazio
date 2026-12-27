@@ -102,6 +102,16 @@ const LECTERN_SLIDE_DURATION_SEC: float = 0.24
 const DESK_BOOK_FLAT_POS: Vector3 = Vector3(0.04, 0.82, 0.05)
 const DESK_BOOK_FLAT_YAW_DEG: float = -5.0
 
+const DESK_3D_MODE_TEXT: String = "text"
+const DESK_3D_MODE_IMAGE: String = "image"
+const DESK_MODE_SWITCH_POS_XZ: Vector2 = Vector2(0.44, -0.28)
+const DESK_MODE_SWITCH_YAW_DEG: float = -12.0
+const DESK_MODE_SWITCH_TEXT_TILT_RAD: float = deg_to_rad(28.0)
+const DESK_MODE_SWITCH_IMAGE_TILT_RAD: float = deg_to_rad(-28.0)
+const DESK_MODE_SWITCH_ANIM_SEC: float = 0.14
+const LIVE_PAGE_IMAGE_TEX_WIDTH: int = 512
+const LIVE_PAGE_IMAGE_TEX_HEIGHT: int = 680
+
 const POSTIT_PAD_DRAG_HOLD_SEC: float = 0.18
 const POSTIT_PAD_DRAG_THRESHOLD_PX: float = 6.0
 const POSTIT_PAD_DRAG_LIFT_Y: float = 0.016
@@ -256,6 +266,7 @@ var _hovered_book_index: int = -1
 var _hovered_desk: bool = false
 var _hovered_lamp: bool = false
 var _hovered_lectern: bool = false
+var _hovered_mode_switch: bool = false
 var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
 var _postit_pad_shadows: Dictionary = {}
@@ -306,6 +317,12 @@ var _desk_book_rig: DeskBookRig = null
 var _desk_lectern_root: Node3D = null
 var _lectern_pulled: bool = false
 var _lectern_tween: Tween = null
+var _desk_3d_page_mode: String = DESK_3D_MODE_TEXT
+var _desk_mode_switch_root: Node3D = null
+var _desk_mode_switch_body: StaticBody3D = null
+var _desk_mode_switch_lever_pivot: Node3D = null
+var _desk_mode_switch_lever_mesh: MeshInstance3D = null
+var _desk_mode_switch_tween: Tween = null
 var _recent_books_stack: DeskRecentBooksStack = null
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
@@ -621,6 +638,7 @@ func _exit_tree() -> void:
 	_clear_active_watcher()
 	_reset_psychological_transients()
 	_kill_lectern_tween()
+	_kill_mode_switch_tween()
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
 	_async_import_active = false
@@ -2562,6 +2580,62 @@ func _build_desk_and_warm_light() -> void:
 	)
 	desk_root.add_child(_desk_lectern_root)
 
+	_desk_mode_switch_root = Node3D.new()
+	_desk_mode_switch_root.name = "DeskModeSwitch"
+	_desk_mode_switch_root.position = Vector3(DESK_MODE_SWITCH_POS_XZ.x, DESK_SURFACE_Y, DESK_MODE_SWITCH_POS_XZ.y)
+	_desk_mode_switch_root.rotation = Vector3(0.0, deg_to_rad(DESK_MODE_SWITCH_YAW_DEG), 0.0)
+	var switch_meshes: Dictionary = ProceduralMeshBakery.build_desk_mode_switch_mesh()
+
+	var switch_wood: MeshInstance3D = MeshInstance3D.new()
+	switch_wood.name = "SwitchBaseWoodMesh"
+	switch_wood.mesh = switch_meshes.get("base_wood_mesh", null) as ArrayMesh
+	switch_wood.material_override = _desk_top_material
+	switch_wood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_desk_mode_switch_root.add_child(switch_wood)
+
+	var switch_brass: MeshInstance3D = MeshInstance3D.new()
+	switch_brass.name = "SwitchBaseBrassMesh"
+	switch_brass.mesh = switch_meshes.get("base_brass_mesh", null) as ArrayMesh
+	switch_brass.material_override = lamp_metal_mat
+	switch_brass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_desk_mode_switch_root.add_child(switch_brass)
+
+	_desk_mode_switch_lever_pivot = Node3D.new()
+	_desk_mode_switch_lever_pivot.name = "SwitchLeverPivot"
+	_desk_mode_switch_lever_pivot.position = switch_meshes.get("lever_pivot_local", Vector3(0.0, 0.024, 0.0)) as Vector3
+	_desk_mode_switch_lever_pivot.rotation = Vector3(0.0, 0.0, DESK_MODE_SWITCH_TEXT_TILT_RAD)
+	_desk_mode_switch_root.add_child(_desk_mode_switch_lever_pivot)
+
+	_desk_mode_switch_lever_mesh = MeshInstance3D.new()
+	_desk_mode_switch_lever_mesh.name = "SwitchLeverMesh"
+	_desk_mode_switch_lever_mesh.mesh = switch_meshes.get("lever_mesh", null) as ArrayMesh
+	_desk_mode_switch_lever_mesh.material_override = lamp_metal_mat
+	_desk_mode_switch_lever_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_desk_mode_switch_lever_pivot.add_child(_desk_mode_switch_lever_mesh)
+
+	_desk_mode_switch_body = StaticBody3D.new()
+	_desk_mode_switch_body.name = "DeskModeSwitchBody"
+	_desk_mode_switch_body.collision_layer = COLLISION_LAYER_DESK
+	_desk_mode_switch_body.collision_mask = 0
+	var switch_collider: CollisionShape3D = CollisionShape3D.new()
+	switch_collider.name = "DeskModeSwitchCollider"
+	var switch_shape: BoxShape3D = BoxShape3D.new()
+	switch_shape.size = Vector3(0.11, 0.08, 0.08)
+	switch_collider.shape = switch_shape
+	switch_collider.position = Vector3(0.0, 0.04, 0.0)
+	_desk_mode_switch_body.add_child(switch_collider)
+	_desk_mode_switch_root.add_child(_desk_mode_switch_body)
+
+	_add_contact_shadow(
+		_desk_mode_switch_root,
+		"DeskModeSwitchContactShadow",
+		Vector3(0.0, 0.0015, 0.0),
+		Vector2(0.125, 0.092),
+		"rounded_rect",
+		0.45
+	)
+	desk_root.add_child(_desk_mode_switch_root)
+
 	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
 	lamp_metal_node.name = "LampMetalMesh"
 	lamp_metal_node.mesh = ProceduralMeshBakery.build_lamp_metal_mesh(
@@ -2920,8 +2994,10 @@ func _build_hud() -> void:
 	_hud.desk_favorite_toggle_requested.connect(_on_desk_favorite_toggle_requested)
 	_hud.shelf_toggle_requested.connect(_on_shelf_toggle_requested)
 	_hud.desk_lectern_toggle_requested.connect(toggle_lectern)
+	_hud.desk_page_mode_toggle_requested.connect(toggle_desk_3d_page_mode)
 	_hud.set_shelves_raised(false)
 	_hud.set_desk_lectern_active(_lectern_pulled)
+	_hud.set_desk_page_mode(is_desk_3d_image_mode(), false)
 	_hud.set_zoom_magnification(1.0)
 	_hud.set_events_enabled(_scheduler.is_enabled())
 	_hud.set_audio_muted(_audio_player != null and _audio_player.is_muted())
@@ -4981,6 +5057,10 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 		collect_active_apocryphal_drop()
 		return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
+		toggle_desk_3d_page_mode()
+		return
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
 		toggle_lectern()
 		return
@@ -5429,6 +5509,7 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			can_next,
 			turning
 		)
+		_hud.set_desk_page_mode(is_desk_3d_image_mode(), is_current_desk_book_image_capable())
 		_hud.set_desk_book_favorite(_reading_state != null and _reading_state.is_favorite(_book_anim_state.source_id))
 		_hud.set_status(
 			_origin_label,
@@ -5924,6 +6005,137 @@ func toggle_lectern() -> void:
 	set_lectern_pulled(not _lectern_pulled, true, true)
 
 
+func get_desk_3d_page_mode() -> String:
+	return _desk_3d_page_mode
+
+
+func is_desk_3d_image_mode() -> bool:
+	return _desk_3d_page_mode == DESK_3D_MODE_IMAGE
+
+
+func get_desk_mode_switch_lever_angle_rad() -> float:
+	if _desk_mode_switch_lever_pivot != null and is_instance_valid(_desk_mode_switch_lever_pivot):
+		return _desk_mode_switch_lever_pivot.rotation.z
+	return DESK_MODE_SWITCH_IMAGE_TILT_RAD if is_desk_3d_image_mode() else DESK_MODE_SWITCH_TEXT_TILT_RAD
+
+
+func _is_pdf_page_item(item: ShelfItem) -> bool:
+	if item == null or item.source == null:
+		return false
+	var clean_loc: String = item.locator.strip_edges()
+	var ext: String = item.source.path.strip_edges().get_extension().to_lower()
+	if ext == "pdf" and clean_loc.begins_with("page:"):
+		return true
+	if clean_loc.begins_with("file:"):
+		var hash_idx: int = clean_loc.rfind("#page=")
+		if hash_idx > 5:
+			var rel_path: String = clean_loc.substr(5, hash_idx - 5).strip_edges()
+			return rel_path.get_extension().to_lower() == "pdf"
+	return false
+
+
+func is_current_desk_book_image_capable() -> bool:
+	if not _active_apocryphal_book_id.is_empty():
+		return false
+	if _carried_projection == null or _carried_projection.items.is_empty():
+		return false
+	for item: ShelfItem in _carried_projection.items:
+		if _is_pdf_page_item(item):
+			return true
+	return false
+
+
+func _get_mode_switch_audio_world_pos() -> Vector3:
+	if _desk_mode_switch_root != null and _desk_mode_switch_root.is_inside_tree():
+		return _desk_mode_switch_root.global_position
+	return Vector3(DESK_MODE_SWITCH_POS_XZ.x, DESK_SURFACE_Y + 0.03, DESK_MODE_SWITCH_POS_XZ.y)
+
+
+func _kill_mode_switch_tween() -> void:
+	if _desk_mode_switch_tween != null and _desk_mode_switch_tween.is_valid():
+		_desk_mode_switch_tween.kill()
+	_desk_mode_switch_tween = null
+
+
+func _update_mode_switch_lever_visual(animated: bool) -> void:
+	if _desk_mode_switch_lever_pivot == null or not is_instance_valid(_desk_mode_switch_lever_pivot):
+		return
+	_kill_mode_switch_tween()
+	var target_z: float = DESK_MODE_SWITCH_IMAGE_TILT_RAD if is_desk_3d_image_mode() else DESK_MODE_SWITCH_TEXT_TILT_RAD
+	if not animated or not is_inside_tree() or DisplayServer.get_name() == "headless":
+		_desk_mode_switch_lever_pivot.rotation.z = target_z
+		return
+	var tween: Tween = create_tween()
+	_desk_mode_switch_tween = tween
+	tween.set_trans(Tween.TRANS_CUBIC)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(_desk_mode_switch_lever_pivot, "rotation:z", target_z, DESK_MODE_SWITCH_ANIM_SEC)
+
+
+func set_desk_3d_page_mode(mode: String, animated: bool = true, play_sound: bool = true) -> void:
+	var clean_mode: String = mode.strip_edges().to_lower()
+	var target_mode: String = DESK_3D_MODE_IMAGE if clean_mode == DESK_3D_MODE_IMAGE else DESK_3D_MODE_TEXT
+
+	if target_mode == DESK_3D_MODE_IMAGE and _book_anim_state.has_active_book() and not is_current_desk_book_image_capable():
+		_desk_3d_page_mode = DESK_3D_MODE_TEXT
+		_update_mode_switch_lever_visual(animated)
+		if play_sound and _audio_player != null:
+			_audio_player.play_lamp_switch_3d(_get_mode_switch_audio_world_pos(), false)
+		if _hud != null:
+			_hud.set_desk_page_mode(false, false)
+			_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.desk_mode_text_only"))
+		return
+
+	var changed: bool = (_desk_3d_page_mode != target_mode)
+	_desk_3d_page_mode = target_mode
+	_update_mode_switch_lever_visual(animated)
+	if play_sound and changed and _audio_player != null:
+		_audio_player.play_lamp_switch_3d(_get_mode_switch_audio_world_pos(), is_desk_3d_image_mode())
+	if _hud != null:
+		_hud.set_desk_page_mode(is_desk_3d_image_mode(), _book_anim_state.is_open_on_desk() and is_current_desk_book_image_capable())
+	if _can_apply_live_pages_to_desk() and _active_apocryphal_book_id.is_empty():
+		_invalidate_live_page_generation(false, false)
+		_refresh_desk_book_live_pages()
+
+
+func toggle_desk_3d_page_mode() -> void:
+	set_desk_3d_page_mode(DESK_3D_MODE_TEXT if is_desk_3d_image_mode() else DESK_3D_MODE_IMAGE, true, true)
+
+
+func _pick_mode_switch_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
+	if _desk_mode_switch_root == null or not is_instance_valid(_desk_mode_switch_root):
+		return false
+	var world_xf: Transform3D = (
+		_desk_mode_switch_root.global_transform
+		if _desk_mode_switch_root.is_inside_tree()
+		else _desk_mode_switch_root.transform
+	)
+	var inv_xf: Transform3D = world_xf.affine_inverse()
+	var local_origin: Vector3 = inv_xf * ray_origin
+	var local_dir_raw: Vector3 = inv_xf.basis * ray_dir
+	var local_len: float = local_dir_raw.length()
+	if local_len <= ShelfPicking.EPSILON:
+		return false
+	var local_dir: Vector3 = local_dir_raw / local_len
+	var local_max: float = RAYCAST_MAX_DISTANCE * local_len
+	return ShelfPicking.intersect_ray_aabb(
+		local_origin,
+		local_dir,
+		Vector3(-0.062, 0.0, -0.046),
+		Vector3(0.062, 0.075, 0.046),
+		local_max
+	) >= 0.0
+
+
+func _pick_mode_switch_at(screen_pos: Vector2) -> bool:
+	if _camera == null:
+		return false
+	return _pick_mode_switch_world(
+		_camera.project_ray_origin(screen_pos),
+		_camera.project_ray_normal(screen_pos)
+	)
+
+
 func _restore_desk_tactile_state() -> void:
 	if _reading_state == null:
 		return
@@ -6010,6 +6222,7 @@ func _pick_lectern_at(screen_pos: Vector2) -> bool:
 func _build_pad_keepout_zones(exclude_color: String) -> Dictionary:
 	var circles: Array[Dictionary] = [
 		{"center": LAMP_POS_XZ, "radius": 0.165},
+		{"center": DESK_MODE_SWITCH_POS_XZ, "radius": 0.075},
 	]
 	for key_var: Variant in _postit_pads.keys():
 		var other_color: String = str(key_var)
@@ -6556,6 +6769,14 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_hud.set_interaction_hint(Localization.t("status.hint_apocrypha_pickup"))
 		return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
+		if not _hovered_mode_switch:
+			_clear_hover_highlight(false)
+			_hovered_mode_switch = true
+		if _hud != null:
+			_hud.set_interaction_hint(Localization.t("status.hint_mode_switch_text" if is_desk_3d_image_mode() else "status.hint_mode_switch_image"))
+		return
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
 		if not _hovered_lectern:
 			_clear_hover_highlight(false)
@@ -6649,6 +6870,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 
 	_hovered_lamp = false
 	_hovered_lectern = false
+	_hovered_mode_switch = false
 	_hovered_apocrypha_drop = false
 
 	if not _hovered_postit_color.is_empty():
@@ -7063,13 +7285,15 @@ func _clear_live_page_cache() -> void:
 	_clear_live_page_media_cache()
 
 
-func _make_live_page_media_key(item: ShelfItem) -> String:
+func _make_live_page_media_key(item: ShelfItem, prefer_image: bool = false) -> String:
 	if item == null or item.source == null:
 		return ""
-	return "%s|%s|%s" % [
+	var suffix: String = ":img" if prefer_image else ":txt"
+	return "%s|%s|%s%s" % [
 		item.source.id,
 		item.source.path.strip_edges(),
 		item.locator.strip_edges(),
+		suffix,
 	]
 
 
@@ -7121,44 +7345,48 @@ func _item_requires_sidecar(item: ShelfItem) -> bool:
 	return false
 
 
-func _lookup_cached_media_result(item: ShelfItem) -> MediaLoadResult:
+func _lookup_cached_media_result(item: ShelfItem, prefer_image: bool = false) -> MediaLoadResult:
 	if item == null or item.source == null:
 		return null
-	var base_key: String = _make_live_page_media_key(item)
 	if _media_loader != null:
-		var txt_key: String = base_key + ":txt"
-		var img_key: String = base_key + ":img"
-		var has_txt: bool = _media_loader._cache.has(txt_key)
-		var has_img: bool = _media_loader._cache.has(img_key)
-		if has_txt and has_img:
-			var txt_idx: int = _media_loader._cache_order.find(txt_key)
-			var img_idx: int = _media_loader._cache_order.find(img_key)
-			if img_idx > txt_idx:
-				return _media_loader._cache[img_key] as MediaLoadResult
-			return _media_loader._cache[txt_key] as MediaLoadResult
-		if has_txt:
-			return _media_loader._cache[txt_key] as MediaLoadResult
-		if has_img:
-			return _media_loader._cache[img_key] as MediaLoadResult
-		if _media_loader._cache.has(base_key):
-			return _media_loader._cache[base_key] as MediaLoadResult
-	if _live_page_media_cache.has(base_key):
-		var media_idx: int = _live_page_media_cache_order.find(base_key)
+		var reader_cached: MediaLoadResult = _media_loader.peek_cached(
+			item.source,
+			item.locator,
+			prefer_image,
+			true,
+			SidecarRunner.DEFAULT_RENDER_MAX_SIDE
+		)
+		if reader_cached != null:
+			return reader_cached
+		var live_cached: MediaLoadResult = _media_loader.peek_cached(
+			item.source,
+			item.locator,
+			prefer_image,
+			true,
+			LIVE_PAGE_MEDIA_MAX_SIDE
+		)
+		if live_cached != null:
+			return live_cached
+	var mode_key: String = _make_live_page_media_key(item, prefer_image)
+	if _live_page_media_cache.has(mode_key):
+		var media_idx: int = _live_page_media_cache_order.find(mode_key)
 		if media_idx != -1:
 			_live_page_media_cache_order.remove_at(media_idx)
-		_live_page_media_cache_order.append(base_key)
-		return _live_page_media_cache[base_key] as MediaLoadResult
+		_live_page_media_cache_order.append(mode_key)
+		return _live_page_media_cache[mode_key] as MediaLoadResult
 	return null
 
 
-func _make_live_page_keys(item: ShelfItem, item_index: int, side: String) -> Dictionary:
+func _make_live_page_keys(item: ShelfItem, item_index: int, side: String, prefer_image: bool = false) -> Dictionary:
 	var anchor_id: String = item.anchor.id if item.anchor != null else ""
-	var prefix: String = "page|%s|%d|%s|%s|%s" % [
+	var mode_tag: String = "img" if prefer_image else "txt"
+	var prefix: String = "page|%s|%d|%s|%s|%s|%s" % [
 		item.source_id,
 		item_index,
 		anchor_id,
 		item.locator,
 		side,
+		mode_tag,
 	]
 	return {
 		"full_key": prefix + "|full",
@@ -7215,12 +7443,13 @@ func _enqueue_live_page_item_job(
 	if item == null or _material_factory == null or _is_live_page_shutdown():
 		return
 
-	var keys: Dictionary = _make_live_page_keys(item, item_index, side)
+	var want_pdf_image: bool = is_desk_3d_image_mode() and _is_pdf_page_item(item)
+	var keys: Dictionary = _make_live_page_keys(item, item_index, side, want_pdf_image)
 	var full_key: String = str(keys["full_key"])
 	var meta_key: String = str(keys["meta_key"])
 	var current_gen: int = _get_live_page_generation()
 
-	var cached_media: MediaLoadResult = _lookup_cached_media_result(item)
+	var cached_media: MediaLoadResult = _lookup_cached_media_result(item, want_pdf_image)
 	var skipped_sidecar: bool = (
 		cached_media == null
 		and not allow_sidecar_load
@@ -7254,7 +7483,8 @@ func _enqueue_live_page_item_job(
 		"cache_key": target_key,
 		"generation": current_gen,
 		"high_priority": high_priority,
-		"media_key": _make_live_page_media_key(item),
+		"prefer_image": want_pdf_image,
+		"media_key": _make_live_page_media_key(item, want_pdf_image),
 		"page_title": page_title,
 		"page_label": page_label,
 		"side": side,
@@ -7455,6 +7685,7 @@ func _live_page_worker_task(job: Dictionary) -> void:
 		var media_image: Image = null
 		var media_error: String = ""
 
+		var prefer_image: bool = bool(job.get("prefer_image", false))
 		if bool(job.get("has_prefetched_media", false)):
 			media_ok = bool(job.get("prefetched_ok", false))
 			media_kind = str(job.get("prefetched_kind", ""))
@@ -7480,10 +7711,18 @@ func _live_page_worker_task(job: Dictionary) -> void:
 			var res: MediaLoadResult = worker_loader.load_item(
 				worker_source,
 				locator,
-				false,
+				prefer_image,
 				true,
 				LIVE_PAGE_MEDIA_MAX_SIDE
 			)
+			if prefer_image and (res == null or not res.ok):
+				res = worker_loader.load_item(
+					worker_source,
+					locator,
+					false,
+					false,
+					LIVE_PAGE_MEDIA_MAX_SIDE
+				)
 			if res != null:
 				media_ok = res.ok
 				media_kind = res.kind
@@ -7497,14 +7736,15 @@ func _live_page_worker_task(job: Dictionary) -> void:
 			return
 
 		if media_ok and media_kind == "image" and media_image != null and not media_image.is_empty():
+			var composed_title: String = "" if prefer_image else page_title
 			composed = ProceduralPageComposer.compose_image_page(
 				media_image,
-				page_title,
+				composed_title,
 				page_label,
 				side,
 				base_paper,
-				LIVE_PAGE_TEX_WIDTH,
-				LIVE_PAGE_TEX_HEIGHT
+				LIVE_PAGE_IMAGE_TEX_WIDTH,
+				LIVE_PAGE_IMAGE_TEX_HEIGHT
 			)
 		elif media_ok and media_kind == "text":
 			var body_slice: String = media_text
@@ -7679,14 +7919,16 @@ func _schedule_speculative_next_spread(current_idx: int) -> void:
 
 	if next_left_idx >= 0 and next_left_idx < total_pages:
 		var next_left_item: ShelfItem = _carried_projection.items[next_left_idx]
-		if not (_item_requires_sidecar(next_left_item) and _lookup_cached_media_result(next_left_item) == null):
+		var next_left_img: bool = is_desk_3d_image_mode() and _is_pdf_page_item(next_left_item)
+		if not (_item_requires_sidecar(next_left_item) and _lookup_cached_media_result(next_left_item, next_left_img) == null):
 			_enqueue_live_page_item_job(next_left_item, next_left_idx, total_pages, "left", false, false)
 
 	if bool(next_spread["is_endleaf"]):
 		_enqueue_endleaf_job(book_title, total_pages, source_id, false)
 	elif next_right_idx >= 0 and next_right_idx < total_pages:
 		var next_right_item: ShelfItem = _carried_projection.items[next_right_idx]
-		if not (_item_requires_sidecar(next_right_item) and _lookup_cached_media_result(next_right_item) == null):
+		var next_right_img: bool = is_desk_3d_image_mode() and _is_pdf_page_item(next_right_item)
+		if not (_item_requires_sidecar(next_right_item) and _lookup_cached_media_result(next_right_item, next_right_img) == null):
 			_enqueue_live_page_item_job(next_right_item, next_right_idx, total_pages, "right", false, false)
 
 
@@ -7731,7 +7973,8 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 			_enqueue_endleaf_job(book_title, total_pages, source_id, true)
 	elif right_idx >= 0 and right_idx < total_pages:
 		var right_item: ShelfItem = _carried_projection.items[right_idx]
-		var right_keys: Dictionary = _make_live_page_keys(right_item, right_idx, "right")
+		var right_want_image: bool = is_desk_3d_image_mode() and _is_pdf_page_item(right_item)
+		var right_keys: Dictionary = _make_live_page_keys(right_item, right_idx, "right", right_want_image)
 		var right_full_key: String = str(right_keys["full_key"])
 		var right_meta_key: String = str(right_keys["meta_key"])
 		right_mat = _get_cached_live_page_material(right_full_key)
@@ -7760,7 +8003,8 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 			_enqueue_flyleaf_job(book_title, subtitle, total_pages, source_id, true)
 	elif left_idx >= 0 and left_idx < total_pages:
 		var left_item: ShelfItem = _carried_projection.items[left_idx]
-		var left_keys: Dictionary = _make_live_page_keys(left_item, left_idx, "left")
+		var left_want_image: bool = is_desk_3d_image_mode() and _is_pdf_page_item(left_item)
+		var left_keys: Dictionary = _make_live_page_keys(left_item, left_idx, "left", left_want_image)
 		var left_full_key: String = str(left_keys["full_key"])
 		var left_meta_key: String = str(left_keys["meta_key"])
 		left_mat = _get_cached_live_page_material(left_full_key)
@@ -7772,7 +8016,7 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 			if left_meta_mat != null:
 				left_mat = left_meta_mat
 				left_applied_key = left_meta_key
-				if _item_requires_sidecar(left_item) and _lookup_cached_media_result(left_item) == null:
+				if _item_requires_sidecar(left_item) and _lookup_cached_media_result(left_item, left_want_image) == null:
 					left_ready = true
 			if not left_ready and enqueue_missing:
 				_enqueue_live_page_item_job(left_item, left_idx, total_pages, "left", true, true)

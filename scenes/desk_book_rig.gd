@@ -427,6 +427,15 @@ func _configure_reading_page_material(mat: StandardMaterial3D) -> void:
 	mat.roughness = maxf(mat.roughness, ProceduralMaterialFactory.LIVE_PAGE_ROUGHNESS)
 	mat.metallic = 0.0
 	mat.metallic_specular = ProceduralMaterialFactory.LIVE_PAGE_METALLIC_SPECULAR
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+
+func get_left_live_page_material() -> StandardMaterial3D:
+	return _left_live_page_material
+
+
+func get_right_live_page_material() -> StandardMaterial3D:
+	return _right_live_page_material
 
 
 func _apply_page_lamp_bounce_to_material(mat: StandardMaterial3D) -> void:

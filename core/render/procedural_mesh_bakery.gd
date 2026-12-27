@@ -2038,6 +2038,114 @@ static func build_desk_lectern_mesh(
 	}
 
 
+static func build_desk_mode_switch_mesh(
+	base_width: float = 0.095,
+	base_depth: float = 0.064,
+	base_height: float = 0.018,
+	lever_height: float = 0.042
+) -> Dictionary:
+	var safe_w: float = maxf(base_width, 0.06)
+	var safe_d: float = maxf(base_depth, 0.04)
+	var safe_bh: float = maxf(base_height, 0.012)
+	var safe_lh: float = maxf(lever_height, 0.024)
+	var plate_h: float = 0.004
+	var plate_w: float = safe_w * 0.78
+	var plate_d: float = safe_d * 0.72
+	var segs: int = 10
+
+	# 1. Base pequena chanfrada de madeira (y = 0.0 .. safe_bh)
+	var st_wood: SurfaceTool = SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wood.set_smooth_group(-1)
+	var base_ao: Dictionary = {
+		"top": 0.92,
+		"bottom": 0.42,
+		"left": 0.84,
+		"right": 0.84,
+		"front": 0.88,
+		"back": 0.76,
+		"bevel_top": 0.90,
+		"bevel_bottom": 0.48,
+	}
+	_add_beveled_box(
+		st_wood,
+		Vector3(0.0, safe_bh * 0.5, 0.0),
+		Vector3(safe_w, safe_bh, safe_d),
+		0.0028,
+		0,
+		base_ao,
+		Vector2(0.07, 0.13)
+	)
+	var base_wood_mesh: ArrayMesh = _finalize_surface(st_wood)
+	base_wood_mesh.surface_set_name(0, "switch_base_wood")
+
+	# 2. Plaquinha de latão + colarinho central + 2 pinos indicadores laterais (Texto / Imagem)
+	var st_brass: SurfaceTool = SurfaceTool.new()
+	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_brass.set_smooth_group(-1)
+	var plate_ao: Dictionary = {
+		"top": 0.98,
+		"bottom": 0.62,
+		"left": 0.88,
+		"right": 0.88,
+		"front": 0.92,
+		"back": 0.84,
+		"bevel_top": 0.95,
+		"bevel_bottom": 0.65,
+	}
+	_add_beveled_box(
+		st_brass,
+		Vector3(0.0, safe_bh + plate_h * 0.5, 0.0),
+		Vector3(plate_w, plate_h, plate_d),
+		0.0012,
+		0,
+		plate_ao,
+		Vector2(0.0, 0.0)
+	)
+
+	var collar_y0: float = safe_bh + plate_h
+	var collar_y1: float = collar_y0 + 0.007
+	_add_lathe_strip(st_brass, 0.011, collar_y0, 0.84, 0.10, 0.0085, collar_y1, 0.96, 0.35, segs, 1.0, 1)
+	_add_lathe_cap(st_brass, 0.0085, collar_y1, segs, true, 0.94, 0.40)
+
+	# 2 pinos marcadores laterais (esquerda = Texto, direita = Imagem)
+	for side_sign: float in [-1.0, 1.0]:
+		var px: float = side_sign * plate_w * 0.36
+		_add_simple_box(
+			st_brass,
+			Vector3(px, collar_y0 + 0.0022, 0.0),
+			Vector3(0.0045, 0.0044, 0.010),
+			1,
+			0.78,
+			0.96,
+			Vector2(0.19 + side_sign * 0.05, 0.27)
+		)
+
+	var base_brass_mesh: ArrayMesh = _finalize_surface(st_brass)
+	base_brass_mesh.surface_set_name(0, "switch_base_brass")
+
+	# 3. Alavanca basculante centrada no pivô (0, 0, 0), crescendo em +Y (0 .. safe_lh)
+	var st_lever: SurfaceTool = SurfaceTool.new()
+	st_lever.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_lever.set_smooth_group(-1)
+	var stem_top_y: float = safe_lh * 0.72
+	var knob_mid_y: float = safe_lh * 0.86
+	_add_lathe_cap(st_lever, 0.0042, 0.0, segs, false, 0.70, 0.0)
+	_add_lathe_strip(st_lever, 0.0042, 0.0, 0.76, 0.0, 0.0032, stem_top_y, 0.92, 0.65, segs, 1.0, 1)
+	_add_lathe_strip(st_lever, 0.0032, stem_top_y, 0.90, 0.65, 0.0076, knob_mid_y, 0.98, 0.84, segs, 1.0, 2)
+	_add_lathe_strip(st_lever, 0.0076, knob_mid_y, 0.98, 0.84, 0.0046, safe_lh, 0.96, 0.96, segs, 1.0, 2)
+	_add_lathe_cap(st_lever, 0.0046, safe_lh, segs, true, 0.98, 1.0)
+	var lever_mesh: ArrayMesh = _finalize_surface(st_lever)
+	lever_mesh.surface_set_name(0, "switch_lever")
+
+	return {
+		"base_wood_mesh": base_wood_mesh,
+		"base_brass_mesh": base_brass_mesh,
+		"lever_mesh": lever_mesh,
+		"lever_pivot_local": Vector3(0.0, collar_y0 + 0.002, 0.0),
+	}
+
+
 static func build_taygeta_pillar_mesh(
 	radius: float = 0.24,
 	height: float = 12.0

@@ -5,6 +5,9 @@ const DEFAULT_PAGE_WIDTH: int = 288
 const DEFAULT_PAGE_HEIGHT: int = 384
 const MIN_PAGE_DIM: int = 128
 const MAX_PAGE_DIM: int = 512
+const MAX_IMAGE_PAGE_DIM: int = 768
+const DEFAULT_PDF_IMAGE_PAGE_WIDTH: int = 512
+const DEFAULT_PDF_IMAGE_PAGE_HEIGHT: int = 680
 const DEFAULT_PAPER_SEED: int = 404
 
 const GLYPH_W: int = 5
@@ -19,11 +22,11 @@ const PAPER_WARM_R: float = 0.75
 const PAPER_WARM_G: float = 0.68
 const PAPER_WARM_B: float = 0.56
 
-const INK_BODY_COLOR: Color = Color(0.16, 0.12, 0.09, 1.0)
-const INK_HEADING_COLOR: Color = Color(0.12, 0.09, 0.06, 1.0)
-const INK_MUTED_COLOR: Color = Color(0.32, 0.25, 0.19, 1.0)
-const INK_RULE_COLOR: Color = Color(0.42, 0.34, 0.25, 1.0)
-const IMAGE_INK_STRENGTH: float = 0.90
+const INK_BODY_COLOR: Color = Color(0.08, 0.06, 0.045, 1.0)
+const INK_HEADING_COLOR: Color = Color(0.05, 0.035, 0.025, 1.0)
+const INK_MUTED_COLOR: Color = Color(0.22, 0.17, 0.12, 1.0)
+const INK_RULE_COLOR: Color = Color(0.34, 0.27, 0.19, 1.0)
+const IMAGE_INK_STRENGTH: float = 0.94
 const INV_255: float = 1.0 / 255.0
 
 const GLYPH_5X7: Dictionary = {
@@ -132,7 +135,7 @@ class _PageCanvas extends RefCounted:
 		if x < 0 or x >= width or y < 0 or y >= height:
 			return
 		var h: int = ((x * 73856093) ^ (y * 19349663)) & 31
-		var eff_a: float = clampf(alpha * (0.90 + float(h) * (0.10 / 31.0)), 0.0, 1.0)
+		var eff_a: float = clampf(alpha * (0.95 + float(h) * (0.05 / 31.0)), 0.0, 1.0)
 		if eff_a <= 0.0:
 			return
 		var inv_a: float = 1.0 - eff_a
@@ -247,6 +250,10 @@ static func clamp_page_dim(dim: int) -> int:
 	return clampi(dim, MIN_PAGE_DIM, MAX_PAGE_DIM)
 
 
+static func clamp_image_page_dim(dim: int) -> int:
+	return clampi(dim, MIN_PAGE_DIM, MAX_IMAGE_PAGE_DIM)
+
+
 static func normalize_text_for_bitmap(text: String) -> String:
 	if text.is_empty():
 		return ""
@@ -320,6 +327,21 @@ static func build_paper_base_image(
 	return Image.create_from_data(safe_w, safe_h, false, Image.FORMAT_RGBA8, bytes)
 
 
+static func compose_pdf_image_page(
+	source_image: Image,
+	page_number: int,
+	total_pages: int,
+	side: String = "right",
+	base_paper: Image = null,
+	width: int = DEFAULT_PDF_IMAGE_PAGE_WIDTH,
+	height: int = DEFAULT_PDF_IMAGE_PAGE_HEIGHT
+) -> Image:
+	var page_label: String = ""
+	if page_number > 0 and total_pages > 0:
+		page_label = "%d / %d" % [maxi(page_number, 1), maxi(total_pages, 1)]
+	return compose_image_page(source_image, "", page_label, side, base_paper, width, height)
+
+
 static func compose_image_page(
 	source_image: Image,
 	title: String = "",
@@ -329,11 +351,11 @@ static func compose_image_page(
 	width: int = DEFAULT_PAGE_WIDTH,
 	height: int = DEFAULT_PAGE_HEIGHT
 ) -> Image:
-	var safe_w: int = clamp_page_dim(width)
-	var safe_h: int = clamp_page_dim(height)
+	var safe_w: int = clamp_image_page_dim(width)
+	var safe_h: int = clamp_image_page_dim(height)
 
 	if source_image == null or source_image.is_empty() or source_image.get_width() <= 0 or source_image.get_height() <= 0:
-		return compose_text_page(title, "", page_label, side, PackedStringArray(), base_paper, safe_w, safe_h)
+		return compose_text_page(title, "", page_label, side, PackedStringArray(), base_paper, clamp_page_dim(safe_w), clamp_page_dim(safe_h))
 
 	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h)
 	var layout: Dictionary = _compute_layout(safe_w, safe_h, side)
@@ -381,7 +403,7 @@ static func compose_image_page(
 	var dst_w: int = clampi(int(round(float(src_w) * scale_fit)), 1, content_w)
 	var dst_h: int = clampi(int(round(float(src_h) * scale_fit)), 1, area_h)
 	if src_w != dst_w or src_h != dst_h:
-		src_copy.resize(dst_w, dst_h, Image.INTERPOLATE_BILINEAR)
+		src_copy.resize(dst_w, dst_h, Image.INTERPOLATE_LANCZOS)
 
 	var dst_x0: int = content_x + ((content_w - dst_w) >> 1)
 	var dst_y0: int = area_y + ((area_h - dst_h) >> 1)
@@ -450,7 +472,7 @@ static func compose_text_page(
 	var clean_title: String = normalize_text_for_bitmap(title.strip_edges())
 	if not clean_title.is_empty():
 		var trunc_title: String = _truncate_text(clean_title, max_chars)
-		canvas.draw_text(trunc_title, content_x, header_y, INK_HEADING_COLOR, 1, 0.92, content_x_end, true)
+		canvas.draw_text(trunc_title, content_x, header_y, INK_HEADING_COLOR, 1, 0.98, content_x_end, true)
 	canvas.draw_hline(content_x, content_x_end - 1, header_rule_y, INK_RULE_COLOR, 0.62)
 
 	var clean_tags: PackedStringArray = _normalize_tags(tags)
@@ -506,7 +528,7 @@ static func compose_text_page(
 				for h_line: String in h_lines:
 					if cursor_y + GLYPH_H > body_bottom:
 						break
-					canvas.draw_text(h_line, content_x, cursor_y, INK_HEADING_COLOR, 1, 0.94, content_x_end, true)
+					canvas.draw_text(h_line, content_x, cursor_y, INK_HEADING_COLOR, 1, 0.98, content_x_end, true)
 					cursor_y += LINE_STEP_Y
 				if cursor_y <= body_bottom:
 					canvas.draw_hline(content_x, content_x_end - 1, cursor_y - 2, INK_RULE_COLOR, 0.42)
@@ -516,11 +538,11 @@ static func compose_text_page(
 				var b_lines: PackedStringArray = _wrap_text_lines(item_text, bullet_max_chars)
 				if b_lines.is_empty():
 					continue
-				canvas.draw_filled_rect(content_x + 2, cursor_y + 2, content_x + 3, cursor_y + 3, INK_HEADING_COLOR, 0.88)
+				canvas.draw_filled_rect(content_x + 2, cursor_y + 2, content_x + 3, cursor_y + 3, INK_HEADING_COLOR, 0.94)
 				for b_line: String in b_lines:
 					if cursor_y + GLYPH_H > body_bottom:
 						break
-					canvas.draw_text(b_line, content_x + bullet_indent, cursor_y, INK_BODY_COLOR, 1, 0.90, content_x_end, false)
+					canvas.draw_text(b_line, content_x + bullet_indent, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
 					cursor_y += LINE_STEP_Y
 			else:
 				var para_text: String = normalize_text_for_bitmap(trimmed)
@@ -528,7 +550,7 @@ static func compose_text_page(
 				for p_line: String in p_lines:
 					if cursor_y + GLYPH_H > body_bottom:
 						break
-					canvas.draw_text(p_line, content_x, cursor_y, INK_BODY_COLOR, 1, 0.90, content_x_end, false)
+					canvas.draw_text(p_line, content_x, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
 					cursor_y += LINE_STEP_Y
 
 	if not tags_drawn_in_empty_state and not clean_tags.is_empty() and (cursor_y + GLYPH_H + 8 <= body_bottom):
@@ -660,7 +682,7 @@ static func _compute_layout(width: int, height: int, side: String) -> Dictionary
 static func _create_canvas_from_paper(base_paper: Image, safe_w: int, safe_h: int) -> _PageCanvas:
 	var paper_img: Image = null
 	if base_paper == null or base_paper.is_empty():
-		paper_img = build_paper_base_image(safe_w, safe_h)
+		paper_img = build_paper_base_image(mini(safe_w, MAX_PAGE_DIM), mini(safe_h, MAX_PAGE_DIM))
 	else:
 		paper_img = base_paper.duplicate() as Image
 		if paper_img.is_compressed():
