@@ -259,10 +259,10 @@ func test_apocrypha_catalog_data_driven_integrity() -> bool:
 
 	var has_menger_diag: bool = false
 	for page_var: Variant in (menger_gate.get("pages", []) as Array):
-		if str((page_var as Dictionary).get("diagram", "")) == "menger_section":
+		if str((page_var as Dictionary).get("diagram", "")) == "vanishing_corridor":
 			has_menger_diag = true
 	if not has_menger_diag:
-		printerr("  apoc_event_menger_gate deveria conter página com diagrama 'menger_section'.")
+		printerr("  apoc_event_menger_gate deveria conter página com diagrama 'vanishing_corridor'.")
 		return false
 
 	return true

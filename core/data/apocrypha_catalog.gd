@@ -432,7 +432,7 @@ static func _ensure_catalog() -> void:
 				"II. INDICE DESLOCADO",
 				"Ao recontar os blocos em sentido horário, o último módulo ocupa posição já registrada no início da volta.\n\nRecomenda-se registrar apenas o identificador de série e ignorar o número absoluto da baia.",
 				"Desvio observado: +1 módulo",
-				"grid_mark"
+				"ring_metric_caliper"
 			),
 			_make_page(
 				"III. NOTA DE FECHAMENTO",
@@ -469,7 +469,7 @@ static func _ensure_catalog() -> void:
 				"II. CONVOCACAO LATERAL",
 				"Quando uma estante distante é solicitada, o deslocamento ocorre em eixo vertical e radial simultâneo. O módulo frontal cede lugar sem colisão física.\n\nA geometria do vazio absorve a troca sem alterar a iluminação da mesa.",
 				"Diagrama esquemático dos anéis",
-				"concentric_rings"
+				"concentric_galleries"
 			),
 			_make_page(
 				"III. OBSERVACAO",
@@ -506,7 +506,7 @@ static func _ensure_catalog() -> void:
 				"II. COMPORTAMENTO DO INDICE",
 				"O volume excedente nunca aparece no mesmo slot duas vezes consecutivas. Sua encadernação acompanha o padrão escuro da sala.\n\nA reconciliação automática o exclui do catálogo principal ao amanhecer da sessão.",
 				"Status: inconsistência recorrente",
-				""
+				"phantom_spine_count"
 			),
 			_make_page(
 				"III. REGISTRO DE ENCERRAMENTO",
@@ -544,7 +544,7 @@ static func _ensure_catalog() -> void:
 				"II. SECAO RECURSIVA",
 				"Em cada iteração n, o volume tende a (20/27)^n e converge para zero. No mesmo limite, a área superficial cresce sem teto.\n\nTrata-se de uma estrutura com fronteira infinita encerrada em espaço finito.",
 				"Seção transversal nível 3",
-				"menger_section"
+				"menger_isometric"
 			),
 			_make_page(
 				"III. COROLARIO ARQUITETONICO",
@@ -581,7 +581,7 @@ static func _ensure_catalog() -> void:
 				"II. LACUNA DELIBERADA",
 				"Por economia formal, certos sistemas mantém um compartimento não listado até que o primeiro elemento correspondente seja manuseado.\n\nAntes da coleta, a ausência é indistinguível da inexistência.",
 				"Esquema de célula reservada",
-				"grid_mark"
+				"recursive_index_card"
 			),
 			_make_page(
 				"III. CONCLUSAO",
@@ -619,7 +619,7 @@ static func _ensure_catalog() -> void:
 				"II. SEQUENCIA",
 				"Ao avançar entre folhas, a luminária mantém tensão elétrica nominal. Não há comando manual necessário durante o exame.\n\nO pulso de extinção ocorre apenas após o último parágrafo.",
 				"Duração nominal: transitória",
-				""
+				"lamp_extinction_curve"
 			),
 			_make_page(
 				"III. EXECUCAO",
@@ -656,7 +656,7 @@ static func _ensure_catalog() -> void:
 				"II. PERFIL DA ABERTURA",
 				"O modelo adotado corresponde à seção recursiva de nível três. Os vazios centrais alinham-se em eixo ortogonal contínuo.\n\nA abertura não consta no mapa arquitetônico padrão.",
 				"Código interno: noclip_menger",
-				"menger_section"
+				"vanishing_corridor"
 			),
 			_make_page(
 				"III. CONDICAO DE GATILHO",
@@ -688,7 +688,7 @@ static func _ensure_catalog() -> void:
 				"I. ANOTACAO AVULSA",
 				"Pagina recuperada sem capa, sem carimbo e sem referência cruzada. Contém apenas linhas de conferência traçadas a lápis duro.",
 				"Ref. Ø-M1 · Avulso",
-				"grid_mark"
+				"folded_loose_sheet"
 			),
 			_make_page(
 				"II. MARGEM",

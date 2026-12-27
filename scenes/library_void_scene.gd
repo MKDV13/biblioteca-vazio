@@ -80,6 +80,8 @@ const MATERIAL_TEX_SIZE: int = 256
 const MAX_LIVE_PAGE_CACHE: int = 16
 const MAX_LIVE_PAGE_MEDIA_CACHE: int = 4
 const LIVE_PAGE_MAX_UPLOADS_PER_FRAME: int = 1
+const MAX_APOCRYPHA_PAGE_CACHE: int = 32
+const APOCRYPHA_MAX_UPLOADS_PER_FRAME: int = 2
 const LIVE_PAGE_MAX_BODY_CHARS: int = 2400
 const LIVE_PAGE_TEX_WIDTH: int = 384
 const LIVE_PAGE_TEX_HEIGHT: int = 512
@@ -237,6 +239,18 @@ var _apoc_read_dust_time_scale_target: float = 1.0
 var _apoc_read_osc_time: float = 0.0
 var _apoc_read_postit_color: String = ""
 var _apoc_read_postit_orig_rot: Vector3 = Vector3.ZERO
+var _apoc_page_material_cache: Dictionary = {}
+var _apoc_page_cache_order: Array[String] = []
+var _apoc_worker_mutex: Mutex = Mutex.new()
+var _apoc_worker_generation: int = 0
+var _apoc_worker_shutdown: bool = false
+var _apoc_worker_tasks: Array[Dictionary] = []
+var _apoc_in_flight_keys: Dictionary = {}
+var _apoc_ready_images: Dictionary = {}
+var _apoc_cache_hits: int = 0
+var _apoc_cache_misses: int = 0
+var _apoc_last_spread_was_cache_hit: bool = false
+var _apoc_last_spread_apply_ms: float = 0.0
 var _user_settings_dirty: bool = false
 var _mood_vignette_scale: float = 1.0
 var _search_highlight_source_ids: Dictionary = {}
@@ -681,9 +695,11 @@ func _exit_tree() -> void:
 	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 		_recent_books_stack.clear_stack()
 	_shutdown_live_page_workers()
+	_shutdown_apocrypha_page_workers()
 	if _material_factory != null:
 		_material_factory.shutdown_prewarm()
 	_clear_live_page_cache()
+	clear_apocrypha_page_cache()
 	_live_page_base_paper = null
 	if _media_loader != null:
 		_media_loader.clear_cache()
@@ -869,6 +885,7 @@ func _process(delta: float) -> void:
 	if _material_factory != null and not _material_factory.is_prewarm_ready():
 		_material_factory.poll_prewarm_step(1)
 	_poll_live_page_jobs()
+	_poll_apocrypha_page_jobs()
 	_poll_async_import_worker()
 	_tick_shelf_cascade(delta)
 	_update_lamp_switch_transition(delta)
@@ -900,6 +917,7 @@ func _notification(what: int) -> void:
 		if _async_import_worker != null:
 			_async_import_worker.wait_and_cleanup()
 		_shutdown_live_page_workers()
+		_shutdown_apocrypha_page_workers()
 
 
 func _reset_walk_state() -> void:
@@ -3728,6 +3746,7 @@ func refresh_localization() -> void:
 	if _pause_menu != null:
 		_pause_menu.refresh_localization()
 	_invalidate_live_page_generation(true, false)
+	_invalidate_apocrypha_page_cache(true)
 	if not _active_apocryphal_book_id.is_empty() and _book_anim_state.has_active_book():
 		var refreshed_proj: ShelfProjection = ApocryphaStateStore.build_book_projection(_active_apocryphal_book_id)
 		if refreshed_proj != null and not refreshed_proj.items.is_empty():
@@ -4424,24 +4443,401 @@ func collect_active_apocryphal_drop() -> bool:
 	return open_apocryphal_book_on_desk(book_id)
 
 
+func get_apocrypha_page_cache_size() -> int:
+	return _apoc_page_material_cache.size()
+
+
+func get_apocrypha_cache_stats() -> Dictionary:
+	return {
+		"size": _apoc_page_material_cache.size(),
+		"max_size": MAX_APOCRYPHA_PAGE_CACHE,
+		"hits": _apoc_cache_hits,
+		"misses": _apoc_cache_misses,
+		"last_hit": _apoc_last_spread_was_cache_hit,
+		"last_apply_ms": _apoc_last_spread_apply_ms,
+		"in_flight": _apoc_in_flight_keys.size(),
+		"ready_images": _apoc_ready_images.size(),
+	}
+
+
+func clear_apocrypha_page_cache() -> void:
+	_apoc_page_material_cache.clear()
+	_apoc_page_cache_order.clear()
+	_apoc_ready_images.clear()
+
+
+func _make_apocrypha_page_cache_key(book_id: String, page_index: int, side: String, locale: String) -> String:
+	var norm_side: String = "left" if side.strip_edges().to_lower() == "left" else "right"
+	return "%s|%d|%s|%s" % [book_id.strip_edges(), page_index, norm_side, locale.strip_edges().to_lower()]
+
+
+func _get_apocrypha_worker_generation() -> int:
+	if _apoc_worker_mutex is Mutex:
+		_apoc_worker_mutex.lock()
+		var gen: int = _apoc_worker_generation
+		_apoc_worker_mutex.unlock()
+		return gen
+	return _apoc_worker_generation
+
+
+func _is_apocrypha_worker_shutdown() -> bool:
+	if _apoc_worker_mutex is Mutex:
+		_apoc_worker_mutex.lock()
+		var shutting_down: bool = _apoc_worker_shutdown
+		_apoc_worker_mutex.unlock()
+		return shutting_down
+	return _apoc_worker_shutdown
+
+
+func _is_apocrypha_worker_cancelled(job_generation: int) -> bool:
+	if _apoc_worker_mutex is Mutex:
+		_apoc_worker_mutex.lock()
+		var cancelled: bool = _apoc_worker_shutdown or job_generation != _apoc_worker_generation
+		_apoc_worker_mutex.unlock()
+		return cancelled
+	return _apoc_worker_shutdown or job_generation != _apoc_worker_generation
+
+
+func _invalidate_apocrypha_page_cache(clear_materials: bool = true) -> void:
+	if _apoc_worker_mutex is Mutex:
+		_apoc_worker_mutex.lock()
+		_apoc_worker_generation += 1
+		_apoc_worker_mutex.unlock()
+	else:
+		_apoc_worker_generation += 1
+	_apoc_in_flight_keys.clear()
+	_apoc_ready_images.clear()
+	if clear_materials:
+		clear_apocrypha_page_cache()
+
+
+func _shutdown_apocrypha_page_workers() -> void:
+	if _apoc_worker_mutex is Mutex:
+		_apoc_worker_mutex.lock()
+		_apoc_worker_shutdown = true
+		_apoc_worker_generation += 1
+		_apoc_worker_mutex.unlock()
+	else:
+		_apoc_worker_shutdown = true
+		_apoc_worker_generation += 1
+	for task_entry: Dictionary in _apoc_worker_tasks:
+		var task_id: int = int(task_entry.get("task_id", -1))
+		if task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+	_apoc_worker_tasks.clear()
+	_apoc_in_flight_keys.clear()
+	_apoc_ready_images.clear()
+
+
+func _get_cached_apocrypha_page_material(cache_key: String) -> StandardMaterial3D:
+	if not _apoc_page_material_cache.has(cache_key):
+		return null
+	var idx: int = _apoc_page_cache_order.find(cache_key)
+	if idx != -1:
+		_apoc_page_cache_order.remove_at(idx)
+	_apoc_page_cache_order.append(cache_key)
+	return _apoc_page_material_cache[cache_key] as StandardMaterial3D
+
+
+func _put_cached_apocrypha_page_material(cache_key: String, mat: StandardMaterial3D) -> void:
+	if cache_key.is_empty() or mat == null:
+		return
+	if _apoc_page_material_cache.has(cache_key):
+		_apoc_page_material_cache[cache_key] = mat
+		var existing_idx: int = _apoc_page_cache_order.find(cache_key)
+		if existing_idx != -1:
+			_apoc_page_cache_order.remove_at(existing_idx)
+		_apoc_page_cache_order.append(cache_key)
+		return
+	while _apoc_page_cache_order.size() >= MAX_APOCRYPHA_PAGE_CACHE:
+		var oldest_key: String = _apoc_page_cache_order[0]
+		_apoc_page_cache_order.remove_at(0)
+		_apoc_page_material_cache.erase(oldest_key)
+	_apoc_page_material_cache[cache_key] = mat
+	_apoc_page_cache_order.append(cache_key)
+
+
+func _enqueue_apocrypha_page_job(
+	cache_key: String,
+	book_def: Dictionary,
+	page_index: int,
+	side: String,
+	render_ctx: Dictionary,
+	high_priority: bool
+) -> int:
+	if cache_key.is_empty() or _is_apocrypha_worker_shutdown():
+		return -1
+	if _apoc_page_material_cache.has(cache_key) or _apoc_ready_images.has(cache_key):
+		return -1
+	var current_gen: int = _get_apocrypha_worker_generation()
+	if int(_apoc_in_flight_keys.get(cache_key, -1)) == current_gen:
+		return -1
+	var job: Dictionary = {
+		"cache_key": cache_key,
+		"generation": current_gen,
+		"high_priority": high_priority,
+		"book_def": book_def.duplicate(true),
+		"page_index": page_index,
+		"side": "left" if side.strip_edges().to_lower() == "left" else "right",
+		"render_ctx": render_ctx.duplicate(true),
+		"image": null,
+		"done": false,
+	}
+	_apoc_in_flight_keys[cache_key] = current_gen
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_apocrypha_page_worker_task").bind(job),
+		high_priority,
+		"ApocPage_" + str(job["side"])
+	)
+	if task_id >= 0:
+		_apoc_worker_tasks.append({
+			"task_id": task_id,
+			"cache_key": cache_key,
+			"generation": current_gen,
+			"job": job,
+		})
+	else:
+		_apoc_in_flight_keys.erase(cache_key)
+	return task_id
+
+
+func _apocrypha_page_worker_task(job: Dictionary) -> void:
+	# Executado em WorkerThreadPool: APENAS CPU (Image + generate_mipmaps), zero RenderingServer/Localization/Node
+	var job_gen: int = int(job.get("generation", -1))
+	if _is_apocrypha_worker_cancelled(job_gen):
+		return
+	var book_def_var: Variant = job.get("book_def", null)
+	if not (book_def_var is Dictionary):
+		return
+	var book_def: Dictionary = book_def_var as Dictionary
+	var page_index: int = int(job.get("page_index", 0))
+	var side: String = str(job.get("side", "right"))
+	var ctx_var: Variant = job.get("render_ctx", {})
+	var render_ctx: Dictionary = ctx_var as Dictionary if ctx_var is Dictionary else {}
+	var img: Image = ApocryphaPageRenderer.render_single_page_image(
+		book_def,
+		page_index,
+		side,
+		ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
+		ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT,
+		render_ctx
+	)
+	if _is_apocrypha_worker_cancelled(job_gen):
+		return
+	if img != null and not img.is_empty():
+		if img.is_compressed():
+			img.decompress()
+		if not img.has_mipmaps():
+			img.generate_mipmaps(false)
+	if _is_apocrypha_worker_cancelled(job_gen):
+		return
+	job["image"] = img
+	job["done"] = true
+
+
+func _collect_completed_apocrypha_tasks(wait_for_keys: Array[String] = []) -> void:
+	if _apoc_worker_tasks.is_empty():
+		return
+	var current_gen: int = _get_apocrypha_worker_generation()
+	var remaining: Array[Dictionary] = []
+	for entry: Dictionary in _apoc_worker_tasks:
+		var task_id: int = int(entry.get("task_id", -1))
+		var cache_key: String = str(entry.get("cache_key", ""))
+		var job_gen: int = int(entry.get("generation", -1))
+		var must_wait: bool = (not wait_for_keys.is_empty()) and wait_for_keys.has(cache_key) and job_gen == current_gen
+		if task_id >= 0 and (must_wait or WorkerThreadPool.is_task_completed(task_id)):
+			WorkerThreadPool.wait_for_task_completion(task_id)
+			var job: Dictionary = entry["job"] as Dictionary
+			if int(_apoc_in_flight_keys.get(cache_key, -1)) == job_gen:
+				_apoc_in_flight_keys.erase(cache_key)
+			if job_gen == current_gen and bool(job.get("done", false)):
+				var img_var: Variant = job.get("image", null)
+				if img_var is Image and not (img_var as Image).is_empty():
+					if not _apoc_page_material_cache.has(cache_key):
+						_apoc_ready_images[cache_key] = img_var as Image
+		else:
+			remaining.append(entry)
+	_apoc_worker_tasks = remaining
+
+
+func _poll_apocrypha_page_jobs() -> void:
+	_collect_completed_apocrypha_tasks()
+	if _apoc_ready_images.is_empty() or _material_factory == null:
+		return
+	var uploads_done: int = 0
+	var ready_keys: Array = _apoc_ready_images.keys()
+	for raw_key: Variant in ready_keys:
+		if uploads_done >= APOCRYPHA_MAX_UPLOADS_PER_FRAME:
+			break
+		var cache_key: String = str(raw_key)
+		var img_var: Variant = _apoc_ready_images[cache_key]
+		_apoc_ready_images.erase(cache_key)
+		if _apoc_page_material_cache.has(cache_key):
+			continue
+		if img_var is Image and not (img_var as Image).is_empty():
+			var mat: StandardMaterial3D = _material_factory.create_live_page_material(
+				img_var as Image,
+				MATERIAL_TEX_SIZE,
+				ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+			)
+			if mat != null:
+				_put_cached_apocrypha_page_material(cache_key, mat)
+				uploads_done += 1
+
+
+func _materialize_apocrypha_page_from_ready(cache_key: String) -> StandardMaterial3D:
+	var cached: StandardMaterial3D = _get_cached_apocrypha_page_material(cache_key)
+	if cached != null:
+		return cached
+	if not _apoc_ready_images.has(cache_key) or _material_factory == null:
+		return null
+	var img_var: Variant = _apoc_ready_images[cache_key]
+	_apoc_ready_images.erase(cache_key)
+	if not (img_var is Image) or (img_var as Image).is_empty():
+		return null
+	var mat: StandardMaterial3D = _material_factory.create_live_page_material(
+		img_var as Image,
+		MATERIAL_TEX_SIZE,
+		ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+	)
+	if mat != null:
+		_put_cached_apocrypha_page_material(cache_key, mat)
+	return mat
+
+
+func _prewarm_apocrypha_neighbor_spreads(
+	book_id: String,
+	book_def: Dictionary,
+	current_spread_index: int,
+	locale: String,
+	render_ctx: Dictionary
+) -> void:
+	if _is_apocrypha_worker_shutdown():
+		return
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	var total_pages: int = pages.size()
+	if total_pages <= 1:
+		return
+	var neighbor_deltas: Array[int] = [1, -1]
+	for delta: int in neighbor_deltas:
+		var target_idx: int = _resolve_next_spread_target_index(current_spread_index, total_pages, delta)
+		if target_idx < 0 or target_idx == current_spread_index:
+			continue
+		var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(target_idx, total_pages)
+		var left_page_idx: int = -1 if (bool(spread["is_flyleaf"]) or int(spread["left_index"]) < 0) else int(spread["left_index"])
+		var right_page_idx: int = -2 if bool(spread["is_endleaf"]) else int(spread["right_index"])
+		var left_key: String = _make_apocrypha_page_cache_key(book_id, left_page_idx, "left", locale)
+		var right_key: String = _make_apocrypha_page_cache_key(book_id, right_page_idx, "right", locale)
+		_enqueue_apocrypha_page_job(left_key, book_def, left_page_idx, "left", render_ctx, false)
+		_enqueue_apocrypha_page_job(right_key, book_def, right_page_idx, "right", render_ctx, false)
+
+
 func _apply_apocryphal_spread_to_desk(book_id: String, spread_index: int) -> bool:
 	if _desk_book_rig == null:
 		return false
-	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(book_id)
+	var t0_usec: int = Time.get_ticks_usec()
+	_collect_completed_apocrypha_tasks()
+
+	var clean_id: String = book_id.strip_edges()
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(clean_id)
 	if book_def.is_empty():
 		return false
-	var spread: Dictionary = ApocryphaPageRenderer.render_book_spread_images(
-		book_def,
-		spread_index,
-		ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
-		ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT
-	)
-	var left_img: Image = spread.get("left", null) as Image
-	var right_img: Image = spread.get("right", null) as Image
-	if left_img == null or right_img == null:
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(spread_index, pages.size())
+	var left_page_idx: int = -1 if (bool(spread["is_flyleaf"]) or int(spread["left_index"]) < 0) else int(spread["left_index"])
+	var right_page_idx: int = -2 if bool(spread["is_endleaf"]) else int(spread["right_index"])
+	var locale: String = Localization.get_locale()
+	var left_key: String = _make_apocrypha_page_cache_key(clean_id, left_page_idx, "left", locale)
+	var right_key: String = _make_apocrypha_page_cache_key(clean_id, right_page_idx, "right", locale)
+
+	var left_mat: StandardMaterial3D = _get_cached_apocrypha_page_material(left_key)
+	var right_mat: StandardMaterial3D = _get_cached_apocrypha_page_material(right_key)
+	var render_ctx: Dictionary = {}
+
+	if left_mat != null and right_mat != null:
+		_apoc_cache_hits += 1
+		_apoc_last_spread_was_cache_hit = true
+		_desk_book_rig.set_live_page_materials(left_mat, right_mat)
+		_sync_desk_page_lamp_bounce()
+		_apoc_last_spread_apply_ms = float(Time.get_ticks_usec() - t0_usec) / 1000.0
+		render_ctx = ApocryphaPageRenderer.build_render_context(book_def)
+		_prewarm_apocrypha_neighbor_spreads(clean_id, book_def, spread_index, locale, render_ctx)
+		return true
+
+	_apoc_cache_misses += 1
+	_apoc_last_spread_was_cache_hit = false
+	render_ctx = ApocryphaPageRenderer.build_render_context(book_def)
+	if _material_factory == null:
+		_material_factory = ProceduralMaterialFactory.new()
+
+	var wait_keys: Array[String] = []
+	if left_mat == null:
+		if not _apoc_ready_images.has(left_key):
+			_enqueue_apocrypha_page_job(left_key, book_def, left_page_idx, "left", render_ctx, true)
+			wait_keys.append(left_key)
+	if right_mat == null:
+		if not _apoc_ready_images.has(right_key):
+			_enqueue_apocrypha_page_job(right_key, book_def, right_page_idx, "right", render_ctx, true)
+			wait_keys.append(right_key)
+
+	if not wait_keys.is_empty():
+		_collect_completed_apocrypha_tasks(wait_keys)
+
+	if left_mat == null:
+		left_mat = _materialize_apocrypha_page_from_ready(left_key)
+	if right_mat == null:
+		right_mat = _materialize_apocrypha_page_from_ready(right_key)
+
+	# Fallback sincrono apenas se WorkerThreadPool nao pode enfileirar a task
+	if left_mat == null:
+		var left_img: Image = ApocryphaPageRenderer.render_single_page_image(
+			book_def,
+			left_page_idx,
+			"left",
+			ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
+			ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT,
+			render_ctx
+		)
+		if left_img != null and not left_img.is_empty():
+			if not left_img.has_mipmaps():
+				left_img.generate_mipmaps(false)
+			left_mat = _material_factory.create_live_page_material(
+				left_img,
+				MATERIAL_TEX_SIZE,
+				ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+			)
+			if left_mat != null:
+				_put_cached_apocrypha_page_material(left_key, left_mat)
+	if right_mat == null:
+		var right_img: Image = ApocryphaPageRenderer.render_single_page_image(
+			book_def,
+			right_page_idx,
+			"right",
+			ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
+			ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT,
+			render_ctx
+		)
+		if right_img != null and not right_img.is_empty():
+			if not right_img.has_mipmaps():
+				right_img.generate_mipmaps(false)
+			right_mat = _material_factory.create_live_page_material(
+				right_img,
+				MATERIAL_TEX_SIZE,
+				ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+			)
+			if right_mat != null:
+				_put_cached_apocrypha_page_material(right_key, right_mat)
+
+	if left_mat == null or right_mat == null:
+		_apoc_last_spread_apply_ms = float(Time.get_ticks_usec() - t0_usec) / 1000.0
 		return false
-	_desk_book_rig.set_live_page_images(left_img, right_img)
+
+	_desk_book_rig.set_live_page_materials(left_mat, right_mat)
 	_sync_desk_page_lamp_bounce()
+	_apoc_last_spread_apply_ms = float(Time.get_ticks_usec() - t0_usec) / 1000.0
+	_prewarm_apocrypha_neighbor_spreads(clean_id, book_def, spread_index, locale, render_ctx)
 	return true
 
 

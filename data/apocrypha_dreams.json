@@ -28,7 +28,7 @@
           "heading": "II. Sobreposição",
           "body": "Logo a forma deixou de obedecer ao tempo. Objetos vistos em dias distintos voltaram a ocupar o mesmo ponto, sobrepostos no volume da sala como versões que o espaço não sabia descartar.\n\nNão era mais um arranjo tridimensional estável. Outros notavam, mas ninguém falava.",
           "footnote": "PERSPECTIVA: TESTEMUNHA · OBSERVADOR: PRESENTE",
-          "diagram": "grid_mark"
+          "diagram": "double_wireframe_overlap"
         },
         {
           "heading": "III. O Último Dia",
@@ -52,7 +52,7 @@
           "heading": "VI. Hipótese do Sol",
           "body": "Restamos dois. Lá fora o sol parecia grande demais e derramava um amarelo pesado sobre tudo, enquanto as cortinas vedavam qualquer feixe.\n\nDeduzi a regra: um objeto só preserva forma enquanto alguém o observa e lembra o que ele é. O sol dissociou primeiro porque nenhum olho suporta fixá-lo.",
           "footnote": "HIPÓTESE DE PERSISTÊNCIA · MEMÓRIA ATIVA",
-          "diagram": "concentric_rings"
+          "diagram": "ochre_sun_watcher"
         },
         {
           "heading": "VII. O Desvio do Olhar",
@@ -89,7 +89,7 @@
           "heading": "I. A Planta Antiga",
           "body": "O imóvel não correspondia ao estado atual. A reforma ainda não existia: nos fundos permanecia a antiga oficina a céu aberto e a janela do quarto voltava-se para aquele corredor estreito de sombra.\n\nA casa inteira obedecia a uma planta demolida há anos.",
           "footnote": "ARQUIVO Ø-02 · PALETA: BREU · RECORRENTE",
-          "diagram": "grid_mark"
+          "diagram": "window_half_face"
         },
         {
           "heading": "II. O Quarto Vazio",
@@ -144,7 +144,7 @@
           "heading": "I. A Emenda",
           "body": "Ao sair do portão, segui reto por um campo que desembocava diretamente atrás do muro de casa.\n\nEssa ligação não existe na geografia real: dois terrenos distantes haviam sido costurados sem fronteira visível para sustentar a continuidade do trajeto.",
           "footnote": "ARQUIVO Ø-03 · LUCIDEZ: FALSO DESPERTAR",
-          "diagram": "grid_mark"
+          "diagram": "stitched_perimeter_map"
         },
         {
           "heading": "II. Recuo de Escala",
@@ -168,7 +168,7 @@
           "heading": "V. A Compressão",
           "body": "Como podiam ver o quintal da casa se conversavam à distância, e como sabiam o que ocorrera antes do relato?\n\nHouve uma pausa seca na linha. Depois uma voz disse em tom baixo: ele ainda está dormindo; vai perceber agora.",
           "footnote": "OBSERVADOR: PRESENTE · RUPTURA DE CAMADA",
-          "diagram": "menger_section"
+          "diagram": "compressed_room_waves"
         },
         {
           "heading": "VI. Adendo",
@@ -211,7 +211,7 @@
           "heading": "III. Os Outros Dois",
           "body": "Improvisamos escadas, removemos barricadas e raspamos o pó das paredes. Em certo ponto surgiram mais duas pessoas para ajudar.\n\nNão eram estranhos: compartilhávamos a mesma consciência em três corpos simultâneos. Os dois recém-chegados sabiam que tinham pouco tempo.",
           "footnote": "PERSPECTIVA: TRIPLA · OBSERVADOR: PRESENTE",
-          "diagram": "concentric_rings"
+          "diagram": "barricaded_house_elevation"
         },
         {
           "heading": "IV. O Telhado ao Poente",
@@ -254,7 +254,7 @@
           "heading": "I. Bloco Sobreposto",
           "body": "Ao descer a rua no início da noite com um grupo numeroso, a via estendeu-se por um trecho inexistente no mapa:\n\num bloco inteiro inserido no bairro, composto por uma antiga fábrica e, do outro lado do pátio, um casarão fechado.",
           "footnote": "ARQUIVO Ø-05 · RECORRÊNCIA: DÉJÀ VU",
-          "diagram": "grid_mark"
+          "diagram": "transcription_counter_2010"
         },
         {
           "heading": "II. Ripas e Memória",
@@ -321,7 +321,7 @@
           "heading": "III. Padrões Inexistentes",
           "body": "No dia seguinte descemos pela abertura. Entre os equipamentos havia um galpão interno destrancado por dentro.\n\nAs peças violavam normas técnicas: gavetas de disco no formato exato de 3 polegadas e módulos DDR2 lacrados operando em frequências de 3000 MHz.",
           "footnote": "ANOMALIA DE CATÁLOGO · HARDWARE IMPOSSÍVEL",
-          "diagram": "grid_mark"
+          "diagram": "impossible_hardware_spec"
         },
         {
           "heading": "IV. A Quina do Muro",
@@ -358,7 +358,7 @@
           "heading": "I. A Sala Cinzenta",
           "body": "Um prédio extenso de dois andares, sem cor nas paredes, com seis fileiras rígidas de carteiras.\n\nSobre cada tampo repousavam dois cadernos: um formato A4 e outro menor. Nenhum aluno tinha permissão para olhar para os lados, erguer a mão ou sair da cadeira.",
           "footnote": "ARQUIVO Ø-07 · PALETA: CINZA · RECORRENTE",
-          "diagram": "grid_mark"
+          "diagram": "annex_desks_axes"
         },
         {
           "heading": "II. A Ordem Seca",
@@ -407,7 +407,7 @@
           "heading": "II. O Primeiro Envelope",
           "body": "Quando um conhecido hostil entrou no cômodo, mantive cordialidade impecável e mostrei apenas o envelope caído, ocultando o segundo.\n\nSentamo-nos na calçada oposta, sobre uma tampa metálica de bueiro, diante de uma casa alterada cujo muro de tijolos subia três andares.",
           "footnote": "PERÍMETRO EXTERNO · ESCALA ALTERADA",
-          "diagram": "grid_mark"
+          "diagram": "seat_lining_envelopes"
         },
         {
           "heading": "III. As Pedras",

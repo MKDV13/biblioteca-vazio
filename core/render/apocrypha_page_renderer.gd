@@ -341,11 +341,63 @@ static func resolve_spread_page_indices(page_index: int, total_pages: int) -> Di
 	}
 
 
+static func build_render_context(book_def: Dictionary) -> Dictionary:
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	var page_count: int = maxi(pages.size(), 1)
+	var cat: String = str(book_def.get("category", ""))
+	var captions: Dictionary = {}
+	for page_var: Variant in pages:
+		if not (page_var is Dictionary):
+			continue
+		var raw_diag: String = str((page_var as Dictionary).get("diagram", ""))
+		var resolved_diag: String = ApocryphaIllustrations.resolve_illustration_id(raw_diag)
+		if resolved_diag.is_empty() or captions.has(resolved_diag):
+			continue
+		var cap_key: String = ApocryphaIllustrations.get_caption_i18n_key(resolved_diag)
+		if not cap_key.is_empty():
+			captions[resolved_diag] = Localization.t(cap_key)
+	return {
+		"locale": Localization.get_locale(),
+		"category_label": ApocryphaCatalog.get_category_label(cat),
+		"untitled": Localization.t("apocrypha.untitled"),
+		"flyleaf_footer": Localization.t("apocrypha.flyleaf_footer", {"count": page_count}),
+		"endleaf_colophon": Localization.t("apocrypha.endleaf_colophon", {"count": page_count}),
+		"captions": captions,
+	}
+
+
+static func render_single_page_image(
+	book_def: Dictionary,
+	page_index: int,
+	side: String,
+	page_width: int = DEFAULT_PAGE_WIDTH,
+	page_height: int = DEFAULT_PAGE_HEIGHT,
+	render_ctx: Dictionary = {}
+) -> Image:
+	var safe_w: int = clampi(page_width, MIN_PAGE_DIM, MAX_PAGE_DIM)
+	var safe_h: int = clampi(page_height, MIN_PAGE_DIM, MAX_PAGE_DIM)
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	var total_safe: int = maxi(pages.size(), 1)
+	var norm_side: String = "left" if side.strip_edges().to_lower() == "left" else "right"
+
+	if page_index == -1:
+		return _render_flyleaf_page(book_def, pages.size(), safe_w, safe_h, render_ctx)
+	if page_index == -2:
+		return _render_endleaf_page(book_def, pages.size(), safe_w, safe_h, render_ctx)
+	if page_index >= 0 and page_index < pages.size():
+		var page_def: Dictionary = pages[page_index] as Dictionary if pages[page_index] is Dictionary else {}
+		return _render_content_page(page_def, page_index + 1, total_safe, norm_side, safe_w, safe_h, render_ctx)
+	return _render_content_page({}, 1, total_safe, norm_side, safe_w, safe_h, render_ctx)
+
+
 static func render_book_spread_images(
 	book_def: Dictionary,
 	page_index: int,
 	page_width: int = DEFAULT_PAGE_WIDTH,
-	page_height: int = DEFAULT_PAGE_HEIGHT
+	page_height: int = DEFAULT_PAGE_HEIGHT,
+	render_ctx: Dictionary = {}
 ) -> Dictionary:
 	var safe_w: int = clampi(page_width, MIN_PAGE_DIM, MAX_PAGE_DIM)
 	var safe_h: int = clampi(page_height, MIN_PAGE_DIM, MAX_PAGE_DIM)
@@ -357,22 +409,22 @@ static func render_book_spread_images(
 	var left_img: Image = null
 	var left_idx: int = int(spread["left_index"])
 	if bool(spread["is_flyleaf"]) or left_idx < 0:
-		left_img = _render_flyleaf_page(book_def, pages.size(), safe_w, safe_h)
+		left_img = _render_flyleaf_page(book_def, pages.size(), safe_w, safe_h, render_ctx)
 	else:
 		var left_def: Dictionary = (
 			pages[left_idx] as Dictionary if (left_idx < pages.size() and pages[left_idx] is Dictionary) else {}
 		)
-		left_img = _render_content_page(left_def, left_idx + 1, total_safe, "left", safe_w, safe_h)
+		left_img = _render_content_page(left_def, left_idx + 1, total_safe, "left", safe_w, safe_h, render_ctx)
 
 	var right_img: Image = null
 	var right_idx: int = int(spread["right_index"])
 	if bool(spread["is_endleaf"]):
-		right_img = _render_endleaf_page(book_def, pages.size(), safe_w, safe_h)
+		right_img = _render_endleaf_page(book_def, pages.size(), safe_w, safe_h, render_ctx)
 	elif right_idx >= 0 and right_idx < pages.size():
 		var right_def: Dictionary = pages[right_idx] as Dictionary if pages[right_idx] is Dictionary else {}
-		right_img = _render_content_page(right_def, right_idx + 1, total_safe, "right", safe_w, safe_h)
+		right_img = _render_content_page(right_def, right_idx + 1, total_safe, "right", safe_w, safe_h, render_ctx)
 	else:
-		right_img = _render_content_page({}, 1, total_safe, "right", safe_w, safe_h)
+		right_img = _render_content_page({}, 1, total_safe, "right", safe_w, safe_h, render_ctx)
 
 	return {
 		"left": left_img,
@@ -442,7 +494,8 @@ static func _render_flyleaf_page(
 	book_def: Dictionary,
 	page_count: int,
 	width: int,
-	height: int
+	height: int,
+	render_ctx: Dictionary = {}
 ) -> Image:
 	var canvas: _RgbCanvas = _RgbCanvas.new(width, height, _get_base_paper_rgb8(width, height, "left"))
 	var outer_m: int = maxi(14, roundi(float(width) * 0.11))
@@ -468,14 +521,24 @@ static func _render_flyleaf_page(
 	canvas.draw_text("Ø", cx - (seal_w >> 1), seal_y - 8, INK_HEADING_COLOR, 2, 0.94, inner_right, false)
 
 	var cat: String = str(book_def.get("category", ""))
-	var cat_label: String = BitmapTypography.to_display_upper(ApocryphaCatalog.get_category_label(cat))
+	var raw_cat_label: String = (
+		str(render_ctx["category_label"])
+		if render_ctx.has("category_label")
+		else ApocryphaCatalog.get_category_label(cat)
+	)
+	var cat_label: String = BitmapTypography.to_display_upper(raw_cat_label)
 	if not cat_label.is_empty():
 		var cl_trunc: String = BitmapTypography.truncate_text(cat_label, inner_w, 1)
 		var cl_w: int = BitmapTypography.measure_text_width(cl_trunc, 1)
 		canvas.draw_text(cl_trunc, cx - (cl_w >> 1), seal_y + 28, INK_MUTED_COLOR, 1, 0.85, inner_right, false)
 
 	# Titulo em caixa alta editorial
-	var raw_title: String = str(book_def.get("title", Localization.t("apocrypha.untitled")))
+	var fallback_untitled: String = (
+		str(render_ctx["untitled"])
+		if render_ctx.has("untitled")
+		else Localization.t("apocrypha.untitled")
+	)
+	var raw_title: String = str(book_def.get("title", fallback_untitled))
 	var clean_title: String = BitmapTypography.to_display_upper(raw_title)
 	var t_scale: int = 2 if inner_w >= 190 else 1
 	var t_line_step: int = (BitmapTypography.GLYPH_HEIGHT + 3) * t_scale
@@ -516,7 +579,11 @@ static func _render_flyleaf_page(
 		var stw: int = BitmapTypography.measure_text_width(st_trunc, 1)
 		canvas.draw_text(st_trunc, cx - (stw >> 1), y1 - 44, INK_MUTED_COLOR, 1, 0.84, inner_right, false)
 
-	var footer_raw: String = Localization.t("apocrypha.flyleaf_footer", {"count": maxi(page_count, 1)})
+	var footer_raw: String = (
+		str(render_ctx["flyleaf_footer"])
+		if render_ctx.has("flyleaf_footer")
+		else Localization.t("apocrypha.flyleaf_footer", {"count": maxi(page_count, 1)})
+	)
 	var footer: String = BitmapTypography.truncate_text(footer_raw, inner_w, 1)
 	var fw: int = BitmapTypography.measure_text_width(footer, 1)
 	var fx: int = clampi(cx - (fw >> 1), inner_left, maxi(inner_left, inner_right - fw))
@@ -528,7 +595,8 @@ static func _render_endleaf_page(
 	_book_def: Dictionary,
 	page_count: int,
 	width: int,
-	height: int
+	height: int,
+	render_ctx: Dictionary = {}
 ) -> Image:
 	var canvas: _RgbCanvas = _RgbCanvas.new(width, height, _get_base_paper_rgb8(width, height, "right"))
 	var gutter_m: int = maxi(18, roundi(float(width) * 0.16))
@@ -558,7 +626,11 @@ static func _render_endleaf_page(
 	canvas.draw_hline(cx + 8, cx + span, orn_y, INK_RULE_COLOR, 0.55)
 	canvas.draw_diamond(cx, orn_y, 3, INK_MUTED_COLOR, 0.68)
 
-	var colophon: String = Localization.t("apocrypha.endleaf_colophon", {"count": maxi(page_count, 1)})
+	var colophon: String = (
+		str(render_ctx["endleaf_colophon"])
+		if render_ctx.has("endleaf_colophon")
+		else Localization.t("apocrypha.endleaf_colophon", {"count": maxi(page_count, 1)})
+	)
 	var col_trunc: String = BitmapTypography.truncate_text(colophon, inner_w, 1)
 	var col_w: int = BitmapTypography.measure_text_width(col_trunc, 1)
 	var col_x: int = clampi(cx - (col_w >> 1), inner_left, maxi(inner_left, inner_right - col_w))
@@ -631,7 +703,8 @@ static func _render_content_page(
 	total_pages: int,
 	side: String,
 	width: int,
-	height: int
+	height: int,
+	render_ctx: Dictionary = {}
 ) -> Image:
 	var norm_side: String = "left" if side.strip_edges().to_lower() == "left" else "right"
 	var canvas: _RgbCanvas = _RgbCanvas.new(width, height, _get_base_paper_rgb8(width, height, norm_side))
@@ -662,7 +735,8 @@ static func _render_content_page(
 		canvas.draw_text(h_trunc, content_x, header_y, INK_HEADING_COLOR, 1, 0.94, content_x_end, true)
 	canvas.draw_hline(content_x, content_x_end - 1, header_rule_y, INK_RULE_COLOR, 0.68)
 
-	var diagram: String = str(page_def.get("diagram", "")).strip_edges().to_lower()
+	var raw_diagram: String = str(page_def.get("diagram", "")).strip_edges().to_lower()
+	var diagram: String = ApocryphaIllustrations.resolve_illustration_id(raw_diagram)
 	var body_bottom: int = (footnote_y - 178) if not diagram.is_empty() else (footnote_y - 16)
 	var body_raw: String = str(page_def.get("body", ""))
 	var paragraphs: PackedStringArray = _parse_paragraphs(body_raw)
@@ -776,22 +850,12 @@ static func _render_content_page(
 	if not diagram.is_empty():
 		var max_diag_bottom: int = footnote_y - 24
 		var avail_diag_h: int = maxi(54, max_diag_bottom - (cursor_y + 10))
-		var box_size: int = mini(135, mini(content_w - 16, avail_diag_h))
-		# Para Esponja de Menger nivel 3 nitida, ajusta para multiplo de 27 quando couber
-		if diagram == "menger_section":
-			if box_size >= 135:
-				box_size = 135
-			elif box_size >= 108:
-				box_size = 108
-			elif box_size >= 81:
-				box_size = 81
-			elif box_size >= 54:
-				box_size = 54
+		var box_size: int = mini(136, mini(content_w - 16, avail_diag_h))
 		var diag_x: int = content_x + ((content_w - box_size) >> 1)
 		var diag_min_y: int = cursor_y + 10
 		var diag_max_y: int = maxi(diag_min_y, max_diag_bottom - box_size)
 		var diag_y: int = clampi(footnote_y - box_size - 26, diag_min_y, diag_max_y)
-		_draw_diagram(canvas, diagram, diag_x, diag_y, box_size, content_x, content_x_end)
+		_draw_diagram(canvas, diagram, diag_x, diag_y, box_size, content_x, content_x_end, render_ctx)
 
 	var footnote: String = str(page_def.get("footnote", "")).strip_edges()
 	if not footnote.is_empty():
@@ -813,130 +877,46 @@ static func _draw_diagram(
 	y0: int,
 	size_px: int,
 	content_x: int,
-	content_x_end: int
+	content_x_end: int,
+	render_ctx: Dictionary = {}
 ) -> void:
-	var caption: String = ""
-	if diagram == "menger_section":
-		_draw_menger_section(canvas, x0, y0, size_px, 3)
-		caption = "FIG. M-3 : ESPONJA DE MENGER"
-	elif diagram == "concentric_rings":
-		_draw_concentric_rings(canvas, x0, y0, size_px)
-		caption = "FIG. T-0 : PLANTA CONCENTRICA"
-	elif diagram == "grid_mark":
-		_draw_grid_mark(canvas, x0, y0, size_px)
-		caption = "FIG. G-1 : INDICE DESLOCADO"
-	else:
+	var resolved: String = ApocryphaIllustrations.resolve_illustration_id(diagram)
+	if resolved.is_empty():
 		return
+	var drawn: bool = ApocryphaIllustrations.draw_illustration(
+		canvas.bytes,
+		canvas.width,
+		canvas.height,
+		resolved,
+		x0,
+		y0,
+		size_px
+	)
+	if not drawn:
+		return
+
+	var caption: String = ""
+	var ctx_captions_var: Variant = render_ctx.get("captions", null)
+	if ctx_captions_var is Dictionary:
+		var ctx_captions: Dictionary = ctx_captions_var as Dictionary
+		if ctx_captions.has(resolved):
+			caption = str(ctx_captions[resolved]).strip_edges()
+	if caption.is_empty():
+		var cap_key: String = ApocryphaIllustrations.get_caption_i18n_key(resolved)
+		if not cap_key.is_empty():
+			caption = Localization.t(cap_key).strip_edges()
 
 	if not caption.is_empty():
 		var cx: int = x0 + (size_px >> 1)
-		var upper_cap: String = BitmapTypography.to_display_upper(caption)
+		var max_cap_w: int = maxi(24, content_x_end - content_x)
+		var upper_cap: String = BitmapTypography.truncate_text(
+			BitmapTypography.to_display_upper(caption),
+			max_cap_w,
+			1
+		)
 		var cw: int = BitmapTypography.measure_text_width(upper_cap, 1)
 		var lx: int = clampi(cx - (cw >> 1), content_x, maxi(content_x, content_x_end - cw))
-		canvas.draw_text(upper_cap, lx, y0 + size_px + 8, INK_MUTED_COLOR, 1, 0.85, content_x_end, false)
-
-
-static func _draw_menger_section(
-	canvas: _RgbCanvas,
-	x0: int,
-	y0: int,
-	size_px: int,
-	depth: int
-) -> void:
-	var safe_size: int = maxi(size_px, 27)
-	var x1: int = x0 + safe_size - 1
-	var y1: int = y0 + safe_size - 1
-	canvas.draw_filled_rect(x0, y0, x1, y1, INK_DIAGRAM_COLOR, 0.90)
-	_punch_menger_holes(canvas, x0, y0, safe_size, maxi(depth, 1))
-	canvas.draw_rect_outline(x0 - 2, y0 - 2, x1 + 2, y1 + 2, INK_RULE_COLOR, 0.65)
-	# Marcas de cota nos cantos
-	canvas.draw_hline(x0 - 6, x0 - 2, y0, INK_MUTED_COLOR, 0.65)
-	canvas.draw_hline(x1 + 2, x1 + 6, y0, INK_MUTED_COLOR, 0.65)
-	canvas.draw_hline(x0 - 6, x0 - 2, y1, INK_MUTED_COLOR, 0.65)
-	canvas.draw_hline(x1 + 2, x1 + 6, y1, INK_MUTED_COLOR, 0.65)
-
-
-static func _punch_menger_holes(
-	canvas: _RgbCanvas,
-	x: int,
-	y: int,
-	size_px: int,
-	depth: int
-) -> void:
-	if depth <= 0 or size_px < 3:
-		return
-	var third: int = int(size_px / 3)
-	if third <= 0:
-		return
-	var hx0: int = x + third
-	var hy0: int = y + third
-	var hx1: int = hx0 + third - 1
-	var hy1: int = hy0 + third - 1
-	canvas.draw_filled_rect(hx0, hy0, hx1, hy1, PAPER_PUNCH_COLOR, 0.96)
-	canvas.draw_rect_outline(hx0, hy0, hx1, hy1, INK_RULE_COLOR, 0.45)
-
-	if depth == 1:
-		return
-	for gy: int in range(3):
-		for gx: int in range(3):
-			if gx == 1 and gy == 1:
-				continue
-			_punch_menger_holes(canvas, x + gx * third, y + gy * third, third, depth - 1)
-
-
-static func _draw_concentric_rings(
-	canvas: _RgbCanvas,
-	x0: int,
-	y0: int,
-	size_px: int
-) -> void:
-	var half: int = size_px >> 1
-	var cx: int = x0 + half
-	var cy: int = y0 + half
-	canvas.draw_rect_outline(x0, y0, x0 + size_px - 1, y0 + size_px - 1, INK_RULE_COLOR, 0.50)
-	var radii: Array[float] = [0.46, 0.35, 0.24, 0.13]
-	for i: int in range(radii.size()):
-		var r: int = maxi(4, roundi(float(size_px) * radii[i]))
-		canvas.draw_circle_outline(cx, cy, r, INK_DIAGRAM_COLOR, 0.88 - float(i) * 0.08)
-	var outer_r: float = float(size_px) * 0.46
-	for s: int in range(8):
-		var ang: float = float(s) * (TAU / 8.0)
-		var ex: int = cx + roundi(cos(ang) * outer_r)
-		var ey: int = cy + roundi(sin(ang) * outer_r)
-		canvas.draw_line(cx, cy, ex, ey, INK_RULE_COLOR, 0.52)
-	canvas.draw_diamond(cx, cy, 4, INK_HEADING_COLOR, 0.95)
-
-
-static func _draw_grid_mark(
-	canvas: _RgbCanvas,
-	x0: int,
-	y0: int,
-	size_px: int
-) -> void:
-	var cells: int = 6
-	var step: int = maxi(6, int(size_px / cells))
-	var grid_px: int = step * cells
-	var gx0: int = x0 + ((size_px - grid_px) >> 1)
-	var gy0: int = y0 + ((size_px - grid_px) >> 1)
-	var gx1: int = gx0 + grid_px
-	var gy1: int = gy0 + grid_px
-
-	for i: int in range(cells + 1):
-		var px: int = gx0 + i * step
-		var py: int = gy0 + i * step
-		canvas.draw_vline(px, gy0, gy1, INK_RULE_COLOR, 0.65)
-		canvas.draw_hline(gx0, gx1, py, INK_RULE_COLOR, 0.65)
-
-	# Celula deslocada / marcada (representando +1 entrada)
-	var mx0: int = gx0 + 4 * step + 3
-	var my0: int = gy0 + 2 * step + 3
-	var mx1: int = gx0 + 5 * step - 3
-	var my1: int = gy0 + 3 * step - 3
-	canvas.draw_filled_rect(mx0, my0, mx1, my1, INK_DIAGRAM_COLOR, 0.88)
-	canvas.draw_line(gx0, gy0, mx0, my0, INK_MUTED_COLOR, 0.60)
-	canvas.draw_rect_outline(gx0 + step + 2, gy0 + 4 * step + 2, gx0 + 2 * step - 2, gy0 + 5 * step - 2, INK_HEADING_COLOR, 0.88)
-	canvas.draw_line(gx0 + step + 2, gy0 + 4 * step + 2, gx0 + 2 * step - 2, gy0 + 5 * step - 2, INK_HEADING_COLOR, 0.72)
-	canvas.draw_line(gx0 + 2 * step - 2, gy0 + 4 * step + 2, gx0 + step + 2, gy0 + 5 * step - 2, INK_HEADING_COLOR, 0.72)
+		canvas.draw_text(upper_cap, lx, y0 + size_px + 6, INK_MUTED_COLOR, 1, 0.86, content_x_end, false)
 
 
 static func _measure_text_px(text: String, scale: int) -> int:
