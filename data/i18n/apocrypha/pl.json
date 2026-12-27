@@ -1,0 +1,468 @@
+{
+  "locale": "pl",
+  "categories": {
+    "history": "Ø · Kroniki",
+    "curiosities": "Ø · Osobliwości",
+    "events": "Ø · Anomalie",
+    "misc": "Ø · Luźne Karty"
+  },
+  "books": {
+    "apoc_ledger_01": {
+      "title": "Inwentarz Pierwszego Pierścienia",
+      "subtitle": "Raport techniczny kontroli metrycznej · Tom I",
+      "series_label": "Kroniki Taygety",
+      "pages": [
+        {
+          "heading": "I. POMIAR WEWNĘTRZNY",
+          "body": "Kontrola pierwszego pierścienia wykazała obwód użytkowy większy niż rzut podłogi. Każda przegroda mieści więcej grzbietów, niż wskazuje pierwotny plan.\n\nNie dobudowano murów. Regały po prostu zachowują stały dystans od stołu.",
+          "footnote": "Ref. Ø-01 · Archiwum bez podpisu"
+        },
+        {
+          "heading": "II. PRZESUNIĘTY INDEKS",
+          "body": "Przy przeliczaniu modułów zgodnie z ruchem wskazówek zegara ostatni zajmuje miejsce już zapisane na początku obchodu.\n\nZaleca się zapisywać tylko kod serii i pomijać bezwzględny numer wnęki.",
+          "footnote": "Odchylenie: +1 moduł"
+        },
+        {
+          "heading": "III. NOTA KOŃCOWA",
+          "body": "Tomy znalezione poza głównym katalogiem nie mają odpowiadającego pliku źródłowego na dysku.\n\nPowinny pozostać zgrupowane seriami w osobnym skrzydle ze znakiem Ø.",
+          "footnote": "Koniec Tomu I · Dalej w Ø-02"
+        }
+      ]
+    },
+    "apoc_ledger_02": {
+      "title": "Plan Galerii Bez Schodów",
+      "subtitle": "Pionowy pomiar górnych poziomów · Tom II",
+      "series_label": "Kroniki Taygety",
+      "pages": [
+        {
+          "heading": "I. NIEDOSTĘPNE PIĘTRA",
+          "body": "Ponad zasięgiem człowieka ciągną się pełne pierścienie półek. Nie ma schodów, kładek ani poręczy łączących podłogę z górnymi galeriami.\n\nInwentarz potwierdza, że wszystkie górne tomy stoją prosto i stabilnie.",
+          "footnote": "Ref. Ø-02 · Pomiar optyczny"
+        },
+        {
+          "heading": "II. PRZYWOŁANIE BOCZNE",
+          "body": "Gdy żądany jest odległy regał, ruch odbywa się jednocześnie pionowo i promieniowo. Przedni moduł ustępuje bez kolizji.\n\nGeometria pustki tłumi zamianę, nie zmieniając światła na stole.",
+          "footnote": "Schemat pierścieni"
+        },
+        {
+          "heading": "III. OBSERWACJA",
+          "body": "Żaden pomiar nie sięgnął rzeczywistego dna bębna pod podestem stołu. Mgła ogranicza widoczność dla skupienia lektury.",
+          "footnote": "Koniec Tomu II · Dalej w Ø-03"
+        }
+      ]
+    },
+    "apoc_ledger_03": {
+      "title": "Raport Rozbieżnego Zliczenia",
+      "subtitle": "Audyt po krótkim zgaszeniu lampy · Tom III",
+      "series_label": "Kroniki Taygety",
+      "pages": [
+        {
+          "heading": "I. NOCNA ROZBIEŻNOŚĆ",
+          "body": "Trzy kolejne kontrole wykonano tuż po wyłączeniu lampy biurkowej.\n\nZa każdym razem łączna liczba grzbietów rosła dokładnie o jeden bez zmiany plików.",
+          "footnote": "Ref. Ø-03 · Protokół niskiego światła"
+        },
+        {
+          "heading": "II. ZACHOWANIE INDEKSU",
+          "body": "Nadmiarowy tom nigdy nie pojawia się dwa razy z rzędu w tej samej luce. Jego oprawa odpowiada ciemnej tonacji sali.\n\nAutomatyczne uzgodnienie wyklucza go z katalogu przy kolejnym otwarciu.",
+          "footnote": "Status: nawracająca niezgodność"
+        },
+        {
+          "heading": "III. ZAPIS KOŃCOWY",
+          "body": "Jeśli lampa zadrży pod koniec tej lektury, nie ma potwierdzonej usterki elektrycznej. Żarnik jedynie towarzyszy zamknięciu rachunku.",
+          "footnote": "Koniec serii Taygeta"
+        }
+      ]
+    },
+    "apoc_curio_menger": {
+      "title": "Zeszyt Podziałów Sześciennych",
+      "subtitle": "Notatki o gąbce Mengera i okresowych pustkach",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. REGUŁA CIĘCIA",
+          "body": "Sześcian dzieli się na 27 równych podsześcianów. Usuwa się kostkę środkową oraz sześć pośrodku każdej ściany.\n\nPozostaje 20 równych brył. Procedura powtarza się bez końca w każdym elemencie.",
+          "footnote": "Wymiar Hausdorffa: ~2.7268"
+        },
+        {
+          "heading": "II. PRZEKRÓJ REKURENCYJNY",
+          "body": "W kroku n objętość dąży do (20/27)^n i zbiega do zera. W tej samej granicy pole powierzchni rośnie bez ograniczeń.\n\nTo struktura o nieskończonym brzegu zamknięta w skończonej przestrzeni.",
+          "footnote": "Przekrój poziomu 3"
+        },
+        {
+          "heading": "III. WNIOSEK ARCHITEKTONICZNY",
+          "body": "Biblioteka wycięta jak gąbka Mengera mieściłaby niekończące się korytarze w jednym bloku sześciennym, zachowując zawsze więcej powierzchni niż materii.",
+          "footnote": "Uwaga geometryczna · Bez źródła"
+        }
+      ]
+    },
+    "apoc_curio_borges": {
+      "title": "Notatki o Niepełnych Katalogach",
+      "subtitle": "Paradoksy autoreferencji w zamkniętych archiwach",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. INDEKS INDEKSU",
+          "body": "Każdy katalog obejmujący samego siebie jako pozycję wymaga dodatkowego wiersza na zapis własnej rewizji.\n\nGdy tabela rośnie, plik stale pozostaje w tyle za faktycznym zbiorem.",
+          "footnote": "Ref. Ø-C2 · Nota bibliograficzna"
+        },
+        {
+          "heading": "II. CELOWA LUKA",
+          "body": "Ze względów formalnych pewne systemy utrzymują niewymienioną przegródkę aż do pierwszego użycia pasującego elementu.\n\nPrzed podjęciem brak jest nieodróżnialny od nieistnienia.",
+          "footnote": "Schemat komórki zastrzeżonej"
+        },
+        {
+          "heading": "III. KONKLUZJA",
+          "body": "Pełny spis wszystkich tomów bez pochodzenia nie mógłby nigdy widnieć na liście, którą sam zarządza.",
+          "footnote": "Koniec noty · Osobliwości"
+        }
+      ]
+    },
+    "apoc_event_blackout": {
+      "title": "Protokół Wygaszenia Lampy",
+      "subtitle": "Procedura lektury w cyklu kontrolowanego cienia",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. PRZEZNACZENIE",
+          "body": "Dokument opisuje oczekiwane zachowanie, gdy niezarejestrowany tom jest przeglądany bezpośrednio pod stożkiem światła lampy.\n\nLektura uruchamia natychmiastową weryfikację licznika indeksu.",
+          "footnote": "Ref. Ø-E1 · Powiązane zdarzenie"
+        },
+        {
+          "heading": "II. SEKWENCJA",
+          "body": "Podczas przewracania kart lampa utrzymuje napięcie znamionowe. Nie wymaga ręcznego polecenia.\n\nImpuls wygaszenia następuje dopiero po ostatnim akapicie.",
+          "footnote": "Czas trwania: przejściowy"
+        },
+        {
+          "heading": "III. WYKONANIE",
+          "body": "Po ukończeniu przeglądu system krótko przerywa oświetlenie, aby przywrócić bazowy poziom sali.",
+          "footnote": "Zapis ukończony"
+        }
+      ]
+    },
+    "apoc_event_menger_gate": {
+      "title": "Załącznik IV: Przejście Bez Ściany",
+      "subtitle": "Aneks przestrzenny związany z cięciem sześcianu",
+      "series_label": "Anomalie Przestrzenne",
+      "pages": [
+        {
+          "heading": "I. NIECIĄGŁOŚĆ",
+          "body": "W pewnych punktach granicy obwodu lita powierzchnia rzednie do cienkiej siatki krawędzi. Pozorna głębokość przestaje odpowiadać krańcowi sali.",
+          "footnote": "Ref. Ø-E2 · Aneks IV"
+        },
+        {
+          "heading": "II. PROFIL OTWARCIA",
+          "body": "Model odpowiada rekurencyjnemu przekrojowi trzeciego poziomu. Środkowe pustki biegną wzdłuż jednej osi ortogonalnej.\n\nOtwarcie nie widnieje na standardowym planie.",
+          "footnote": "Kod wewnętrzny: noclip_menger"
+        },
+        {
+          "heading": "III. WARUNEK WYZWOLENIA",
+          "body": "Ukończenie tego załącznika zapisuje znacznik przestrzenny do późniejszego przetworzenia przez otoczenie.",
+          "footnote": "Zaczep uzbrojony · Akcja zapisana"
+        }
+      ]
+    },
+    "apoc_misc_margin": {
+      "title": "Luźna Karta Bez Oprawy",
+      "subtitle": "Osobny fragment bez zadeklarowanej serii",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. LUŹNA UWAGA",
+          "body": "Strona odzyskana bez okładki, pieczęci i odsyłaczy. Zawiera wyłącznie kreski kontrolne rysowane twardym ołówkiem.",
+          "footnote": "Ref. Ø-M1 · Luźna karta"
+        },
+        {
+          "heading": "II. MARGINES",
+          "body": "\"Nie włączać do głównego zbioru. Zachować jedynie kolejność, w jakiej została znaleziona na podłodze.\"",
+          "footnote": "Bez daty · Bez podpisu"
+        },
+        {
+          "heading": "III. ODWRÓT",
+          "body": "Odwrotna strona jest pusta, z wyjątkiem dwóch krótkich śladów w prawym dolnym rogu wskazujących złożenie na pół.",
+          "footnote": "Koniec fragmentu"
+        }
+      ]
+    },
+    "apoc_dream_dissociation": {
+      "title": "Zeszyt Dysocjacji",
+      "subtitle": "Prawo Trwałości przez Spojrzenie",
+      "series_label": "Akta Obserwatora",
+      "pages": [
+        {
+          "heading": "I. Początkowe Odchylenie",
+          "body": "Z początku świat był racjonalny i czytelny. Każdy przedmiot odpowiadał nazwie i funkcji. Pierwsze błędy były subtelne: dywan wpisano jako ścierkę, niebieski stół stał się fioletowy, a lina łańcuchem. Uznałem to za własny błąd.",
+          "footnote": "AKTA Ø-01 · PALETA: OCHRA · JAWNOŚĆ: BRAK"
+        },
+        {
+          "heading": "II. Nałożenie",
+          "body": "Wkrótce kształt przestał słuchać czasu. Rzeczy z różnych dni znów zajęły ten sam punkt, ułożone w pokoju jak wersje, których przestrzeń nie umiała odrzucić. Inni to zauważali, ale nikt nie mówił.",
+          "footnote": "PERSPEKTYWA: ŚWIADEK · OBECNY"
+        },
+        {
+          "heading": "III. Ostatni Dzień",
+          "body": "Gdy nastał ostatni dzień, cały dom z trudem zachowywał kontury. Z tyłu dwoje świadków stało nieruchomo, gdy podwórze rozpadało się w ciszy. Zwierzę weszło na słup i zawisło poziomo, trzymając się tylko przednimi łapami.",
+          "footnote": "ANOMALIA POSTAWY · TYLNE PODWÓRZE"
+        },
+        {
+          "heading": "IV. Błąd Zapisu",
+          "body": "Próbowałem zrobić zdjęcie. Migawka przyspieszyła rozpad. Na zdjęciu zwierzę znikło; w tym samym kadrze stali dawni znajomi. Powtórzyłem ujęcie bez ruchu i pojawiła się obca twarz zbyt blisko obiektywu.",
+          "footnote": "ODCHYLENIE OPTYCZNE · 2. EKSPOZYCJA"
+        },
+        {
+          "heading": "V. Naga Ściana",
+          "body": "Wycelowałem w pustą ścianę obok. Zdjęcie oddało uśmiechnięte postacie tam, gdzie nikogo nie było. Pokazałem ekran świadkom. Jedna osoba wyszła przez drzwi do zwykłych spraw i zniknęła ze wszystkich pokoi.",
+          "footnote": "UTRATA KONTAKTU · ŚWIADEK 02 BRAK"
+        },
+        {
+          "heading": "VI. Hipoteza Słońca",
+          "body": "Zostaliśmy we dwoje. Na zewnątrz słońce zdawało się za wielkie i lało ciężką żółć mimo zasłon. Wyciągnąłem regułę: obiekt zachowuje formę tylko, gdy ktoś na niego patrzy i pamięta, czym jest. Słońce rozpadło się pierwsze.",
+          "footnote": "HIPOTEZA TRWAŁOŚCI · AKTYWNA PAMIĘĆ"
+        },
+        {
+          "heading": "VII. Odwrócenie Wzroku",
+          "body": "Dowód czekał na podwórzu: gdy odwróciliśmy oczy od zwierzęcia do zdjęć, zapomnieliśmy jego kształt i stało się abstrakcyjne. Liny skręciły się w łańcuchy; uchwyty szafki stały się metalowymi gadami w korytarzu.",
+          "footnote": "KORYTARZ WEWNĘTRZNY · OSTATNIE PRZEJŚCIE"
+        },
+        {
+          "heading": "VIII. Nieistnienie",
+          "body": "Wyszliśmy po ostatni rzut oka na horyzont. Utrzymywanie w pamięci własnego ciała, gdy wszystko topniało, było nie do zniesienia. Przy drzwiach chciałem zatrzymać kształt ostatniego świadka i zapomniałem patrzeć na siebie.",
+          "footnote": "KONIEC ZAPISU · FORMA I CZAS UTRACONE"
+        }
+      ]
+    },
+    "apoc_dream_window_double": {
+      "title": "Sobowtór w Ramie Okna",
+      "subtitle": "Dawny plan i utrata głosu",
+      "series_label": "Akta Obserwatora",
+      "pages": [
+        {
+          "heading": "I. Stary Plan",
+          "body": "Budynek nie odpowiadał obecnemu stanowi. Remont jeszcze nie istniał: z tyłu stał stary otwarty warsztat, a okno sypialni wychodziło w wąski korytarz cienia. Cały dom podlegał planowi rozebranemu przed laty.",
+          "footnote": "AKTA Ø-02 · PALETA: MROK · NAWROTNY"
+        },
+        {
+          "heading": "II. Pusty Pokój",
+          "body": "Rozmowy toczyły się w dwóch pokojach: w sypialni i w kuchni. Na zewnątrz była gęsta noc, przecięta rozproszonym światłem z tyłu. Gdy grupa z sypialni poszła do kuchni, zostałem na parę sekund.",
+          "footnote": "ROZPROSZONE ŚWIATŁO · OTWARTE OKNO"
+        },
+        {
+          "heading": "III. Pół Twarzy",
+          "body": "Przechodząc za resztą, ujrzałem kogoś w otwartym oknie. Pół twarzy wyglądało z ciemności o dokładnych rysach krewnego, którego zostawiłem w kuchni. Uznałem to za żart i ruszyłem do sąsiedniego pokoju.",
+          "footnote": "OBSERWACJA ZEWNĘTRZNA · TYLNE OKNO"
+        },
+        {
+          "heading": "IV. Zamknięte Drzwi",
+          "body": "Siedział w środku i spokojnie rozmawiał z innymi. Drzwi na podwórze były zamknięte na klucz; żaden zamek ani zawias nie drgnął. Nie istniała żadna fizyczna droga między oknem a tym krzesłem.",
+          "footnote": "SPRZECZNOŚĆ PRZEJŚCIA · DRZWI ZAMKNIĘTE"
+        },
+        {
+          "heading": "V. Afonia",
+          "body": "Próbowałem ostrzec stół. Gardło zacisnęło się w suchy węzeł i żaden dźwięk nie przeszedł przez powietrze. Dotykałem ramion, machałem przed oczami. Rozmowy trwały bez przerwy, jakby pokój mnie nie widział.",
+          "footnote": "OBSERWATOR: OBECNY · ODPOWIEDŹ: BRAK"
+        },
+        {
+          "heading": "VI. Dopisek na Marginesie",
+          "body": "Ten, kto siedział w kuchni, był oryginałem. Ten, kto wyglądał przez zburzone okno, nie miał wpisu w domu. Notatka tu się urywa; brak danych, czy okno zamknięto przed świtem.",
+          "footnote": "KONIEC ZAPISU · BRAK KONTAKTU"
+        }
+      ]
+    },
+    "apoc_dream_false_lucidity": {
+      "title": "Szew Obwodu",
+      "subtitle": "Sfabrykowana pamięć i fałszywe przebudzenie",
+      "series_label": "Akta Obserwatora",
+      "pages": [
+        {
+          "heading": "I. Zszycie",
+          "body": "Za bramą szedłem prosto przez pole, które kończyło się tuż za murem domu. Takie połączenie nie istnieje w rzeczywistości: dwie odległe działki zszyto bez widocznej granicy dla ciągłości trasy.",
+          "footnote": "AKTA Ø-03 · FAŁSZYWE PRZEBUDZENIE"
+        },
+        {
+          "heading": "II. Cofnięcie Skali",
+          "body": "W garażu stał pojazd, który nigdy tam nie należał. Rozpoznałem błąd i założyłem świadomość. Za wewnętrznymi drzwiami była już noc, a mój wzrost zmalał. Usiadłem w kuchni, słuchając ciszy zamkniętych pokoi.",
+          "footnote": "PERSPEKTYWA: WSTECZNA · NAWROTNY"
+        },
+        {
+          "heading": "III. Wstawiona Pamięć",
+          "body": "Chciałem wrócić do dawnego wydarzenia. Scena natychmiast się zresetowała, a wiek cofnął jeszcze bardziej. Zdarzenie uznane za dawne zaszło pięć minut temu. Dom opustoszał do ostatniego domownika.",
+          "footnote": "PAMIĘĆ: WYTWORZONA W CYKLU"
+        },
+        {
+          "heading": "IV. Fałszywe Przebudzenie",
+          "body": "Wszystko ściemniało i obudziłem się. Przed ekranem włączyłem głos do dwóch znajomych. Zanim zacząłem, jeden stwierdził, że podwórze wygląda źle: postacie znieruchomiały, a jedno ciało straciło fakturę.",
+          "footnote": "KANAŁ GŁOSOWY · DANE NIEPRZEKAZANE"
+        },
+        {
+          "heading": "V. Ściśnięcie",
+          "body": "Jak widzieli podwórze z daleka i wiedzieli przed moją opowieścią? Zapadła sucha cisza na linii. Potem cichy głos powiedział: on wciąż śpi; zaraz się zorientuje.",
+          "footnote": "OBSERWATOR: OBECNY · PRZEŁAMANIE WARSTWY"
+        },
+        {
+          "heading": "VI. Aneks",
+          "body": "Cały pokój został ściągnięty do środka, miażdżąc ściany i myśli aż do rozpadu. Zapisuję to po drugim otwarciu oczu. Nic nie gwarantuje, że pod tym stołem nie ma kolejnej warstwy.",
+          "footnote": "KONIEC ZAPISU · WERYFIKACJA W TOKU"
+        }
+      ]
+    },
+    "apoc_dream_barricaded_house": {
+      "title": "Zabarykadowany Dom",
+      "subtitle": "Relacja z trzech perspektyw na dachu",
+      "series_label": "Zapisy Szarej Dzielnicy",
+      "pages": [
+        {
+          "heading": "I. Martwa Dzielnica",
+          "body": "Cała dzielnica zdawała się oddana czasowi. Domy niszczały pod mętnym, zachmurzonym niebem bez widocznej przyczyny. Szedłem z nieznaną towarzyszką, aż znaleźliśmy znajomy budynek zabity deskami.",
+          "footnote": "AKTA Ø-04 · PALETA: SZAROŚĆ I OCHRA"
+        },
+        {
+          "heading": "II. Otwarcie",
+          "body": "Wyważyliśmy wejście. W środku plan mieszał przeszłość, teraźniejszość i zużytą przyszłość. Została mniej niż piąta część mebli pod grubym kurzem. Drewniane sufity uginały się od wilgoci.",
+          "footnote": "STRUKTURA: PONOWNE ZASIEDLENIE"
+        },
+        {
+          "heading": "III. Dwoje Innych",
+          "body": "Zrobiliśmy drabiny, zdjęliśmy deski i zdrapaliśmy kurz. Potem przyszły jeszcze dwie osoby. Nie byli obcy: dzieliliśmy jedną świadomość w trzech ciałach. Wiedzieli, że zostało im mało czasu.",
+          "footnote": "PERSPEKTYWA: POTRÓJNA · OBECNY"
+        },
+        {
+          "heading": "IV. Dach o Zmierzchu",
+          "body": "Pod wieczór słaba złota nić przebiła szarą mgłę za domami. Oboje pracowali bez przerwy na tylnym dachu, kładąc ostatnie dachówki. Nie mieli lęku — tylko spokojny pośpiech.",
+          "footnote": "NISKI HORYZONT · NAPRAWA TRWA"
+        },
+        {
+          "heading": "V. Podwójne Pożegnanie",
+          "body": "Pierwszy stracił siły wśród łat. Powiedział, że nadszedł jego czas, pomachał drugiemu i padł martwy. Widziałem upadek z zewnątrz i czułem go w środku. Chwilę później drugi też się pożegnał i runął.",
+          "footnote": "STRATY: 02 · WSPÓLNA PERSPEKTYWA"
+        },
+        {
+          "heading": "VI. Kto Zostaje",
+          "body": "Podszedłem na dachu po ostatnie pożegnanie, świadomy, że niedługo moja kolej. Tylko pierwsza towarzyszka, z którą nie dzieliłem spojrzenia, zostanie żywa w naprawionym domu.",
+          "footnote": "KONIEC ZAPISU · POŁĄCZENIE NIEPEŁNE"
+        }
+      ]
+    },
+    "apoc_dream_transcription_mansion": {
+      "title": "Lada Transkrypcji",
+      "subtitle": "Nałożona ulica i datowane książeczki",
+      "series_label": "Zapisy Szarej Dzielnicy",
+      "pages": [
+        {
+          "heading": "I. Nałożony Kwartał",
+          "body": "Gdy szliśmy ulicą o zmroku dużą grupą, droga wydłużyła się o odcinek nieobecny na mapie: cały kwartał włożony w dzielnicę ze starą fabryką i zamkniętym dworkiem po drugiej stronie podwórza.",
+          "footnote": "AKTA Ø-05 · NAWRÓT: DÉJÀ VU"
+        },
+        {
+          "heading": "II. Listwy i Pamięć",
+          "body": "Pamiętałem, że byłem tu w 2010 roku, choć wiek czynił to nieprawdopodobnym. W fabryce leżały równoległe listwy do spania. Dziwnie wygodne. Grupa ustaliła ostrożność przed przejściem do dworku.",
+          "footnote": "DATA ODNIESIENIA: 2010 · RÓŻNICA WIEKU"
+        },
+        {
+          "heading": "III. Dom w Ruchu",
+          "body": "Za wejściem rozwidlały się dwa korytarze. Wnętrze stało jakby w miejscu, z półotwartymi szufladami. Dalej przedmioty same się przesuwały i słychać było suche stuknięcia. Nikt się nie dziwił.",
+          "footnote": "OTOCZENIE: BIERNE · RUCH ZWYKŁY"
+        },
+        {
+          "heading": "IV. Recepcja Wyjścia",
+          "body": "Drzwi wyjścia nie pasowały do fasady. Prowadziły do wąskiej recepcji opuszczonego hotelu z grubą księgą podpisów. Ostatnie wpisy miały ponad dziesięć lat. Wszyscy stanęli w kolejce.",
+          "footnote": "LADA WYJŚCIA · OBOWIĄZKOWY PODPIS"
+        },
+        {
+          "heading": "V. Stemplowane Książeczki",
+          "body": "Za ladą milcząca postać stemplowała małe broszury bieżącym rokiem. Obok leżały trzy maleńkie książeczki z datą 2010. Nie tknąłem ich i wziąłem wyłącznie bieżący egzemplarz.",
+          "footnote": "WYDANIA: 2010 / BIEŻĄCE"
+        },
+        {
+          "heading": "VI. Treść",
+          "body": "Przed schowaniem przerzuciłem kilka kart. W środku był pełny zapis wszystkiego, co zaszło w domu, z podziałem na głosy i imiona. Były tam moje zdania — a z przodu dialogi z poprzedniego wieku.",
+          "footnote": "KONIEC ZAPISU · EGZEMPLARZ ZACHOWANY"
+        }
+      ]
+    },
+    "apoc_dream_sealed_depot": {
+      "title": "Inwentarz Zapieczętowanego Magazynu",
+      "subtitle": "Niemożliwe normy i przerwa w czasie",
+      "series_label": "Zapisy Szarej Dzielnicy",
+      "pages": [
+        {
+          "heading": "I. Szpara w Dachu",
+          "body": "Nad bocznym murem starego budynku przesunięta dachówka otwierała przejście do zamkniętego magazynu. Światło ukazywało stosy dysków i pudeł w kurzu, zawieszone między ostatnią wizytą właściciela a tą, która nie nastąpi.",
+          "footnote": "AKTA Ø-06 · JAWNOŚĆ: OBECNA"
+        },
+        {
+          "heading": "II. Sąsiadka Naprzeciw",
+          "body": "Od ulicy brama była zamknięta na kłódkę. Starsza kobieta z naprzeciwka wyjaśniła, że skład należał do zmarłego dawno kolekcjonera; od jego śmierci żadne drzwi nie drgnęły i tak zostanie do jej odejścia.",
+          "footnote": "PRZEKAZ USTNY · WSTĘP WZBRONIONY"
+        },
+        {
+          "heading": "III. Nieistniejące Normy",
+          "body": "Nazajutrz zeszliśmy otworem. Wśród sprzętu był wewnętrzny schowek odblokowany od środka. Części łamały normy: kieszenie dysków dokładnie na 3 cale i moduły DDR2 zapieczętowane na 3000 MHz.",
+          "footnote": "ANOMALIA · NIEMOŻLIWY SPRZĘT"
+        },
+        {
+          "heading": "IV. Narożnik Muru",
+          "body": "Gdy część muru runęła i światło zalało podwórze, sekret znikł. Jednak dokładnie na załamaniu cegły stała kobieta z naprzeciwka. Milczała i patrzyła bez mrugnięcia, niezauważana przez innych.",
+          "footnote": "ŚWIADEK ZEWNĘTRZNY · CAŁKOWITA CISZA"
+        },
+        {
+          "heading": "V. Zjełczała Gorycz",
+          "body": "Na końcu półek leżały żółte paczki starych herbatników. Otworzyłem jedną i spróbowałem. Smak utlenionego tłuszczu i suchej goryczy wypełnił usta — i pozostał prawdziwy, nawet gdy magazyn zniknął.",
+          "footnote": "KONIEC ZAPISU · TRWAŁY OSAD"
+        }
+      ]
+    },
+    "apoc_dream_oppressive_annex": {
+      "title": "Ćwiczenie 666",
+      "subtitle": "Protokół dwupiętrowej przybudówki",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Szara Sala",
+          "body": "Długi dwupiętrowy budynek o bezbarwnych ścianach i sześciu sztywnych rzędach ławek. Na każdej leżały dwa zeszyty: A4 i mniejszy. Nikomu nie wolno było patrzeć na boki, podnosić ręki ani wstawać.",
+          "footnote": "AKTA Ø-07 · PALETA: SZARA · NAWROTNY"
+        },
+        {
+          "heading": "II. Suchy Rozkaz",
+          "body": "Instruktor podał tylko numer zadania — 333 lub 666 — oraz stronę. Nikt nie znał kary za błąd, lecz sala reagowała, jakby pomyłka oznaczała wyrok. Na najmniejsze spojrzenie nadzorcy głowy opadały.",
+          "footnote": "REŻIM CISZY · ZADANIE NIEJASNE"
+        },
+        {
+          "heading": "III. Absurdalna Pochwała",
+          "body": "Połowa klasy zdawała się kończyć, gdy ja wciąż szukałem treści. Drugi instruktor stanął w drzwiach i głośno uznał grupę za porażkę, prócz ucznia z drugiej ławki — jedynego wartościowego tutaj.",
+          "footnote": "OCENA · KOLUMNA 1, RZĄD 2"
+        },
+        {
+          "heading": "IV. Niedokończone Osie",
+          "body": "Przeczytałem pytanie w ciężkiej ciszy. Jak być jedynym zdolnym bez zrozumienia metody? Gdy zacząłem rysować dwie prostopadłe osie, ktoś z tyłu wstał, dostał ostre spojrzenie i usiadł. Odpowiedź nie powstała.",
+          "footnote": "KONIEC ZAPISU · PRACA NIEODDANA"
+        }
+      ]
+    },
+    "apoc_dream_two_envelopes": {
+      "title": "Dwie Koperty w Podszewce",
+      "subtitle": "Chłodna uprzejmość i nietknięty obiekt",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Mebel Bez Pochodzenia",
+          "body": "W pokoju stało tapicerowane siedzisko niewiadomego pochodzenia. Sprawdzając tkaninę pod spodem, znalazłem dwie koperty w podszewce: jedną luźną na rozdartym materiale i drugą przyklejoną taśmą znacznie wyżej.",
+          "footnote": "AKTA Ø-08 · OBSERWATOR: OBECNY"
+        },
+        {
+          "heading": "II. Pierwsza Koperta",
+          "body": "Gdy wszedł wrogi znajomy, zachowałem nienaganną uprzejmość i pokazałem tylko upuszczoną kopertę. Usiedliśmy naprzeciwko na metalowej pokrywie włazu przed zmienionym domem o ścianie na trzy piętra.",
+          "footnote": "OBWÓD ZEWNĘTRZNY · ZMIENIONA SKALA"
+        },
+        {
+          "heading": "III. Kamienie",
+          "body": "W pierwszej kopercie były dziesiątki małych białych, niebieskich i różowych kamieni kształtu i rozmiaru ostatniego paliczka. Wyjmował je po jednym podczas uprzejmej rozmowy bez cienia zaufania.",
+          "footnote": "ZAWARTOŚĆ · WIDOCZNA PRÓBKA"
+        },
+        {
+          "heading": "IV. To, Co Zostało Zamknięte",
+          "body": "Po powrocie rzuciłem ostatnie spojrzenie pod siedzisko. Druga koperta wciąż wisiała na taśmie w ciemnym wnętrzu podszewki. Nikt jej nie widział, nikt o niej nie wspomniał i żadna dłoń jej nie dotknęła. Zostaje zapieczętowana.",
+          "footnote": "KONIEC ZAPISU · DRUGI TOM NIETKNIĘTY"
+        }
+      ]
+    }
+  }
+}

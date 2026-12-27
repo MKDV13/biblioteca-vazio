@@ -3498,6 +3498,29 @@ func refresh_localization() -> void:
 		_help_overlay.refresh_localization()
 	if _pause_menu != null:
 		_pause_menu.refresh_localization()
+	_invalidate_live_page_generation(true, false)
+	if not _active_apocryphal_book_id.is_empty() and _book_anim_state.has_active_book():
+		var refreshed_proj: ShelfProjection = ApocryphaStateStore.build_book_projection(_active_apocryphal_book_id)
+		if refreshed_proj != null and not refreshed_proj.items.is_empty():
+			var total_pages: int = refreshed_proj.items.size()
+			var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
+			var source_id: String = ApocryphaCatalog.make_source_id(_active_apocryphal_book_id)
+			var src: SourceRecord = refreshed_proj.items[0].source
+			_carried_projection = refreshed_proj
+			_carried_book_group = ShelfBookGroup.new(
+				"book:" + source_id,
+				source_id,
+				src,
+				refreshed_proj.title,
+				src.get_spine_color() if src != null else SourceRecord.DEFAULT_SPINE_COLOR,
+				refreshed_proj.items
+			)
+			_carried_item = refreshed_proj.items[current_idx]
+			if _book_anim_state.is_open_on_desk():
+				_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
+				_sync_desk_book_ui(false)
+	elif _book_anim_state.is_open_on_desk():
+		_sync_desk_book_ui(false)
 	_sync_pause_menu_state()
 	_sync_shelves_raised_ui()
 

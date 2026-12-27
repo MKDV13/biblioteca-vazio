@@ -1,0 +1,468 @@
+{
+  "locale": "it",
+  "categories": {
+    "history": "Ø · Cronache",
+    "curiosities": "Ø · Curiosità",
+    "events": "Ø · Anomalie",
+    "misc": "Ø · Fogli Sciolti"
+  },
+  "books": {
+    "apoc_ledger_01": {
+      "title": "Inventario del Primo Anello",
+      "subtitle": "Registro tecnico di verifica metrica · Tomo I",
+      "series_label": "Cronache di Taygeta",
+      "pages": [
+        {
+          "heading": "I. MISURA INTERNA",
+          "body": "La verifica del primo anello ha rilevato un perimetro utile maggiore della proiezione del pavimento. Ogni campata ospita più dorsi di quanto dichiari la pianta originale.\n\nNon vi è stata nuova muratura. Gli scaffali mantengono semplicemente distanza costante dal tavolo.",
+          "footnote": "Rif. Ø-01 · Archivio senza firma"
+        },
+        {
+          "heading": "II. INDICE SPOSTATO",
+          "body": "Ricontando i blocchi in senso orario, l'ultimo modulo occupa una posizione già segnata all'inizio del giro.\n\nSi raccomanda di registrare solo il codice di serie e ignorare il numero assoluto della baia.",
+          "footnote": "Scarto osservato: +1 modulo"
+        },
+        {
+          "heading": "III. NOTA DI CHIUSURA",
+          "body": "I volumi trovati fuori dal catalogo principale non possiedono file sorgente corrispondente su disco.\n\nDevono restare riuniti per serie in un'ala separata, marcata dal segno Ø.",
+          "footnote": "Fine Tomo I · Segue in Ø-02"
+        }
+      ]
+    },
+    "apoc_ledger_02": {
+      "title": "Pianta delle Gallerie Senza Scale",
+      "subtitle": "Rilievo verticale delle fasce superiori · Tomo II",
+      "series_label": "Cronache di Taygeta",
+      "pages": [
+        {
+          "heading": "I. LIVELLI INACCESSIBILI",
+          "body": "Oltre la portata umana proseguono anelli completi di scaffali. Non ci sono scale, passerelle né ringhiere tra il piano centrale e le gallerie elevate.\n\nL'inventario conferma che ogni volume superiore rimane verticale e stabile.",
+          "footnote": "Rif. Ø-02 · Rilievo ottico"
+        },
+        {
+          "heading": "II. RICHIAMO LATERALE",
+          "body": "Quando uno scaffale lontano viene richiesto, lo spostamento avviene insieme su asse verticale e radiale. Il modulo frontale cede il posto senza urto.\n\nLa geometria del vuoto assorbe il cambio senza alterare la luce del tavolo.",
+          "footnote": "Schema dei cerchi concentrici"
+        },
+        {
+          "heading": "III. OSSERVAZIONE",
+          "body": "Nessuna misura ha toccato il fondo reale del tamburo sotto la piattaforma. La nebbia contiene la visibilità per preservare la concentrazione.",
+          "footnote": "Fine Tomo II · Segue in Ø-03"
+        }
+      ]
+    },
+    "apoc_ledger_03": {
+      "title": "Rapporto di Conteggio Divergente",
+      "subtitle": "Verifica dopo spegnimento breve della lampada · Tomo III",
+      "series_label": "Cronache di Taygeta",
+      "pages": [
+        {
+          "heading": "I. DIVERGENZA NOTTURNA",
+          "body": "Tre verifiche successive sono state eseguite subito dopo lo spegnimento della lampada da tavolo.\n\nIn tutte, il totale dei dorsi è cresciuto di esattamente un'unità senza modifiche ai file.",
+          "footnote": "Rif. Ø-03 · Protocollo luce bassa"
+        },
+        {
+          "heading": "II. CONDOTTA DELL'INDICE",
+          "body": "Il volume in eccesso non compare mai due volte di seguito nello stesso vano. La sua legatura segue il tono scuro della sala.\n\nLa riconciliazione automatica lo esclude dal catalogo alla sessione successiva.",
+          "footnote": "Stato: anomalia ricorrente"
+        },
+        {
+          "heading": "III. REGISTRO FINALE",
+          "body": "Se la lampada oscilla al termine di questa lettura, non vi è guasto elettrico confermato. Il filamento accompagna soltanto la chiusura del conto.",
+          "footnote": "Fine della serie Taygeta"
+        }
+      ]
+    },
+    "apoc_curio_menger": {
+      "title": "Quaderno delle Suddivisioni Cubiche",
+      "subtitle": "Note sulla Spugna di Menger e vuoti periodici",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. REGOLA DI TAGLIO",
+          "body": "Si divide un cubo in 27 subcubi uguali. Si rimuovono il cubo centrale e i sei situati al centro di ogni faccia.\n\nRestano 20 solidi identici. La procedura si ripete senza fine in ciascuna parte residua.",
+          "footnote": "Dimensione di Hausdorff: ~2.7268"
+        },
+        {
+          "heading": "II. SEZIONE RICORSIVA",
+          "body": "A ogni iterazione n, il volume tende a (20/27)^n e converge a zero. Nello stesso limite, la superficie cresce senza tetto.\n\nÈ una struttura dal confine infinito racchiusa in spazio finito.",
+          "footnote": "Sezione trasversale livello 3"
+        },
+        {
+          "heading": "III. COROLLARIO ARCHITETTONICO",
+          "body": "Una biblioteca scolpita come spugna di Menger custodirebbe corridoi interminabili in un solo blocco cubico, serbando sempre più superficie che materia.",
+          "footnote": "Nota geometrica · Senza fonte"
+        }
+      ]
+    },
+    "apoc_curio_borges": {
+      "title": "Note sui Cataloghi Incompleti",
+      "subtitle": "Paradossi di autoriferimento in archivi chiusi",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. INDICE DELL'INDICE",
+          "body": "Ogni catalogo che include sé stesso come voce richiede una riga aggiuntiva per registrare la propria revisione.\n\nMentre la tabella cresce, il file resta strutturalmente indietro rispetto al fondo reale.",
+          "footnote": "Rif. Ø-C2 · Nota bibliografica"
+        },
+        {
+          "heading": "II. LACUNA VOLUTA",
+          "body": "Per economia formale, certi sistemi conservano uno scomparto non elencato finché il primo elemento corrispondente non viene toccato.\n\nPrima del ritrovamento, l'assenza non si distingue dall'inesistenza.",
+          "footnote": "Schema di cella riservata"
+        },
+        {
+          "heading": "III. CONCLUSIONE",
+          "body": "Un indice completo di tutti i volumi privi di origine non potrebbe mai comparire nella lista che esso stesso governa.",
+          "footnote": "Fine della nota · Curiosità"
+        }
+      ]
+    },
+    "apoc_event_blackout": {
+      "title": "Protocollo di Spegnimento della Lampada",
+      "subtitle": "Procedura di lettura in ciclo d'ombra controllata",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. SCOPO",
+          "body": "Questo documento descrive il comportamento atteso quando un volume non registrato viene consultato sotto il cono della lampada.\n\nLa lettura attiva un immediato controllo nel contatore dell'indice.",
+          "footnote": "Rif. Ø-E1 · Evento collegato"
+        },
+        {
+          "heading": "II. SEQUENZA",
+          "body": "Voltando i fogli, la lampada mantiene tensione nominale. Nessun comando manuale è richiesto durante l'esame.\n\nL'impulso di spegnimento avviene solo dopo l'ultimo paragrafo.",
+          "footnote": "Durata nominale: transitoria"
+        },
+        {
+          "heading": "III. ESECUZIONE",
+          "body": "Concluso l'esame di questo protocollo, il sistema interrompe brevemente la luce per ristabilire il livello base della sala.",
+          "footnote": "Registro concluso"
+        }
+      ]
+    },
+    "apoc_event_menger_gate": {
+      "title": "Appendice IV: Passaggio Senza Parete",
+      "subtitle": "Addendum spaziale legato al taglio cubico",
+      "series_label": "Anomalie Spaziali",
+      "pages": [
+        {
+          "heading": "I. DISCONTINUITÀ",
+          "body": "In alcuni punti del bordo periferico, la superficie solida si assottiglia in una trama fine di spigoli. La profondità apparente non coincide più con il limite della sala.",
+          "footnote": "Rif. Ø-E2 · Addendum IV"
+        },
+        {
+          "heading": "II. PROFILO DELL'APERTURA",
+          "body": "Il modello corrisponde alla sezione ricorsiva di terzo livello. I vuoti centrali si allineano lungo un asse ortogonale continuo.\n\nL'apertura non figura nella mappa architettonica.",
+          "footnote": "Codice interno: noclip_menger"
+        },
+        {
+          "heading": "III. CONDIZIONE DI INNESCO",
+          "body": "Completare questa appendice registra il marcatore spaziale corrispondente per l'elaborazione successiva dell'ambiente.",
+          "footnote": "Gancio armato · Azione registrata"
+        }
+      ]
+    },
+    "apoc_misc_margin": {
+      "title": "Foglio Sciolto Non Rilegato",
+      "subtitle": "Frammento isolato senza serie dichiarata",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. NOTA SCIOLTA",
+          "body": "Pagina recuperata senza copertina, timbro né rimandi. Contiene soltanto linee di riscontro tracciate a matita dura.",
+          "footnote": "Rif. Ø-M1 · Foglio sciolto"
+        },
+        {
+          "heading": "II. MARGINE",
+          "body": "\"Non archiviare col fondo principale. Conservare solo l'ordine in cui è stato trovato sul pavimento.\"",
+          "footnote": "Senza data · Senza firma"
+        },
+        {
+          "heading": "III. RETRO",
+          "body": "Il retro è bianco, salvo due brevi segni in basso a destra che indicano una piega a metà.",
+          "footnote": "Fine del frammento"
+        }
+      ]
+    },
+    "apoc_dream_dissociation": {
+      "title": "Quaderno di Dissociazione",
+      "subtitle": "La Legge della Persistenza tramite lo Sguardo",
+      "series_label": "Dossier dell'Osservatore",
+      "pages": [
+        {
+          "heading": "I. Lo Scarto Iniziale",
+          "body": "All'inizio il mondo restava razionale e leggibile. Ogni oggetto rispondeva al nome e alla funzione. I primi errori erano sottili: un tappeto risultava straccio; un tavolo blu virava al viola; una corda appariva catena. Preferii pensare a un errore mio.",
+          "footnote": "FILE Ø-01 · PALETTE: OCRA · LUCIDITÀ: ASSENTE"
+        },
+        {
+          "heading": "II. Sovrapposizione",
+          "body": "Presto la forma smise di obbedire al tempo. Oggetti visti in giorni diversi occupavano lo stesso punto, sovrapposti nello spazio come versioni che la stanza non sapeva scartare. Altri lo notavano, ma nessuno parlava.",
+          "footnote": "PROSPETTIVA: TESTIMONE · PRESENTE"
+        },
+        {
+          "heading": "III. L'Ultimo Giorno",
+          "body": "Quando cominciò l'ultimo giorno, tutta la casa lottava per tenere i contorni. Sul retro due testimoni restavano immobili mentre il cortile si disfaceva in silenzio. L'animale salì su un pilastro e restò sospeso in orizzontale, toccandolo solo con le zampe anteriori.",
+          "footnote": "ANOMALIA DI POSTURA · CORTILE SUL RETRO"
+        },
+        {
+          "heading": "IV. Errore di Scatto",
+          "body": "Tentai di fotografare la scena. Lo scatto accelerò la perdita di forma. Nell'immagine l'animale mancava; al suo posto stavano vecchie conoscenze sullo stesso piano. Ripetei senza muovermi: apparve un volto sconosciuto, troppo vicino all'obiettivo.",
+          "footnote": "RILIEVO OTTICO DIVERGENTE · 2ª ESPOSIZIONE"
+        },
+        {
+          "heading": "V. La Parete Nuda",
+          "body": "Puntai la lente sul muro vuoto accanto. La foto restituì figure sorridenti dove non c'era mai stato nessuno. Mostrai lo schermo ai testimoni. Di fronte a qualcosa di peggio del cortile che crollava, uno varcò la porta e sparì da ogni stanza.",
+          "footnote": "PERDITA CONTATTO · TESTIMONE 02 ASSENTE"
+        },
+        {
+          "heading": "VI. Ipotesi del Sole",
+          "body": "Restammo in due. Fuori il sole sembrava troppo grande e versava un giallo pesante ovunque nonostante le tende chiuse. Dedussi la regola: un oggetto tiene forma solo finché qualcuno lo guarda e ricorda cos'è. Il sole cedette per primo.",
+          "footnote": "IPOTESI DI PERSISTENZA · MEMORIA ATTIVA"
+        },
+        {
+          "heading": "VII. Lo Sguardo Distolto",
+          "body": "La prova era in cortile: appena distogliemmo gli occhi dall'animale per guardare le foto, dimenticammo la sua forma e divenne astratto. Le corde si attorsero in catene; le maniglie divennero rettili metallici lungo il corridoio.",
+          "footnote": "CORRIDOIO INTERNO · PASSAGGIO FINALE"
+        },
+        {
+          "heading": "VIII. Inesistenza",
+          "body": "Uscimmo per un ultimo sguardo all'orizzonte. Trattenere nella mente il proprio corpo mentre tutto si scioglieva era insostenibile. Vicino alla porta cercai di ricordare la forma dell'ultimo testimone e dimenticai di osservarmi.",
+          "footnote": "FINE DEL REGISTRO · FORMA E TEMPO PERSI"
+        }
+      ]
+    },
+    "apoc_dream_window_double": {
+      "title": "Duplicato nell'Infisso",
+      "subtitle": "Pianta precedente e perdita della voce",
+      "series_label": "Dossier dell'Osservatore",
+      "pages": [
+        {
+          "heading": "I. La Vecchia Pianta",
+          "body": "L'edificio non corrispondeva allo stato attuale. La ristrutturazione non esisteva: sul retro rimaneva il vecchio laboratorio aperto e la finestra della stanza guardava quel corridoio stretto d'ombra. Tutto seguiva una pianta demolita anni prima.",
+          "footnote": "FILE Ø-02 · PALETTE: BUIO · RICORRENTE"
+        },
+        {
+          "heading": "II. La Stanza Vuota",
+          "body": "Due gruppi parlavano in stanze distinte: una conversazione in camera, un'altra in cucina. Fuori la notte era fitta, tagliata solo da luce diffusa sul retro. Quando la camera si svuotò, restai indietro pochi secondi.",
+          "footnote": "LUCE DIFFUSA · FINESTRA APERTA"
+        },
+        {
+          "heading": "III. Mezzo Volto",
+          "body": "Attraversando la stanza per raggiungere gli altri, vidi qualcuno alla finestra aperta. Mezzo volto spiava dal buio esterno con l'aspetto esatto di un parente appena lasciato in cucina. Pensai a uno scherzo e andai di là.",
+          "footnote": "AVVISTAMENTO ESTERNO · FINESTRA SUL RETRO"
+        },
+        {
+          "heading": "IV. La Porta Chiusa",
+          "body": "Era seduto dentro, in calma conversazione con gli altri. La porta sul cortile era chiusa a chiave; nessun chiavistello né cardine aveva suonato. Non esisteva alcun percorso fisico tra la finestra e quella sedia.",
+          "footnote": "INCOERENZA DI TRANSITO · PORTA SIGILLATA"
+        },
+        {
+          "heading": "V. Afonia",
+          "body": "Provai ad avvisare la tavola. La gola si strinse in un nodo secco e nessun suono uscì. Toccai le spalle, agitai le braccia davanti agli occhi. I discorsi proseguirono senza pause, come se la stanza non mi registrasse.",
+          "footnote": "OSSERVATORE: PRESENTE · RISPOSTA: NULLA"
+        },
+        {
+          "heading": "VI. Nota a Margine",
+          "body": "Ciò che sedeva in cucina era l'originale. Ciò che spiava dalla finestra demolita non risultava nella casa. La nota s'interrompe qui; non consta che la finestra sia stata chiusa prima dell'alba.",
+          "footnote": "FINE DEL REGISTRO · NESSUN CONTATTO"
+        }
+      ]
+    },
+    "apoc_dream_false_lucidity": {
+      "title": "Sutura di Perimetro",
+      "subtitle": "Memoria fabbricata e falso risveglio",
+      "series_label": "Dossier dell'Osservatore",
+      "pages": [
+        {
+          "heading": "I. La Cucitura",
+          "body": "Uscito dal cancello, camminai dritto per un campo che sbucava subito dietro il muro di casa. Quel collegamento non esiste nella geografia reale: due terreni lontani erano stati cuciti senza confine visibile.",
+          "footnote": "FILE Ø-03 · LUCIDITÀ: FALSO RISVEGLIO"
+        },
+        {
+          "heading": "II. Scala Ridotta",
+          "body": "In garage c'era un veicolo che non era mai appartenuto al luogo. Riconobbi lo scarto e presunsi lucidità. Varcata la porta interna era già notte fonda e la mia statura era calata. Sedetti in cucina ascoltando le porte chiuse.",
+          "footnote": "PROSPETTIVA: RETROSPETTIVA · RICORRENTE"
+        },
+        {
+          "heading": "III. Memoria Inserita",
+          "body": "Volli usare la lucidità per rivedere un vecchio episodio. La scena si azzerò subito e l'età scese ancora. Ciò che credevo accaduto anni prima risaliva a cinque minuti avanti. La casa si svuotò del tutto.",
+          "footnote": "ORIGINE MEMORIA: CREATA NEL CICLO"
+        },
+        {
+          "heading": "IV. Il Falso Risveglio",
+          "body": "Tutto si oscurò e mi svegliai. Davanti allo schermo aprii la voce con due conoscenti. Prima che parlassi, uno notò che il cortile fuori era sbagliato: figure bloccate e un corpo privo di trama.",
+          "footnote": "CANALE VOCALE · DATO NON TRASMESSO"
+        },
+        {
+          "heading": "V. La Compressione",
+          "body": "Come vedevano il cortile da lontano e sapevano tutto prima del racconto? Un silenzio secco calò sulla linea. Poi una voce bassa disse: sta ancora dormendo; se ne accorgerà adesso.",
+          "footnote": "OSSERVATORE: PRESENTE · ROTTURA DI STRATO"
+        },
+        {
+          "heading": "VI. Addendum",
+          "body": "L'intera stanza fu tirata verso il centro, schiacciando pareti e pensieri fino a scomporsi. Lo annoto dopo aver riaperto gli occhi una seconda volta. Nulla esclude un altro strato sotto questo tavolo.",
+          "footnote": "FINE DEL REGISTRO · VERIFICA IN SOSPESO"
+        }
+      ]
+    },
+    "apoc_dream_barricaded_house": {
+      "title": "La Casa Barricata",
+      "subtitle": "Racconto delle tre prospettive sul tetto",
+      "series_label": "Registri del Quartiere Grigio",
+      "pages": [
+        {
+          "heading": "I. Il Quartiere Morto",
+          "body": "L'intero quartiere sembrava abbandonato al tempo. Le case deperivano sotto un cielo nuvoloso e opaco senza causa visibile. Io e una compagna ignota trovammo un'abitazione familiare, chiusa da assi e oggetti ammassati.",
+          "footnote": "FILE Ø-04 · PALETTE: GRIGIO E OCRA"
+        },
+        {
+          "heading": "II. Apertura",
+          "body": "Forzammo l'ingresso. Dentro la pianta mischiava passato, presente e un futuro consumato. Restava meno di un quinto dei mobili sotto polvere fitta. Soffitti lignei cedevano all'umidità e tegole giacevano sciolte.",
+          "footnote": "STRUTTURA: RIAPERTURA · DEGRADATA"
+        },
+        {
+          "heading": "III. Gli Altri Due",
+          "body": "Improvvisammo scale, togliemmo assi e pulimmo i muri. Poi arrivarono altre due persone ad aiutare. Non erano estranei: condividevamo la stessa coscienza in tre corpi. Sapevano di avere poco tempo.",
+          "footnote": "PROSPETTIVA: TRIPLA · PRESENTE"
+        },
+        {
+          "heading": "IV. Il Tetto al Tramonto",
+          "body": "A fine pomeriggio un filo dorato filtrò nella foschia grigia dietro le case. I due lavoravano senza sosta sul tetto posteriore posando le ultime tegole. Nessuna paura, solo urgenza calma.",
+          "footnote": "ORIZZONTE BASSO · RIPARAZIONE IN CORSO"
+        },
+        {
+          "heading": "V. Doppio Addio",
+          "body": "Il primo perse le forze tra i travicelli. Disse che era giunta la sua ora, salutò l'altro e cadde morto. Vidi la caduta da fuori e la sentii dentro. Subito dopo anche il secondo si congedò e cadde.",
+          "footnote": "PERDITE: 02 · PROSPETTIVA CONDIVISA"
+        },
+        {
+          "heading": "VI. Chi Resta",
+          "body": "Mi avvicinai per un addio postumo, sapendo che sarebbe toccato presto a me. Solo la compagna iniziale, fuori da quella vista comune, sarebbe rimasta viva ad abitare la casa riparata.",
+          "footnote": "FINE DEL REGISTRO · LEGAME INCOMPLETO"
+        }
+      ]
+    },
+    "apoc_dream_transcription_mansion": {
+      "title": "Il Bancone delle Trascrizioni",
+      "subtitle": "Via sovrapposta e libretti datati",
+      "series_label": "Registri del Quartiere Grigio",
+      "pages": [
+        {
+          "heading": "I. Isolato Sovrapposto",
+          "body": "Scendendo la strada al crepuscolo con un grande gruppo, la via si allungò in un tratto assente dalla mappa: un isolato intero inserito nel rione, con una vecchia fabbrica e un palazzo chiuso oltre il cortile.",
+          "footnote": "FILE Ø-05 · RICORRENZA: DÉJÀ VU"
+        },
+        {
+          "heading": "II. Listelli e Memoria",
+          "body": "Ricordavo di essere stato lì nel 2010, benché l'età lo rendesse improbabile. Dentro la fabbrica stavano coppie di listelli paralleli per dormire. Stranamente erano comodi. Valutammo i rischi prima di passare al palazzo.",
+          "footnote": "DATA RIFERIMENTO: 2010 · ETÀ INCOERENTE"
+        },
+        {
+          "heading": "III. La Casa in Moto",
+          "body": "All'ingresso due corridoi si biforcavano. L'interno pareva fermo nel tempo, con cassetti socchiusi e teli caduti. Più avanti oggetti scivolavano da soli e colpi secchi risuonavano. Nessuno si spaventava.",
+          "footnote": "AMBIENTE: INERTE · MOTO NORMALE"
+        },
+        {
+          "heading": "IV. La Reception d'Uscita",
+          "body": "La porta d'uscita non corrispondeva alla facciata. Si apriva in una stretta reception d'albergo abbandonato con un grosso registro firme. Le ultime datavano oltre dieci anni prima. Tutti fecero la fila per firmare.",
+          "footnote": "BANCONE D'USCITA · FIRMA OBBLIGATORIA"
+        },
+        {
+          "heading": "V. Libretti Timbrati",
+          "body": "Dietro il bancone una figura silenziosa timbrava piccoli libretti con l'anno corrente. Accanto restavano tre libretti minuscoli timbrati 2010. Evitai di toccarli e presi solo la copia recente.",
+          "footnote": "EDIZIONI: 2010 / CORRENTE"
+        },
+        {
+          "heading": "VI. Il Contenuto",
+          "body": "Prima di riporlo sfogliai alcune pagine. Conteneva la trascrizione integrale di quanto era successo in casa, per voci e nomi. C'erano mie frasi — e all'inizio, dialoghi del secolo precedente. Lo chiusi per dopo.",
+          "footnote": "FINE DEL REGISTRO · COPIA ARCHIVIATA"
+        }
+      ]
+    },
+    "apoc_dream_sealed_depot": {
+      "title": "Inventario del Deposito Sigillato",
+      "subtitle": "Standard inesistenti e tempo sospeso",
+      "series_label": "Registri del Quartiere Grigio",
+      "pages": [
+        {
+          "heading": "I. La Fessura sul Tetto",
+          "body": "Sopra il muro laterale di un vecchio palazzo, una tegola smossa apriva l'accesso a un deposito sigillato. La luce mostrava pile di dischi rigidi e scatole sotto polvere densa, ferme tra l'ultima visita del proprietario e una mai giunta.",
+          "footnote": "FILE Ø-06 · LUCIDITÀ: PRESENTE"
+        },
+        {
+          "heading": "II. La Vicina di Fronte",
+          "body": "Dalla strada il cancello restava chiuso. Una donna anziana di fronte spiegò che il deposito apparteneva a un collezionista morto anni prima; nessuna porta si era più aperta, e così sarebbe rimasto fino alla sua stessa fine.",
+          "footnote": "STORIA ORALE · ACCESSO VIETATO"
+        },
+        {
+          "heading": "III. Norme Impossibili",
+          "body": "Il giorno dopo scendemmo dall'apertura. Tra i pezzi c'era un locale interno sbloccato da dentro. I componenti violavano ogni norma: vani disco esattamente da 3 pollici e moduli DDR2 sigillati a 3000 MHz.",
+          "footnote": "ANOMALIA · HARDWARE IMPOSSIBILE"
+        },
+        {
+          "heading": "IV. Lo Spigolo del Muro",
+          "body": "Quando cadde parte del muro portando luce nel cortile, il segreto svanì. Eppure ferma sullo spigolo spezzato stava la signora di fronte. Non parlava; fissava l'interno senza battere ciglio, ignorata da tutti.",
+          "footnote": "TESTIMONE ESTERNA · SILENZIO TOTALE"
+        },
+        {
+          "heading": "V. Amaro Ossidato",
+          "body": "Sul fondo degli scaffali restavano pacchi gialli di biscotti intatti. Ne aprii uno e assaggiai. Il gusto di grasso ossidato e amaro secco restò in bocca — reale anche dopo che il deposito scomparve.",
+          "footnote": "FINE DEL REGISTRO · RESIDUO SENSORIALE"
+        }
+      ]
+    },
+    "apoc_dream_oppressive_annex": {
+      "title": "Esercizio 666",
+      "subtitle": "Protocollo dell'annesso a due piani",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. L'Aula Grigia",
+          "body": "Un lungo edificio di due piani dalle pareti spente e sei file rigide di banchi. Su ciascuno stavano due quaderni: uno A4 e uno più piccolo. Vietato guardarsi ai lati, alzare la mano o lasciare la sedia.",
+          "footnote": "FILE Ø-07 · PALETTE: GRIGIO · RICORRENTE"
+        },
+        {
+          "heading": "II. L'Ordine Secco",
+          "body": "L'istruttore annunciò solo il numero — 333 o 666 — e la pagina. Nessuno conosceva la pena per l'errore, ma l'intera aula reagiva come davanti a una condanna definitiva. Bastava uno sguardo del sorvegliante perché tutti chinassero il capo.",
+          "footnote": "REGIME DI SILENZIO · COMPITO VAGO"
+        },
+        {
+          "heading": "III. L'Elogio Assurdo",
+          "body": "Metà classe sembrava già finire mentre cercavo ancora il testo. Un secondo istruttore si fermò sulla soglia e disse ad alta voce che il gruppo era un fallimento, salvo l'allievo al secondo banco: l'unico valido lì.",
+          "footnote": "VALUTAZIONE · COLONNA 1, FILA 2"
+        },
+        {
+          "heading": "IV. Assi Incompiuti",
+          "body": "Rilessi la domanda nel silenzio opprimente. Come essere l'unico capace senza capire il metodo? Quando tracciai due assi perpendicolari, qualcuno in fondo si alzò, ricevette uno sguardo tagliente e tornò giù. La risposta non fu scritta.",
+          "footnote": "FINE DEL REGISTRO · PROVA NON CONSEGNATA"
+        }
+      ]
+    },
+    "apoc_dream_two_envelopes": {
+      "title": "Le Due Buste nella Fodera",
+      "subtitle": "Cortesia fredda e l'oggetto intatto",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Il Mobile Senza Origine",
+          "body": "In sala c'era una seduta imbottita di origine ignota. Controllando il tessuto sul fondo, trovai due buste nella fodera: una libera sulla tela strappata e una seconda fissata col nastro molto più in alto, fuori vista.",
+          "footnote": "FILE Ø-08 · OSSERVATORE: PRESENTE"
+        },
+        {
+          "heading": "II. La Prima Busta",
+          "body": "Quando entrò un conoscente ostile, mantenni perfetta cortesia e mostrai solo la busta caduta. Sedemmo sul marciapiede opposto sopra un tombino metallico, davanti a una casa alterata il cui muro saliva per tre piani.",
+          "footnote": "PERIMETRO ESTERNO · SCALA ALTERATA"
+        },
+        {
+          "heading": "III. Le Pietre",
+          "body": "Dentro la prima busta c'erano decine di piccole pietre bianche, blu e rosa, grandi e sagomate esattamente come una falange distale. Le tirò fuori una alla volta durante un discorso garbato, privo di fiducia.",
+          "footnote": "CONTENUTO CATALOGATO · CAMPIONE VISIBILE"
+        },
+        {
+          "heading": "IV. Ciò Che È Rimasto Sigillato",
+          "body": "Tornato in sala lanciai un ultimo sguardo sotto la seduta. La seconda busta era ancora fissata col nastro nel buio della fodera. Nessuno la vide, nessuno ne parlò e nessuna mano la toccò. Resta sigillata.",
+          "footnote": "FINE DEL REGISTRO · SECONDO VOLUME INTATTO"
+        }
+      ]
+    }
+  }
+}

@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Marca di apertura ripetuta",
   "whisper.cog_memory_loop_flash.1": "Stesso minuto registrato due volte",
   "whisper.cog_memory_loop_flash.2": "Copia di lettura senza file sorgente",
-  "whisper.menger_out_of_catalog": "Coordinata fuori catalogo"
+  "whisper.menger_out_of_catalog": "Coordinata fuori catalogo",
+  "apocrypha.untitled": "Volume Senza Registro",
+  "apocrypha.flyleaf_footer": "{count} FOGLI · FUORI CATALOGO",
+  "apocrypha.endleaf_colophon": "FINE DEL REGISTRO · {count} FOGLI"
 }

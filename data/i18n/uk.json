@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Мітку відкриття повторено",
   "whisper.cog_memory_loop_flash.1": "Ту саму хвилину записано двічі",
   "whisper.cog_memory_loop_flash.2": "Копія для читання без вихідного файлу",
-  "whisper.menger_out_of_catalog": "Координата поза каталогом"
+  "whisper.menger_out_of_catalog": "Координата поза каталогом",
+  "apocrypha.untitled": "Том без запису",
+  "apocrypha.flyleaf_footer": "{count} АРКУШІВ · ПОЗА КАТАЛОГОМ",
+  "apocrypha.endleaf_colophon": "КІНЕЦЬ ЗАПИСУ · {count} АРКУШІВ"
 }

@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Açılış zaman damgası yinelendi",
   "whisper.cog_memory_loop_flash.1": "Aynı dakika iki kez kaydedildi",
   "whisper.cog_memory_loop_flash.2": "Kaynak dosyası olmayan okuma kopyası",
-  "whisper.menger_out_of_catalog": "Katalog dışı koordinat"
+  "whisper.menger_out_of_catalog": "Katalog dışı koordinat",
+  "apocrypha.untitled": "Kayıtsız Cilt",
+  "apocrypha.flyleaf_footer": "{count} YAPRAK · KATALOG DIŞI",
+  "apocrypha.endleaf_colophon": "KAYIT SONU · {count} YAPRAK"
 }

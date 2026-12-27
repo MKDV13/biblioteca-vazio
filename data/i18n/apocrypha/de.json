@@ -1,0 +1,468 @@
+{
+  "locale": "de",
+  "categories": {
+    "history": "Ø · Chroniken",
+    "curiosities": "Ø · Kuriosa",
+    "events": "Ø · Anomalien",
+    "misc": "Ø · Lose Blätter"
+  },
+  "books": {
+    "apoc_ledger_01": {
+      "title": "Inventar des Ersten Rings",
+      "subtitle": "Technischer Bericht der Maßprüfung · Band I",
+      "series_label": "Chroniken von Taygeta",
+      "pages": [
+        {
+          "heading": "I. INTERNE MESSUNG",
+          "body": "Die Prüfung des ersten Rings ergab einen nutzbaren Umfang über der Grundfläche. Jedes Fach fasst mehr Buchrücken, als der ursprüngliche Plan angibt.\n\nEs wurde kein Mauerwerk ergänzt. Die Regale halten bloß festen Abstand zum Tisch.",
+          "footnote": "Ref. Ø-01 · Unsigniertes Archiv"
+        },
+        {
+          "heading": "II. VERSCHOBENER INDEX",
+          "body": "Beim Nachzählen im Uhrzeigersinn besetzt das letzte Modul eine Position, die schon zu Beginn der Runde verzeichnet wurde.\n\nEs empfiehlt sich, nur die Serienkennung zu führen und die absolute Fachnummer zu ignorieren.",
+          "footnote": "Abweichung: +1 Modul"
+        },
+        {
+          "heading": "III. SCHLUSSNOTIZ",
+          "body": "Bände außerhalb des Hauptkatalogs besitzen keine entsprechende Quelldatei auf dem Datenträger.\n\nSie verbleiben nach Serien geordnet in einem eigenen Flügel unter dem Zeichen Ø.",
+          "footnote": "Ende Band I · Weiter in Ø-02"
+        }
+      ]
+    },
+    "apoc_ledger_02": {
+      "title": "Plan der Treppenlosen Galerien",
+      "subtitle": "Höhenaufnahme der oberen Ränge · Band II",
+      "series_label": "Chroniken von Taygeta",
+      "pages": [
+        {
+          "heading": "I. UNERREICHBARE EBENEN",
+          "body": "Oberhalb menschlicher Reichweite bestehen volle Regalringe fort. Weder Treppen noch Stege oder Geländer verbinden den Boden mit den hohen Galerien.\n\nDas Inventar bestätigt, dass alle oberen Bände stabil aufrecht stehen.",
+          "footnote": "Ref. Ø-02 · Optische Aufnahme"
+        },
+        {
+          "heading": "II. SEITLICHER ABRUF",
+          "body": "Wird ein fernes Regal angefordert, erfolgt die Bewegung zugleich vertikal und radial. Das vordere Modul weicht ohne Stoß.\n\nDie Geometrie der Leere fängt den Tausch auf, ohne das Tischlicht zu verändern.",
+          "footnote": "Schemaschnitt der Ringe"
+        },
+        {
+          "heading": "III. BEOBACHTUNG",
+          "body": "Keine Messung erreichte den wahren Boden der Trommel unter dem Tischpodest. Der Nebel begrenzt die Sichtweite zugunsten ruhiger Lektüre.",
+          "footnote": "Ende Band II · Weiter in Ø-03"
+        }
+      ]
+    },
+    "apoc_ledger_03": {
+      "title": "Bericht der Abweichenden Zählung",
+      "subtitle": "Prüfung nach kurzem Erlöschen der Lampe · Band III",
+      "series_label": "Chroniken von Taygeta",
+      "pages": [
+        {
+          "heading": "I. NÄCHTLICHE ABWEICHUNG",
+          "body": "Drei Prüfungen folgten unmittelbar auf das Abschalten der Tischlampe.\n\nIn jeder davon stieg die Gesamtzahl der Buchrücken um genau einen Band ohne Dateiänderung.",
+          "footnote": "Ref. Ø-03 · Schwachlichtprotokoll"
+        },
+        {
+          "heading": "II. VERHALTEN DES INDEX",
+          "body": "Der überzählige Band erscheint niemals zweimal hintereinander im selben Fach. Sein Einband entspricht dem dunklen Ton des Raumes.\n\nDer automatische Abgleich streicht ihn bei Sitzungsbeginn aus dem Hauptkatalog.",
+          "footnote": "Status: wiederkehrende Abweichung"
+        },
+        {
+          "heading": "III. ABSCHLUSSVERMERK",
+          "body": "Flackert die Lampe am Ende dieser Lektüre, liegt kein elektrischer Defekt vor. Der Glühfaden begleitet bloß den Schluss der Zählung.",
+          "footnote": "Ende der Reihe Taygeta"
+        }
+      ]
+    },
+    "apoc_curio_menger": {
+      "title": "Heft der Kubischen Teilungen",
+      "subtitle": "Notizen zum Menger-Schwamm und periodischen Leeren",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. SCHNITTREGEL",
+          "body": "Ein Würfel wird in 27 gleiche Teilwürfel geteilt. Der mittlere Würfel und die sechs Würfel in den Flächenmitten werden entfernt.\n\nEs bleiben 20 gleiche Körper. Das Verfahren wiederholt sich unbegrenzt in jedem Reststück.",
+          "footnote": "Hausdorff-Dimension: ~2.7268"
+        },
+        {
+          "heading": "II. REKURSIVER SCHNITT",
+          "body": "Bei Schritt n strebt das Volumen gegen (20/27)^n und sinkt auf null. Im selben Grenzfall wächst die Oberfläche ohne Schranke.\n\nSo entsteht eine unendliche Grenze in endlichem Raum.",
+          "footnote": "Querschnitt Stufe 3"
+        },
+        {
+          "heading": "III. BAUFOLGERUNG",
+          "body": "Eine Bibliothek als Menger-Schwamm fasste endlose Gänge in einem einzigen Würfelblock und besäße stets mehr Oberfläche als Masse.",
+          "footnote": "Geometrische Notiz · Ohne Quelle"
+        }
+      ]
+    },
+    "apoc_curio_borges": {
+      "title": "Notizen zu Unvollständigen Katalogen",
+      "subtitle": "Paradoxa der Selbstbezüglichkeit in geschlossenen Archiven",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. INDEX DES INDEX",
+          "body": "Jeder Katalog, der sich selbst als Eintrag führt, verlangt eine weitere Zeile für die eigene Revision.\n\nWährend die Tabelle wächst, bleibt die Datei strukturell hinter dem wirklichen Bestand zurück.",
+          "footnote": "Ref. Ø-C2 · Bibliografische Notiz"
+        },
+        {
+          "heading": "II. BEWUSSTE LÜCKE",
+          "body": "Aus formaler Sparsamkeit halten manche Systeme ein ungelistetes Fach vor, bis das erste passende Stück berührt wird.\n\nVor dem Auffinden gleicht Abwesenheit der Nichtexistenz.",
+          "footnote": "Schema der reservierten Zelle"
+        },
+        {
+          "heading": "III. SCHLUSS",
+          "body": "Ein vollständiges Verzeichnis aller Bände ohne Herkunft könnte niemals in jener Liste stehen, die es selbst verwaltet.",
+          "footnote": "Ende der Notiz · Kuriosa"
+        }
+      ]
+    },
+    "apoc_event_blackout": {
+      "title": "Protokoll der Lampenlöschung",
+      "subtitle": "Leseverfahren im gesteuerten Schattenzyklus",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. ZWECK",
+          "body": "Dieses Dokument beschreibt das erwartete Verhalten, wenn ein unregistrierter Band direkt im Lichtkegel des Tisches geprüft wird.\n\nDie Lektüre löst einen sofortigen Abgleich im Indexzähler aus.",
+          "footnote": "Ref. Ø-E1 · Verknüpftes Ereignis"
+        },
+        {
+          "heading": "II. ABLAUF",
+          "body": "Beim Umblättern hält die Lampe Nennspannung. Während der Prüfung ist kein manueller Befehl nötig.\n\nDer Löschimpuls erfolgt erst nach dem letzten Absatz.",
+          "footnote": "Nenndauer: vorübergehend"
+        },
+        {
+          "heading": "III. AUSFÜHRUNG",
+          "body": "Nach Abschluss dieser Prüfung unterbricht das System kurz das Licht, um das Grundniveau des Raumes herzustellen.",
+          "footnote": "Eintrag abgeschlossen"
+        }
+      ]
+    },
+    "apoc_event_menger_gate": {
+      "title": "Anhang IV: Durchgang Ohne Wand",
+      "subtitle": "Räumlicher Zusatz zum kubischen Schnitt",
+      "series_label": "Räumliche Anomalien",
+      "pages": [
+        {
+          "heading": "I. UNTERBRECHUNG",
+          "body": "An manchen Stellen der Außenkante dünnt die feste Fläche zu einem feinen Kantengitter aus. Die scheinbare Tiefe deckt sich nicht mehr mit dem Raumrand.",
+          "footnote": "Ref. Ø-E2 · Zusatz IV"
+        },
+        {
+          "heading": "II. PROFIL DER ÖFFNUNG",
+          "body": "Das Modell entspricht dem rekursiven Schnitt dritter Stufe. Die zentralen Leeren liegen auf einer durchgehenden Achse.\n\nDie Öffnung fehlt im üblichen Bauplan.",
+          "footnote": "Interner Code: noclip_menger"
+        },
+        {
+          "heading": "III. AUSLÖSEBEDINGUNG",
+          "body": "Das Beenden dieses Anhangs vermerkt die zugehörige Raummarke zur späteren Verarbeitung durch die Umgebung.",
+          "footnote": "Haken scharf · Aktion erfasst"
+        }
+      ]
+    },
+    "apoc_misc_margin": {
+      "title": "Loses Ungebundenes Blatt",
+      "subtitle": "Einzelfragment ohne ausgewiesene Reihe",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. EINZELNOTIZ",
+          "body": "Ohne Einband, Stempel oder Querverweis geborgene Seite. Sie trägt nur Zählstriche in hartem Bleistift.",
+          "footnote": "Ref. Ø-M1 · Loses Blatt"
+        },
+        {
+          "heading": "II. RAND",
+          "body": "\"Nicht zum Hauptbestand ablegen. Nur die Reihenfolge bewahren, in der das Blatt am Boden lag.\"",
+          "footnote": "Ohne Datum · Ohne Unterschrift"
+        },
+        {
+          "heading": "III. RÜCKSEITE",
+          "body": "Die Rückseite ist leer, abgesehen von zwei kurzen Marken rechts unten, die einen mittigen Falz anzeigen.",
+          "footnote": "Ende des Fragments"
+        }
+      ]
+    },
+    "apoc_dream_dissociation": {
+      "title": "Heft der Dissoziation",
+      "subtitle": "Das Gesetz der Beständigkeit durch Blick",
+      "series_label": "Beobachterdossiers",
+      "pages": [
+        {
+          "heading": "I. Die erste Abweichung",
+          "body": "Zuerst blieb die Welt vernünftig und lesbar. Jeder Gegenstand folgte Name und Zweck. Die ersten Fehler waren fein: Ein Teppich galt als Putztuch, ein blauer Tisch wurde violett, ein Seil erwachte als Kette. Ich hielt es für eigenes Versehen.",
+          "footnote": "AKTE Ø-01 · PALETTE: OCKER · KLARHEIT: FEHLT"
+        },
+        {
+          "heading": "II. Überlagerung",
+          "body": "Bald gehorchte die Form nicht mehr der Zeit. Dinge verschiedener Tage besetzten denselben Ort, gestapelt im Raum wie Fassungen, die der Platz nicht verwerfen konnte. Die Ordnung verlor Halt. Andere bemerkten es, doch niemand sprach.",
+          "footnote": "PERSPEKTIVE: ZEUGE · BEOBACHTER: ANWESEND"
+        },
+        {
+          "heading": "III. Der letzte Tag",
+          "body": "Am letzten Tag rang das ganze Haus um seine Umrisse. Hinten standen zwei Zeugen reglos, während sich der Hof lautlos auflöste. Das Haustier kletterte auf einen Pfeiler und hing waagerecht, völlig gerade, nur mit den Vorderpfoten abgestützt.",
+          "footnote": "HALTUNGSANOMALIE · HINTERHOF"
+        },
+        {
+          "heading": "IV. Aufnahmefehler",
+          "body": "Ich wollte die Szene fotografieren. Das Auslösen beschleunigte den Formverlust ringsum. Im Bild fehlte das Tier; stattdessen standen alte Bekannte in derselben Ebene. Ohne die Hand zu bewegen knipste ich erneut — ein fremdes Gesicht sah zu nah aus der Linse.",
+          "footnote": "OPTISCHE ABWEICHUNG · 2. BELICHTUNG"
+        },
+        {
+          "heading": "V. Die kahle Wand",
+          "body": "Ich richtete die Linse auf die leere Wand daneben. Das Foto zeigte lächelnde Gestalten, wo niemand gestanden hatte. Ich zeigte die Bilder den Zeugen. Eine verließ den Hof durch die Tür zurück in ihren Alltag und verschwand aus jedem Zimmer.",
+          "footnote": "KONTAKTVERLUST · ZEUGE 02 FEHLT"
+        },
+        {
+          "heading": "VI. Hypothese der Sonne",
+          "body": "Wir blieben zu zweit. Draußen wirkte die Sonne viel zu groß und goss schweres Gelb über alles, obwohl Vorhänge jedes Licht abhielten. Ich folgerte: Ein Ding hält Form nur, solange jemand es ansieht und erinnert. Die Sonne zerfiel zuerst, weil kein Auge sie erträgt.",
+          "footnote": "BESTÄNDIGKEITSHYPOTHESE · AKTIVE ERINNERUNG"
+        },
+        {
+          "heading": "VII. Abgewandter Blick",
+          "body": "Der Beweis lag im Hof: Kaum wandten wir den Blick vom Tier zu den Fotos, vergaßen wir seine genaue Gestalt, und es wurde abstrakt. Seile drehten sich zu Ketten; Schrankgriffe wurden metallische Reptilien entlang des Flurs zur Haustür.",
+          "footnote": "INNERER FLUR · LETZTER GANG"
+        },
+        {
+          "heading": "VIII. Nichtexistenz",
+          "body": "Wir traten vor für einen letzten Blick zum Horizont. Den eigenen Körper im Geist festzuhalten, während alles schmolz, war kaum zu ertragen. Kurz vor der Tür wollte ich die Form des letzten Zeugen bewahren und vergaß mich selbst. Ich verging noch vor dem Schritt hinaus.",
+          "footnote": "ENDE DES EINTRAGS · FORM UND ZEIT VERLOREN"
+        }
+      ]
+    },
+    "apoc_dream_window_double": {
+      "title": "Doppelgänger im Fensterrahmen",
+      "subtitle": "Früherer Grundriss und Stimmverlust",
+      "series_label": "Beobachterdossiers",
+      "pages": [
+        {
+          "heading": "I. Der alte Plan",
+          "body": "Das Haus entsprach nicht seinem heutigen Zustand. Der Umbau fehlte noch: Hinten lag die offene alte Werkstatt, und das Schlafzimmerfenster zeigte in jenen engen Schattenhof. Das ganze Haus folgte einem Grundriss, der seit Jahren abgerissen war.",
+          "footnote": "AKTE Ø-02 · PALETTE: FINSTERNIS · WIEDERKEHR"
+        },
+        {
+          "heading": "II. Das leere Zimmer",
+          "body": "In zwei Räumen wurde gesprochen: einmal im Schlafzimmer, einmal in der Küche. Draußen lag dichte Nacht, nur von fahlem Hoflicht durchschnitten. Als die Gruppe in die Küche ging, blieb ich kurz allein zurück.",
+          "footnote": "DIFFUSES LICHT · OFFENES FENSTER"
+        },
+        {
+          "heading": "III. Halbes Gesicht",
+          "body": "Beim Gang durchs Schlafzimmer sah ich jemanden am offenen Fenster. Ein halbes Gesicht spähte aus dem Dunkel, exakt wie ein Verwandter, den ich eben in der Küche zurückgelassen hatte. Ich dachte an einen Scherz und ging hinüber.",
+          "footnote": "AUSSENSICHTUNG · HINTERES FENSTER"
+        },
+        {
+          "heading": "IV. Die verschlossene Tür",
+          "body": "Er saß drinnen im ruhigen Gespräch mit den anderen. Die Hoftür war verriegelt; weder Klinke noch Scharnier hatte geklungen, seit ich das Zimmer betrat. Es gab keinen möglichen Weg zwischen Fenster und Stuhl.",
+          "footnote": "WEGWIDERSPRUCH · TÜR VERSIEGELT"
+        },
+        {
+          "heading": "V. Stimmlosigkeit",
+          "body": "Ich wollte den Tisch warnen. Die Kehle zog sich trocken zu, kein Laut drang in die Luft. Ich berührte Schultern und winkte vor ihren Augen. Das Gespräch lief ohne Pause weiter, als verzeichnete der Raum mich nicht.",
+          "footnote": "BEOBACHTER: ANWESEND · ANTWORT: KEINE"
+        },
+        {
+          "heading": "VI. Randvermerk",
+          "body": "Wer in der Küche saß, war das Original. Was durch das abgerissene Fenster spähte, hatte keinen Eintrag im Haus. Hier bricht die Notiz ab; ob das Fenster vor Tagesanbruch geschlossen wurde, ist nicht vermerkt.",
+          "footnote": "ENDE DES EINTRAGS · KEIN KONTAKT"
+        }
+      ]
+    },
+    "apoc_dream_false_lucidity": {
+      "title": "Naht am Rand",
+      "subtitle": "Erfundene Erinnerung und falsches Erwachen",
+      "series_label": "Beobachterdossiers",
+      "pages": [
+        {
+          "heading": "I. Die Nahtstelle",
+          "body": "Hinter dem Tor lief ich geradeaus über ein Feld, das direkt hinter unserer Hausmauer endete. Diese Verbindung existiert nicht: Zwei ferne Grundstücke waren ohne sichtbare Grenze zusammengenäht worden, um den Weg durchgehend zu halten.",
+          "footnote": "AKTE Ø-03 · KLARHEIT: FALSCHES ERWACHEN"
+        },
+        {
+          "heading": "II. Maßstabssprung",
+          "body": "In der Garage stand ein Wagen, der nie dort hingehörte. Ich erkannte den Bruch und glaubte mich klar. Doch hinter der Innentür war es schon tiefe Nacht, und ich war kleiner geworden. Ich saß am Küchentisch und hörte die Stille der Türen.",
+          "footnote": "PERSPEKTIVE: RÜCKBLICK · WIEDERKEHR"
+        },
+        {
+          "heading": "III. Eingesetzte Erinnerung",
+          "body": "Ich wollte ein altes Ereignis erneut aufsuchen. Sofort sprang die Szene zurück, und mein Alter sank weiter. Was Jahre zurückzuliegen schien, war erst fünf Minuten her. Das Haus leerte sich, bis niemand mehr wach war.",
+          "footnote": "ERINNERUNGSQUELLE: IM ZYKLUS ERZEUGT"
+        },
+        {
+          "heading": "IV. Das falsche Erwachen",
+          "body": "Alles wurde dunkel, dann wachte ich auf. Vor dem Bildschirm öffnete ich den Sprachkanal zu zwei Bekannten. Ehe ich etwas erzählte, sagte einer, der Hof draußen sei fehlerhaft: Figuren standen still, ein Körper hatte seine Textur verloren.",
+          "footnote": "SPRACHKANAL · DATEN NICHT ÜBERMITTELT"
+        },
+        {
+          "heading": "V. Die Pressung",
+          "body": "Wie konnten sie den Hof aus der Ferne sehen und wissen, was vor meinem Bericht geschehen war? Kurzes Schweigen lag in der Leitung. Dann flüsterte eine Stimme: Er schläft noch; gleich merkt er es.",
+          "footnote": "BEOBACHTER: ANWESEND · SCHICHTBRUCH"
+        },
+        {
+          "heading": "VI. Zusatz",
+          "body": "Das ganze Zimmer wurde zur Mitte gezogen und presste Wände samt Denken auseinander. Ich notiere dies direkt nach dem zweiten Augenöffnen. Nichts beweist, dass unter diesem Tisch keine weitere Schicht liegt.",
+          "footnote": "ENDE DES EINTRAGS · PRÜFUNG OFFEN"
+        }
+      ]
+    },
+    "apoc_dream_barricaded_house": {
+      "title": "Das verbarrikadierte Haus",
+      "subtitle": "Bericht der drei Blickwinkel auf dem Dach",
+      "series_label": "Aufzeichnungen des Grauen Viertels",
+      "pages": [
+        {
+          "heading": "I. Das tote Viertel",
+          "body": "Das ganze Viertel schien der Zeit überlassen. Häuser verfielen unter trübem Himmel ohne sichtlichen Grund. Eine unbekannte Begleiterin und ich fanden ein vertrautes Wohnhaus, mit Brettern und Gerümpel gegen Türen und Fenster abgeriegelt.",
+          "footnote": "AKTE Ø-04 · PALETTE: GRAU UND OCKER"
+        },
+        {
+          "heading": "II. Öffnung",
+          "body": "Wir brachen auf. Innen mischte der Grundriss Vergangenheit, Gegenwart und eine abgenutzte Zukunft. Weniger als ein Fünftel der Möbel war übrig, tief verstaubt. Holzdecken hingen von alter Nässe durch, Ziegel lagen lose verschoben.",
+          "footnote": "STRUKTUR: NEUNUTZUNG · ZUSTAND: VERFALL"
+        },
+        {
+          "heading": "III. Die beiden anderen",
+          "body": "Wir bauten Leitern, räumten Bretter fort und schabten Staub ab. Bald kamen zwei weitere Helfer. Sie waren keine Fremden: Wir teilten dasselbe Bewusstsein in drei Körpern zugleich. Die Neuen wussten, wie wenig Zeit ihnen blieb.",
+          "footnote": "PERSPEKTIVE: DREIFACH · BEOBACHTER: DA"
+        },
+        {
+          "heading": "IV. Dach bei Sonnenuntergang",
+          "body": "Am späten Nachmittag schnitt ein schwacher Goldstreif den grauen Dunst hinter den Häusern. Beide arbeiteten rastlos auf dem Hinterdach und trugen Leitern für die letzten Ziegel. Sie zeigten keine Angst, nur ruhige Eile.",
+          "footnote": "TIEFER HORIZONT · ARBEIT LÄUFT"
+        },
+        {
+          "heading": "V. Doppelter Abschied",
+          "body": "Der erste verlor zwischen den Latten die Kraft. Er sagte, seine Stunde sei da, winkte dem anderen zu und kippte tot zur Seite. Ich sah den Sturz von außen und spürte ihn innen. Gleich darauf nahm auch der zweite Abschied und fiel.",
+          "footnote": "VERLUSTE: 02 · GETEILTE SICHT"
+        },
+        {
+          "heading": "VI. Wer bleibt",
+          "body": "Ich trat für ein stummes Lebewohl näher heran, wohl wissend, dass ich bald folgte. Nur die erste Begleiterin, deren Sicht ich nicht teilte, würde im instand gesetzten Haus zurückbleiben: ein einziges Leben in einem vergessenen Viertel.",
+          "footnote": "ENDE DES EINTRAGS · VERBINDUNG OFFEN"
+        }
+      ]
+    },
+    "apoc_dream_transcription_mansion": {
+      "title": "Der Schalter der Abschriften",
+      "subtitle": "Eingeschobene Straße und datierte Hefte",
+      "series_label": "Aufzeichnungen des Grauen Viertels",
+      "pages": [
+        {
+          "heading": "I. Eingefügter Block",
+          "body": "Als wir abends in großer Gruppe die Straße hinabgingen, dehnte sich der Weg um ein Stück, das auf keiner Karte stand: ein ganzer Block aus einer alten Fabrik und gegenüber hinter dem Hof ein verschlossenes Herrenhaus.",
+          "footnote": "AKTE Ø-05 · WIEDERKEHR: DÉJÀ VU"
+        },
+        {
+          "heading": "II. Latten und Erinnerung",
+          "body": "Ich erinnerte mich an einen Besuch im Jahr 2010, obwohl mein Alter das kaum zuließ. In der Fabrik lagen parallele Holzlatten als Schlafplätze. Seltsamerweise passten sie gut. Die Gruppe beriet Vorsichtsmaßnahmen vor dem Gang zum Herrenhaus.",
+          "footnote": "BEZUGSJAHR: 2010 · ALTERSWIDERSPRUCH"
+        },
+        {
+          "heading": "III. Haus in Bewegung",
+          "body": "Hinter dem Eingang gabelten sich zwei Flure. Drinnen schien die Zeit stillzustehen, mit halboffenen Schubladen und gefallenen Tüchern. Weiter hinten glitten Gegenstände selbstständig fort, trockene Schläge hallten. Niemand erschrak.",
+          "footnote": "UMFELD: TRÄGE · BEWEGUNG NORMAL"
+        },
+        {
+          "heading": "IV. Ausgangsempfang",
+          "body": "Die Ausgangstür passte nicht zur Vorderseite. Sie mündete in die enge Rezeption eines verlassenen Hotels mit dickem Gästebuch. Die letzten Unterschriften waren über zehn Jahre alt. Alle standen Schlange, um sich einzutragen.",
+          "footnote": "AUSGANG · PFLICHTEINTRAG"
+        },
+        {
+          "heading": "V. Gestempelte Hefte",
+          "body": "Hinter dem Tresen stempelte eine stille Gestalt schmale Hefte mit dem laufenden Jahr und stapelte sie. Daneben lagen drei winzige Hefte mit dem Stempel 2010. Ich rührte sie nicht an und nahm nur das aktuelle Exemplar.",
+          "footnote": "AUSGABEN AM TRESEN: 2010 / AKTUELL"
+        },
+        {
+          "heading": "VI. Der Inhalt",
+          "body": "Vor dem Verstauen blätterte ich kurz hinein. Das Heft enthielt die volle Abschrift aller Ereignisse im Haus, nach Namen und Sätzen geordnet. Auch eigene Zeilen standen darin — und vorne Gespräche aus dem vorigen Jahrhundert.",
+          "footnote": "ENDE DES EINTRAGS · HEFT ARCHIVIERT"
+        }
+      ]
+    },
+    "apoc_dream_sealed_depot": {
+      "title": "Inventar des versiegelten Lagers",
+      "subtitle": "Unmögliche Normen und angehaltene Zeit",
+      "series_label": "Aufzeichnungen des Grauen Viertels",
+      "pages": [
+        {
+          "heading": "I. Spalt im Dach",
+          "body": "Über der Seitenmauer eines Altbaus öffnete ein loser Ziegel vom Nachbarbau den Weg in ein versiegeltes Lager. Im Licht lagen Festplatten und Kisten unter dichtem Staub, zwischen dem letzten Besuch des Besitzers und einem, der nie kam.",
+          "footnote": "AKTE Ø-06 · KLARHEIT: VORHANDEN"
+        },
+        {
+          "heading": "II. Nachbarin gegenüber",
+          "body": "Von der Straße her blieb das Tor verriegelt. Eine ältere Frau gegenüber erklärte, das Lager habe einem längst verstorbenen Sammler gehört; seit seinem Tod sei keine Tür geöffnet worden, und so bleibe es bis zu ihrem eigenen Ende.",
+          "footnote": "MÜNDLICHE AUSKUNFT · ZUTRITT GESPERRT"
+        },
+        {
+          "heading": "III. Fremde Normen",
+          "body": "Tags darauf stiegen wir durch die Öffnung hinab. Zwischen dem Gerät lag ein Innenraum, von innen entriegelt. Die Teile widersprachen jeder Norm: Einschübe exakt für 3 Zoll und versiegelte DDR2-Module mit 3000 MHz.",
+          "footnote": "KATALOGANOMALIE · UNMÖGLICHE TECHNIK"
+        },
+        {
+          "heading": "IV. Mauerecke",
+          "body": "Als ein Mauerstück einstürzte und Licht in den Hof fiel, verlor der Raum sein Geheimnis. Doch genau an der Bruchkante stand die Frau von gegenüber. Sie schwieg, starrte ohne Blinzeln hinein und blieb für alle anderen unsichtbar.",
+          "footnote": "AUSSENZEUGIN · VÖLLIGE STILLE"
+        },
+        {
+          "heading": "V. Ranzige Bitterkeit",
+          "body": "Ganz hinten lagen gelbe Packungen alter Kekse, über Jahre unversehrt. Ich öffnete eine und kostete. Der Geschmack von oxidiertem Fett und trockener Bitterkeit füllte den Mund — und blieb echt, selbst als das Lager verging.",
+          "footnote": "ENDE DES EINTRAGS · SINNESREST BLEIBT"
+        }
+      ]
+    },
+    "apoc_dream_oppressive_annex": {
+      "title": "Übung 666",
+      "subtitle": "Protokoll des zweistöckigen Anbaus",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Der graue Saal",
+          "body": "Ein langer zweistöckiger Bau mit farblosen Wänden und sechs starren Reihen Tischen. Auf jedem lagen zwei Hefte: eines im Format A4, eines kleiner. Niemand durfte zur Seite blicken, die Hand heben oder aufstehen.",
+          "footnote": "AKTE Ø-07 · PALETTE: GRAU · WIEDERKEHR"
+        },
+        {
+          "heading": "II. Der knappe Befehl",
+          "body": "Der Prüfer nannte nur die Übungsnummer — 333 oder 666 — und die Seite. Keiner kannte die Strafe fürs Scheitern, doch der Saal reagierte, als bedeutete jeder Fehler das endgültige Urteil. Bei jedem Blick des Prüfers sanken die Köpfe.",
+          "footnote": "SCHWEIGEPFLICHT · AUFGABE UNKLAR"
+        },
+        {
+          "heading": "III. Das widersinnige Lob",
+          "body": "Während die Hälfte schon fertig wirkte, suchte ich noch den Aufgabentext. Ein zweiter Prüfer blieb in der Tür stehen und nannte die ganze Klasse wertlos, außer dem Schüler am zweiten Tisch — dem einzig Brauchbaren.",
+          "footnote": "BEWERTUNG · SPALTE 1, REIHE 2"
+        },
+        {
+          "heading": "IV. Unvollendete Achsen",
+          "body": "Ich las die Frage erneut in drückender Stille. Wie sollte ich der Einzige fähige sein ohne erkennbare Methode? Als ich zwei senkrechte Achsen zog, stand hinten jemand auf, fing einen scharfen Blick und setzte sich stumm. Die Antwort blieb ungeschrieben.",
+          "footnote": "ENDE DES EINTRAGS · ÜBUNG OFFEN"
+        }
+      ]
+    },
+    "apoc_dream_two_envelopes": {
+      "title": "Die zwei Umschläge im Futter",
+      "subtitle": "Kühle Höflichkeit und das unberührte Stück",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Möbel ohne Herkunft",
+          "body": "Im Zimmer stand ein gepolsterter Sitz unbekannter Herkunft. Unter dem Stoff der Unterseite fand ich zwei Umschläge im Futter: einer lag lose am zerrissenen Tuch, der zweite klebte deutlich höher mit Band außer Sichtweite.",
+          "footnote": "AKTE Ø-08 · BEOBACHTER: ANWESEND"
+        },
+        {
+          "heading": "II. Der erste Umschlag",
+          "body": "Als ein feindseliger Bekannter eintrat, wahrte ich tadellose Höflichkeit und zeigte nur den losen Umschlag. Wir setzten uns gegenüber auf einen metallenen Schachtdeckel vor einem veränderten Haus, dessen Backsteinmauer drei Stockwerke hoch war.",
+          "footnote": "AUSSENRAND · VERÄNDERTER MASSSTAB"
+        },
+        {
+          "heading": "III. Die Steine",
+          "body": "Im ersten Umschlag lagen Dutzende kleiner weißer, blauer und rosa Steine in Form und Größe eines äußersten Fingerglieds. Er legte sie einzeln heraus, während wir höfliche Sätze wechselten, ganz leer von Vertrauen.",
+          "footnote": "INHALT ERFASST · SICHTBARE PROBE"
+        },
+        {
+          "heading": "IV. Was versiegelt blieb",
+          "body": "Zurück im Zimmer warf ich einen letzten Blick unter den Sitz. Der zweite Umschlag klebte noch immer im dunklen Futter. Niemand sah ihn, niemand sprach von ihm, keine Hand berührte ihn. Er bleibt versiegelt.",
+          "footnote": "ENDE DES EINTRAGS · ZWEITER TEIL UNBERÜHRT"
+        }
+      ]
+    }
+  }
+}

@@ -154,6 +154,9 @@ func _initialize() -> void:
 	var lote30a_suite: TestLote30aI18nCoreAndUi = TestLote30aI18nCoreAndUi.new()
 	_run_suite("TestLote30aI18nCoreAndUi", lote30a_suite.get_tests())
 
+	var lote30b_suite: TestLote30bApocryphaI18nAndGlyphs = TestLote30bApocryphaI18nAndGlyphs.new()
+	_run_suite("TestLote30bApocryphaI18nAndGlyphs", lote30b_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

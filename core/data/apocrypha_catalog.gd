@@ -24,12 +24,14 @@ const SOURCE_ID_PREFIX: String = "apocrypha:"
 const EXPECTED_BOOK_COUNT: int = 8
 const BUILTIN_BOOK_COUNT: int = 8
 const EXTERNAL_BOOKS_PATHS: Array[String] = ["res://data/apocrypha_dreams.json"]
+const I18N_APOCRYPHA_DIR: String = "res://data/i18n/apocrypha"
 
 static var _cached_books: Array[Dictionary] = []
 static var _cached_by_id: Dictionary = {}
 static var _catalog_loaded: bool = false
 static var _builtin_book_count: int = 0
 static var _external_book_count: int = 0
+static var _locale_overlay_cache: Dictionary = {}
 
 
 static func is_apocryphal_source_id(source_id: String) -> bool:
@@ -57,16 +59,39 @@ static func get_all_categories() -> Array[String]:
 	return result
 
 
+static func get_locale_file_path(locale: String) -> String:
+	var norm: String = Localization.normalize_locale(locale)
+	if norm == Localization.DEFAULT_LOCALE:
+		return ""
+	return "%s/%s.json" % [I18N_APOCRYPHA_DIR, norm]
+
+
+static func clear_i18n_cache() -> void:
+	_locale_overlay_cache.clear()
+
+
 static func get_category_label(cat: String) -> String:
 	var clean_cat: String = cat.strip_edges().to_lower()
-	return str(CATEGORY_LABELS.get(clean_cat, ""))
+	var fallback: String = str(CATEGORY_LABELS.get(clean_cat, ""))
+	var locale: String = Localization.get_locale()
+	if locale != Localization.DEFAULT_LOCALE:
+		var overlay: Dictionary = _get_locale_overlay(locale)
+		var cats_var: Variant = overlay.get("categories", null)
+		if cats_var is Dictionary:
+			var cats_dict: Dictionary = cats_var as Dictionary
+			if cats_dict.has(clean_cat):
+				var translated: String = str(cats_dict[clean_cat]).strip_edges()
+				if not translated.is_empty() and translated.begins_with("Ø · "):
+					return translated
+	return fallback
 
 
 static func get_all_books() -> Array[Dictionary]:
 	_ensure_catalog()
+	var locale: String = Localization.get_locale()
 	var copy: Array[Dictionary] = []
 	for book_def: Dictionary in _cached_books:
-		copy.append(book_def.duplicate(true))
+		copy.append(_apply_locale_to_book(book_def, locale))
 	return copy
 
 
@@ -75,7 +100,7 @@ static func get_book_by_id(book_id: String) -> Dictionary:
 	var clean_id: String = book_id.strip_edges()
 	if clean_id.is_empty() or not _cached_by_id.has(clean_id):
 		return {}
-	return (_cached_by_id[clean_id] as Dictionary).duplicate(true)
+	return _apply_locale_to_book(_cached_by_id[clean_id] as Dictionary, Localization.get_locale())
 
 
 static func get_books_by_category(cat: String) -> Array[Dictionary]:
@@ -84,9 +109,10 @@ static func get_books_by_category(cat: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if not ALL_CATEGORIES.has(clean_cat):
 		return result
+	var locale: String = Localization.get_locale()
 	for book_def: Dictionary in _cached_books:
 		if str(book_def.get("category", "")) == clean_cat:
-			result.append(book_def.duplicate(true))
+			result.append(_apply_locale_to_book(book_def, locale))
 	return result
 
 
@@ -268,6 +294,102 @@ static func _make_book(
 		"ambient_reading_profile": p_ambient_reading_profile.strip_edges().to_lower(),
 		"pages": pages_copy,
 	}
+
+
+static func _get_locale_overlay(locale: String) -> Dictionary:
+	var clean_locale: String = Localization.normalize_locale(locale)
+	if clean_locale == Localization.DEFAULT_LOCALE:
+		return {}
+	if _locale_overlay_cache.has(clean_locale):
+		var cached_var: Variant = _locale_overlay_cache[clean_locale]
+		if cached_var is Dictionary:
+			return cached_var as Dictionary
+
+	var file_path: String = "%s/%s.json" % [I18N_APOCRYPHA_DIR, clean_locale]
+	var loaded: Dictionary = {}
+	if not FileAccess.file_exists(file_path):
+		push_error("ApocryphaCatalog: missing locale overlay file '%s'." % file_path)
+		_locale_overlay_cache[clean_locale] = loaded
+		return loaded
+
+	var file: FileAccess = FileAccess.open(file_path, FileAccess.READ)
+	if file == null:
+		push_error("ApocryphaCatalog: failed to open '%s' (err=%d)." % [file_path, FileAccess.get_open_error()])
+		_locale_overlay_cache[clean_locale] = loaded
+		return loaded
+
+	var text: String = file.get_as_text()
+	file.close()
+
+	var parser: JSON = JSON.new()
+	var parse_err: Error = parser.parse(text)
+	if parse_err != OK or not (parser.data is Dictionary):
+		push_error("ApocryphaCatalog: invalid JSON in '%s' (line %d: %s)." % [
+			file_path,
+			parser.get_error_line(),
+			parser.get_error_message(),
+		])
+		_locale_overlay_cache[clean_locale] = loaded
+		return loaded
+
+	loaded = parser.data as Dictionary
+	_locale_overlay_cache[clean_locale] = loaded
+	return loaded
+
+
+static func _apply_locale_to_book(canonical_book: Dictionary, locale: String) -> Dictionary:
+	var result: Dictionary = canonical_book.duplicate(true)
+	var clean_locale: String = Localization.normalize_locale(locale)
+	if clean_locale == Localization.DEFAULT_LOCALE:
+		return result
+
+	var overlay: Dictionary = _get_locale_overlay(clean_locale)
+	var books_var: Variant = overlay.get("books", null)
+	if not (books_var is Dictionary):
+		return result
+	var books_dict: Dictionary = books_var as Dictionary
+	var book_id: String = str(result.get("id", "")).strip_edges()
+	if book_id.is_empty() or not books_dict.has(book_id):
+		return result
+	var trans_var: Variant = books_dict[book_id]
+	if not (trans_var is Dictionary):
+		return result
+	var trans: Dictionary = trans_var as Dictionary
+
+	var t_title: String = str(trans.get("title", "")).strip_edges()
+	if not t_title.is_empty():
+		result["title"] = t_title
+	if trans.has("subtitle"):
+		var t_sub: String = str(trans.get("subtitle", "")).strip_edges()
+		if not t_sub.is_empty():
+			result["subtitle"] = t_sub
+	var canon_series_label: String = str(result.get("series_label", "")).strip_edges()
+	if not canon_series_label.is_empty() and trans.has("series_label"):
+		var t_series: String = str(trans.get("series_label", "")).strip_edges()
+		if not t_series.is_empty():
+			result["series_label"] = t_series
+
+	var canon_pages_var: Variant = result.get("pages", null)
+	var trans_pages_var: Variant = trans.get("pages", null)
+	if canon_pages_var is Array and trans_pages_var is Array:
+		var canon_pages: Array = canon_pages_var as Array
+		var trans_pages: Array = trans_pages_var as Array
+		if trans_pages.size() == canon_pages.size():
+			for i: int in range(canon_pages.size()):
+				if not (canon_pages[i] is Dictionary) or not (trans_pages[i] is Dictionary):
+					continue
+				var c_page: Dictionary = canon_pages[i] as Dictionary
+				var t_page: Dictionary = trans_pages[i] as Dictionary
+				var t_heading: String = str(t_page.get("heading", "")).strip_edges()
+				if not t_heading.is_empty():
+					c_page["heading"] = t_heading
+				var t_body: String = str(t_page.get("body", ""))
+				if not t_body.strip_edges().is_empty():
+					c_page["body"] = t_body
+				if t_page.has("footnote"):
+					c_page["footnote"] = str(t_page.get("footnote", "")).strip_edges()
+
+	return result
 
 
 static func _register(book_def: Dictionary) -> void:

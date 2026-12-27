@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Opening timestamp repeated",
   "whisper.cog_memory_loop_flash.1": "Same minute logged twice",
   "whisper.cog_memory_loop_flash.2": "Reading copy without a source file",
-  "whisper.menger_out_of_catalog": "Coordinate outside the catalog"
+  "whisper.menger_out_of_catalog": "Coordinate outside the catalog",
+  "apocrypha.untitled": "Unregistered Volume",
+  "apocrypha.flyleaf_footer": "{count} LEAVES · UNCATALOGED",
+  "apocrypha.endleaf_colophon": "END OF RECORD · {count} LEAVES"
 }

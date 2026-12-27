@@ -22,6 +22,34 @@ const EXTRA_GLYPHS_5X7: Dictionary = {
 	"·": GLYPH_MIDDLE_DOT,
 	"~": GLYPH_TILDE,
 	"^": GLYPH_CARET,
+	"¡": [4, 0, 4, 4, 4, 4, 4],
+	"¿": [4, 0, 4, 8, 16, 17, 14],
+	"%": [25, 26, 2, 4, 8, 11, 19],
+	"Б": [31, 16, 16, 30, 17, 17, 30],
+	"Г": [31, 16, 16, 16, 16, 16, 16],
+	"Д": [14, 10, 10, 10, 10, 31, 17],
+	"Ё": [10, 0, 31, 16, 30, 16, 31],
+	"Ж": [21, 21, 14, 4, 14, 21, 21],
+	"З": [14, 17, 1, 6, 1, 17, 14],
+	"И": [17, 17, 19, 21, 25, 17, 17],
+	"Й": [10, 4, 17, 19, 21, 25, 17],
+	"Л": [7, 9, 9, 9, 9, 9, 17],
+	"П": [31, 17, 17, 17, 17, 17, 17],
+	"У": [17, 17, 17, 15, 1, 17, 14],
+	"Ф": [4, 14, 21, 21, 21, 14, 4],
+	"Ц": [18, 18, 18, 18, 18, 31, 1],
+	"Ч": [17, 17, 17, 15, 1, 1, 1],
+	"Ш": [21, 21, 21, 21, 21, 21, 31],
+	"Щ": [21, 21, 21, 21, 21, 31, 1],
+	"Ъ": [24, 8, 8, 14, 9, 9, 14],
+	"Ы": [17, 17, 17, 29, 21, 21, 29],
+	"Ь": [16, 16, 16, 30, 17, 17, 30],
+	"Э": [14, 17, 1, 15, 1, 17, 14],
+	"Ю": [18, 21, 21, 29, 21, 21, 18],
+	"Я": [15, 17, 17, 15, 5, 9, 17],
+	"Є": [14, 17, 16, 30, 16, 17, 14],
+	"Ї": [10, 0, 14, 4, 4, 4, 14],
+	"Ґ": [1, 31, 16, 16, 16, 16, 16],
 }
 
 const PTBR_CHAR_NORMALIZE_MAP: Dictionary = {
@@ -37,15 +65,68 @@ const PTBR_CHAR_NORMALIZE_MAP: Dictionary = {
 	"Ú": "U", "Ù": "U", "Û": "U", "Ü": "U",
 	"ç": "C", "Ç": "C",
 	"ñ": "N", "Ñ": "N",
-	"ý": "Y", "ÿ": "Y", "Ý": "Y",
+	"ý": "Y", "ÿ": "Y", "Ý": "Y", "Ÿ": "Y",
+	"ß": "SS", "ẞ": "SS",
+	"œ": "OE", "Œ": "OE", "æ": "AE", "Æ": "AE",
+	"ł": "L", "Ł": "L",
+	"ą": "A", "Ą": "A",
+	"ć": "C", "Ć": "C",
+	"ę": "E", "Ę": "E",
+	"ń": "N", "Ń": "N",
+	"ś": "S", "Ś": "S",
+	"ź": "Z", "Ź": "Z", "ż": "Z", "Ż": "Z",
+	"ğ": "G", "Ğ": "G",
+	"ş": "S", "Ş": "S",
+	"ı": "I", "İ": "I",
 	"ª": "A", "º": "O",
 	"Ø": "Ø", "ø": "Ø",
 	"·": "·", "•": "·",
+	"¿": "¿", "¡": "¡",
 	"\u2014": "-", "\u2013": "-", "\u2212": "-",
-	"\u201c": "\"", "\u201d": "\"", "«": "\"", "»": "\"",
-	"\u2018": "'", "\u2019": "'",
+	"\u201c": "\"", "\u201d": "\"", "\u201e": "\"", "«": "\"", "»": "\"",
+	"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'", "\u203a": "'", "\u02bc": "'",
 	"…": "...",
-	"\u00a0": " ", "\t": " ",
+	"\u00a0": " ", "\u202f": " ", "\t": " ",
+	"№": "#", "×": "X",
+	# Cirilico homoglifo (ru/uk -> latino maiusculo identico)
+	"а": "A", "А": "A",
+	"в": "B", "В": "B",
+	"е": "E", "Е": "E",
+	"к": "K", "К": "K",
+	"м": "M", "М": "M",
+	"н": "H", "Н": "H",
+	"о": "O", "О": "O",
+	"р": "P", "Р": "P",
+	"с": "C", "С": "C",
+	"т": "T", "Т": "T",
+	"х": "X", "Х": "X",
+	"і": "I", "І": "I",
+	# Cirilico proprio (ru/uk -> glifo 5x7 dedicado em EXTRA_GLYPHS_5X7)
+	"б": "Б", "Б": "Б",
+	"г": "Г", "Г": "Г",
+	"д": "Д", "Д": "Д",
+	"ё": "Ё", "Ё": "Ё",
+	"ж": "Ж", "Ж": "Ж",
+	"з": "З", "З": "З",
+	"и": "И", "И": "И",
+	"й": "Й", "Й": "Й",
+	"л": "Л", "Л": "Л",
+	"п": "П", "П": "П",
+	"у": "У", "У": "У",
+	"ф": "Ф", "Ф": "Ф",
+	"ц": "Ц", "Ц": "Ц",
+	"ч": "Ч", "Ч": "Ч",
+	"ш": "Ш", "Ш": "Ш",
+	"щ": "Щ", "Щ": "Щ",
+	"ъ": "Ъ", "Ъ": "Ъ",
+	"ы": "Ы", "Ы": "Ы",
+	"ь": "Ь", "Ь": "Ь",
+	"э": "Э", "Э": "Э",
+	"ю": "Ю", "Ю": "Ю",
+	"я": "Я", "Я": "Я",
+	"є": "Є", "Є": "Є",
+	"ї": "Ї", "Ї": "Ї",
+	"ґ": "Ґ", "Ґ": "Ґ",
 }
 
 const INK_HEADING_COLOR: Color = Color(0.11, 0.08, 0.05, 1.0)
@@ -243,9 +324,22 @@ class _RgbCanvas extends RefCounted:
 
 
 static func has_glyph(ch: String) -> bool:
+	if ch.is_empty():
+		return false
 	if ch == " ":
 		return true
-	return EXTRA_GLYPHS_5X7.has(ch) or ProceduralPageComposer.GLYPH_5X7.has(ch)
+	if EXTRA_GLYPHS_5X7.has(ch) or ProceduralPageComposer.GLYPH_5X7.has(ch):
+		return true
+	var norm: String = normalize_text_for_apocrypha(ch)
+	if norm.is_empty():
+		return false
+	for i: int in range(norm.length()):
+		var nc: String = norm.substr(i, 1)
+		if nc == " ":
+			continue
+		if not EXTRA_GLYPHS_5X7.has(nc) and not ProceduralPageComposer.GLYPH_5X7.has(nc):
+			return false
+	return true
 
 
 static func resolve_spread_page_indices(page_index: int, total_pages: int) -> Dictionary:
@@ -393,7 +487,7 @@ static func _render_flyleaf_page(
 		canvas.draw_text(cl_trunc, cx - (cl_w >> 1), seal_y + 28, INK_MUTED_COLOR, 1, 0.85, inner_right, false)
 
 	# Título
-	var raw_title: String = str(book_def.get("title", "Volume Sem Registro"))
+	var raw_title: String = str(book_def.get("title", Localization.t("apocrypha.untitled")))
 	var clean_title: String = _normalize_text(raw_title)
 	var t_scale: int = 2 if inner_w >= 180 else 1
 	var t_step_x: int = GLYPH_STEP_X * t_scale
@@ -436,9 +530,11 @@ static func _render_flyleaf_page(
 		var stw: int = _measure_text_px(st_trunc, 1)
 		canvas.draw_text(st_trunc, cx - (stw >> 1), y1 - 44, INK_MUTED_COLOR, 1, 0.84, inner_right, false)
 
-	var footer: String = _normalize_text("%d FOLHAS · SEM CATALOGO" % maxi(page_count, 1))
+	var footer_raw: String = _normalize_text(Localization.t("apocrypha.flyleaf_footer", {"count": maxi(page_count, 1)}))
+	var footer: String = _truncate_text(footer_raw, s_max_chars)
 	var fw: int = _measure_text_px(footer, 1)
-	canvas.draw_text(footer, cx - (fw >> 1), y1 - 24, INK_MUTED_COLOR, 1, 0.82, inner_right, false)
+	var fx: int = clampi(cx - (fw >> 1), inner_left, maxi(inner_left, inner_right - fw))
+	canvas.draw_text(footer, fx, y1 - 24, INK_MUTED_COLOR, 1, 0.82, inner_right, false)
 	return canvas.to_image()
 
 
@@ -476,7 +572,7 @@ static func _render_endleaf_page(
 	canvas.draw_hline(cx + 8, cx + span, orn_y, INK_RULE_COLOR, 0.55)
 	canvas.draw_diamond(cx, orn_y, 3, INK_MUTED_COLOR, 0.68)
 
-	var colophon: String = _normalize_text("FIM DO REGISTRO · %d FOLHAS" % maxi(page_count, 1))
+	var colophon: String = _normalize_text(Localization.t("apocrypha.endleaf_colophon", {"count": maxi(page_count, 1)}))
 	var max_chars: int = maxi(6, int(floor(float(inner_w) / float(GLYPH_STEP_X))))
 	var col_trunc: String = _truncate_text(colophon, max_chars)
 	var col_w: int = _measure_text_px(col_trunc, 1)

@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Метка открытия повторилась",
   "whisper.cog_memory_loop_flash.1": "Одна минута записана дважды",
   "whisper.cog_memory_loop_flash.2": "Копия для чтения без исходного файла",
-  "whisper.menger_out_of_catalog": "Координата вне каталога"
+  "whisper.menger_out_of_catalog": "Координата вне каталога",
+  "apocrypha.untitled": "Том без записи",
+  "apocrypha.flyleaf_footer": "{count} ЛИСТОВ · ВНЕ КАТАЛОГА",
+  "apocrypha.endleaf_colophon": "КОНЕЦ ЗАПИСИ · {count} ЛИСТОВ"
 }

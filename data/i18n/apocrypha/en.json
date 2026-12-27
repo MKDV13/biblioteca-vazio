@@ -1,0 +1,468 @@
+{
+  "locale": "en",
+  "categories": {
+    "history": "Ø · Chronicles",
+    "curiosities": "Ø · Curiosities",
+    "events": "Ø · Anomalies",
+    "misc": "Ø · Loose Leaves"
+  },
+  "books": {
+    "apoc_ledger_01": {
+      "title": "Inventory of the First Ring",
+      "subtitle": "Technical record of metric verification · Tome I",
+      "series_label": "Chronicles of Taygeta",
+      "pages": [
+        {
+          "heading": "I. INTERNAL MEASUREMENT",
+          "body": "Verification of the first ring recorded a usable perimeter greater than the floor projection. Each bay holds more spines than the original blueprint declares.\n\nNo masonry was added. The shelves simply maintain a constant distance from the desk.",
+          "footnote": "Ref. Ø-01 · Unsigned archive"
+        },
+        {
+          "heading": "II. SHIFTED INDEX",
+          "body": "When recounting the blocks clockwise, the final module occupies a position already logged at the start of the circuit.\n\nIt is recommended to record only the series identifier and disregard the absolute bay number.",
+          "footnote": "Observed deviation: +1 module"
+        },
+        {
+          "heading": "III. CLOSING NOTE",
+          "body": "Volumes found outside the main catalog have no corresponding source file on disk.\n\nThey must remain grouped by series in a separate wing, marked by the sign Ø.",
+          "footnote": "End of Tome I · Continued in Ø-02"
+        }
+      ]
+    },
+    "apoc_ledger_02": {
+      "title": "Plan of the Stairless Galleries",
+      "subtitle": "Vertical survey of the upper tiers · Tome II",
+      "series_label": "Chronicles of Taygeta",
+      "pages": [
+        {
+          "heading": "I. UNREACHABLE LEVELS",
+          "body": "Above human reach, complete rings of shelving persist. There are no stairs, walkways, or railings connecting the central floor to the elevated galleries.\n\nThe inventory confirms that every upper volume remains upright and stable.",
+          "footnote": "Ref. Ø-02 · Optical survey"
+        },
+        {
+          "heading": "II. LATERAL SUMMONING",
+          "body": "When a distant shelf is requested, displacement occurs along vertical and radial axes at once. The frontal module yields its place without physical collision.\n\nThe geometry of the void absorbs the swap without altering the desk light.",
+          "footnote": "Schematic diagram of the rings"
+        },
+        {
+          "heading": "III. OBSERVATION",
+          "body": "No measurement has recorded the true bottom of the drum below the desk platform. The fog keeps visibility restrained to preserve focus while reading.",
+          "footnote": "End of Tome II · Continued in Ø-03"
+        }
+      ]
+    },
+    "apoc_ledger_03": {
+      "title": "Report of Divergent Count",
+      "subtitle": "Audit after temporary lamp extinction · Tome III",
+      "series_label": "Chronicles of Taygeta",
+      "pages": [
+        {
+          "heading": "I. NOCTURNAL DIVERGENCE",
+          "body": "Three successive audits were carried out immediately after shutting off the desk lamp.\n\nIn every one of them, the total spine count increased by exactly one unit with no file change.",
+          "footnote": "Ref. Ø-03 · Low-light protocol"
+        },
+        {
+          "heading": "II. INDEX BEHAVIOR",
+          "body": "The surplus volume never appears in the same slot twice in a row. Its binding matches the dark tone of the room.\n\nAutomatic reconciliation excludes it from the main catalog at session dawn.",
+          "footnote": "Status: recurring inconsistency"
+        },
+        {
+          "heading": "III. CLOSING ENTRY",
+          "body": "If the lamp flickers upon finishing this reading, no electrical fault is confirmed. The filament merely follows the closing of the count.",
+          "footnote": "End of the Taygeta Ledger series"
+        }
+      ]
+    },
+    "apoc_curio_menger": {
+      "title": "Notebook of Cubic Subdivisions",
+      "subtitle": "Notes on the Menger Sponge and periodic voids",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. CUTTING RULE",
+          "body": "A cube is divided into 27 equal subcubes. The central cube and the six cubes centered on each face are removed.\n\nTwenty identical solids remain. The procedure repeats indefinitely inside each remaining piece.",
+          "footnote": "Hausdorff dimension: ~2.7268"
+        },
+        {
+          "heading": "II. RECURSIVE SECTION",
+          "body": "At each iteration n, the volume tends toward (20/27)^n and converges to zero. In the same limit, surface area grows without bound.\n\nIt is a structure with an infinite boundary enclosed in finite space.",
+          "footnote": "Cross-section level 3"
+        },
+        {
+          "heading": "III. ARCHITECTURAL COROLLARY",
+          "body": "A library carved as a Menger sponge would hold endless corridors inside a single cubic block, keeping always more surface than matter.",
+          "footnote": "Geometric note · No external source"
+        }
+      ]
+    },
+    "apoc_curio_borges": {
+      "title": "Notes on Incomplete Catalogs",
+      "subtitle": "Paradoxes of self-reference in closed archives",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. INDEX OF THE INDEX",
+          "body": "Any catalog that lists itself as an entry requires an additional line to log its own revision.\n\nWhile the table grows, the file stays structurally behind the actual collection.",
+          "footnote": "Ref. Ø-C2 · Bibliographic note"
+        },
+        {
+          "heading": "II. DELIBERATE GAP",
+          "body": "For formal economy, certain systems keep an unlisted compartment until the first matching element is handled.\n\nBefore collection, absence is indistinguishable from nonexistence.",
+          "footnote": "Scheme of the reserved cell"
+        },
+        {
+          "heading": "III. CONCLUSION",
+          "body": "A complete index of all volumes without origin could never appear inside the list it administers itself.",
+          "footnote": "End of note · Curiosities"
+        }
+      ]
+    },
+    "apoc_event_blackout": {
+      "title": "Lamp Extinction Protocol",
+      "subtitle": "Reading procedure under controlled shadow cycle",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. PURPOSE",
+          "body": "This document describes the expected behavior when an unregistered volume is consulted directly beneath the desk lamp cone.\n\nReading triggers an immediate reconciliation in the index counter.",
+          "footnote": "Ref. Ø-E1 · Linked event"
+        },
+        {
+          "heading": "II. SEQUENCE",
+          "body": "While turning leaves, the lamp maintains nominal voltage. No manual command is required during inspection.\n\nThe extinction pulse occurs only after the final paragraph.",
+          "footnote": "Nominal duration: transient"
+        },
+        {
+          "heading": "III. EXECUTION",
+          "body": "Once examination of this protocol concludes, the system performs a brief lighting interruption to restore the room baseline.",
+          "footnote": "Entry completed"
+        }
+      ]
+    },
+    "apoc_event_menger_gate": {
+      "title": "Appendix IV: Passage Without Wall",
+      "subtitle": "Spatial addendum tied to the cubic cut",
+      "series_label": "Spatial Anomalies",
+      "pages": [
+        {
+          "heading": "I. DISCONTINUITY",
+          "body": "At certain points along the peripheral boundary, the solid surface thins into a fine lattice of edges. Apparent depth stops coinciding with the arena limit.",
+          "footnote": "Ref. Ø-E2 · Addendum IV"
+        },
+        {
+          "heading": "II. OPENING PROFILE",
+          "body": "The adopted model matches the level-three recursive section. The central voids align along a continuous orthogonal axis.\n\nThe opening does not appear on the standard architectural map.",
+          "footnote": "Internal code: noclip_menger"
+        },
+        {
+          "heading": "III. TRIGGER CONDITION",
+          "body": "Completing this appendix logs the corresponding spatial marker for later processing by the environment.",
+          "footnote": "Hook armed · Action recorded"
+        }
+      ]
+    },
+    "apoc_misc_margin": {
+      "title": "Loose Unbound Leaf",
+      "subtitle": "Stray fragment without declared series",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. STRAY ANNOTATION",
+          "body": "Page recovered without cover, stamp, or cross-reference. It contains only tally lines drawn with hard pencil.",
+          "footnote": "Ref. Ø-M1 · Loose leaf"
+        },
+        {
+          "heading": "II. MARGIN",
+          "body": "\"Do not file alongside the main collection. Preserve only the order in which it was found on the floor.\"",
+          "footnote": "Undated · Unsigned"
+        },
+        {
+          "heading": "III. VERSO",
+          "body": "The reverse side is blank, except for two short marks in the lower right corner showing the sheet was folded in half.",
+          "footnote": "End of fragment"
+        }
+      ]
+    },
+    "apoc_dream_dissociation": {
+      "title": "Notebook of Dissociation",
+      "subtitle": "The Law of Persistence by Gaze",
+      "series_label": "Observer Dossiers",
+      "pages": [
+        {
+          "heading": "I. The Initial Drift",
+          "body": "At first, the world remained rational and legible. Each object answered to its name and function. The early errors were subtle: a rug was logged as a floor cloth; a blue table took a violet surface; a rope woke as a chain. I preferred to assume a fault of my own.",
+          "footnote": "FILE Ø-01 · PALETTE: OCHRE · LUCIDITY: ABSENT"
+        },
+        {
+          "heading": "II. Overlap",
+          "body": "Soon form stopped obeying time. Objects seen on different days returned to occupy the same point, stacked inside the room's volume like versions the space did not know how to discard. It was no longer a stable three-dimensional layout. Others noticed, yet nobody spoke.",
+          "footnote": "PERSPECTIVE: WITNESS · OBSERVER: PRESENT"
+        },
+        {
+          "heading": "III. The Final Day",
+          "body": "When the last day began, the whole house strained to keep its contours. In the back, two witnesses stood still while the yard silently came apart. The household animal climbed a pillar and stayed suspended horizontally, perfectly straight, touching the column only with its front paws.",
+          "footnote": "POSTURE ANOMALY · BACK YARD"
+        },
+        {
+          "heading": "IV. Capture Error",
+          "body": "I tried to photograph the scene. The shutter accelerated the loss of form around us. In the picture, the animal was absent; in its place stood old acquaintances framed in the same plane. I shot again without moving my hand and an unfamiliar face appeared, too close to the lens, staring outward.",
+          "footnote": "DIVERGENT OPTICAL RECORD · 2ND EXPOSURE"
+        },
+        {
+          "heading": "V. The Bare Wall",
+          "body": "I aimed the lens at the empty wall beside us. The photo returned smiling figures where no one had ever stood. I showed the screens to the two witnesses. Faced with something stranger than the yard collapsing, one walked through the door to resume routine and vanished from every room.",
+          "footnote": "CONTACT LOST · WITNESS 02 ABSENT"
+        },
+        {
+          "heading": "VI. Hypothesis of the Sun",
+          "body": "Only two of us remained. Outside, the sun looked far too large and poured a heavy yellow over everything, though the curtains sealed every beam. I deduced the rule: an object keeps its form only while someone watches it and remembers what it is. The sun dissociated first because no eye can hold its gaze.",
+          "footnote": "PERSISTENCE HYPOTHESIS · ACTIVE MEMORY"
+        },
+        {
+          "heading": "VII. Turning Away",
+          "body": "The proof waited in the yard: the second we looked away from the animal to inspect the photos, we forgot its exact shape and it turned abstract. Ropes twisted into chains; the cabinet handles became metallic reptiles lining the hallway to the front door.",
+          "footnote": "INNER HALLWAY · FINAL CROSSING"
+        },
+        {
+          "heading": "VIII. Nonexistence",
+          "body": "We stepped toward one last glimpse of the horizon. Holding my own body in mind while everything melted was an unbearable strain. A few steps from the door, I tried to keep the shape of the last witness in memory and forgot to observe myself. I entered nonexistence before stepping outside.",
+          "footnote": "END OF RECORD · FORM AND TIME LOST"
+        }
+      ]
+    },
+    "apoc_dream_window_double": {
+      "title": "Double in the Casement",
+      "subtitle": "Earlier Floor Plan and Loss of Voice",
+      "series_label": "Observer Dossiers",
+      "pages": [
+        {
+          "heading": "I. The Old Plan",
+          "body": "The house did not match its current state. The renovation did not exist yet: at the back stayed the old open-air workshop, and the bedroom window faced that narrow corridor of shadow. The entire house obeyed a layout demolished years earlier.",
+          "footnote": "FILE Ø-02 · PALETTE: PITCH · RECURRING"
+        },
+        {
+          "heading": "II. The Empty Room",
+          "body": "Two gatherings were underway in separate rooms: one conversation in the bedroom, another in the kitchen. The night outside was thick, cut only by diffuse light leaking from the back area. When the bedroom group moved to the kitchen, I lingered behind for a few seconds.",
+          "footnote": "DIFFUSE LIGHTING · OPEN WINDOW"
+        },
+        {
+          "heading": "III. Half a Face",
+          "body": "Crossing the bedroom to join the others, I saw someone at the open window. Half a face peered from the outer dark with the exact likeness of a relative I had just left in the kitchen. I assumed a prank and walked into the adjoining room.",
+          "footnote": "EXTERNAL SIGHTING · BACK CASEMENT"
+        },
+        {
+          "heading": "IV. The Locked Door",
+          "body": "He was inside, seated in calm conversation with the others. The door to the yard remained locked; no latch or hinge had sounded since I entered the bedroom. There was no physical path between the window and that chair.",
+          "footnote": "TRANSIT INCONSISTENCY · SEALED DOOR"
+        },
+        {
+          "heading": "V. Loss of Voice",
+          "body": "I tried to warn the table. My throat closed in a dry knot and no sound crossed the air. I approached each person, touched their shoulders, waved my arms before their eyes. The conversations continued without a single pause, as if the room did not register my presence.",
+          "footnote": "OBSERVER: PRESENT · EXTERNAL RESPONSE: NULL"
+        },
+        {
+          "heading": "VI. Margin Note",
+          "body": "The one sitting inside the kitchen was the original. The one peering through the demolished window had no entry in the house. The note breaks off here; there is no indication the window was shut before dawn.",
+          "footnote": "END OF RECORD · CONTACT NOT ESTABLISHED"
+        }
+      ]
+    },
+    "apoc_dream_false_lucidity": {
+      "title": "Perimeter Seam",
+      "subtitle": "Fabricated Memory and False Awakening",
+      "series_label": "Observer Dossiers",
+      "pages": [
+        {
+          "heading": "I. The Stitch",
+          "body": "Stepping out the gate, I walked straight across a field that opened directly behind the wall of my house. That link does not exist in real geography: two distant plots had been sewn together with no visible border to preserve the route's continuity.",
+          "footnote": "FILE Ø-03 · LUCIDITY: FALSE AWAKENING"
+        },
+        {
+          "heading": "II. Scale Retreat",
+          "body": "In the garage stood a vehicle that never belonged there. I recognized the flaw and assumed lucidity. Crossing the inner door, however, it was already pre-dawn and my height had shrunk. I sat at the kitchen table listening to the silence of the closed bedrooms.",
+          "footnote": "PERSPECTIVE: RETROSPECTIVE · RECURRING"
+        },
+        {
+          "heading": "III. Inserted Memory",
+          "body": "I decided to use the supposed lucidity to revisit an old episode. The scene reset at once and my age dropped even further. The incident I believed had happened years ago had actually occurred five minutes earlier. The house emptied until no one remained awake.",
+          "footnote": "MEMORY ORIGIN: FABRICATED IN CYCLE"
+        },
+        {
+          "heading": "IV. The False Awakening",
+          "body": "Everything went dark and I woke up. I sat before the screen and opened a voice channel to recount the episode to two acquaintances. Before I gave a single detail, one remarked that the yard outside looked wrong: the figures were frozen and one body had lost its texture.",
+          "footnote": "VOICE CHANNEL · DATA NOT TRANSMITTED"
+        },
+        {
+          "heading": "V. The Compression",
+          "body": "How could they see the backyard while speaking from afar, and how did they know what happened before I told them? A dry pause crossed the line. Then a low voice said: he is still asleep; he is about to realize.",
+          "footnote": "OBSERVER: PRESENT · LAYER BREACH"
+        },
+        {
+          "heading": "VI. Addendum",
+          "body": "The whole room was dragged toward the center, compressing walls and thought until it came apart. I note this right after opening my eyes a second time. There is no reliable way to confirm no other layer lies beneath this desk.",
+          "footnote": "END OF RECORD · VERIFICATION PENDING"
+        }
+      ]
+    },
+    "apoc_dream_barricaded_house": {
+      "title": "The Barricaded House",
+      "subtitle": "Account of the Three Perspectives on the Roof",
+      "series_label": "Records of the Grey District",
+      "pages": [
+        {
+          "heading": "I. The Dead District",
+          "body": "The entire district seemed abandoned to time. Houses decayed beneath an opaque overcast sky with no visible cause. An unfamiliar companion and I walked until we found a familiar residence, sealed with planks and stacked objects against doors and windows.",
+          "footnote": "FILE Ø-04 · PALETTE: GREY AND OCHRE"
+        },
+        {
+          "heading": "II. Opening",
+          "body": "We forced our way in. Inside, the floor plan mixed past, present, and a worn future version. Less than a fifth of the furniture remained, all buried under thick dust. Wooden ceilings sagged from old dampness and clay roof tiles lay loose and crooked.",
+          "footnote": "STRUCTURE: REOCCUPATION · STATE: DETERIORATED"
+        },
+        {
+          "heading": "III. The Other Two",
+          "body": "We improvised ladders, cleared barricades, and scraped dust off the walls. At some point two more people arrived to help. They were not strangers: we shared the same consciousness across three simultaneous bodies. Both newcomers knew they had little time left.",
+          "footnote": "PERSPECTIVE: TRIPLE · OBSERVER: PRESENT"
+        },
+        {
+          "heading": "IV. Roof at Dusk",
+          "body": "Late in the afternoon, a faint golden thread pierced the grey haze behind the houses. The two worked tirelessly on the rear roof, climbing ladders up and down to seat the final tiles. They showed no fear, only calm urgency.",
+          "footnote": "LOW HORIZON · REPAIR IN PROGRESS"
+        },
+        {
+          "heading": "V. Double Farewell",
+          "body": "The first lost strength among the rafters. He said his hour had come, waved to the other before him, and fell sideways, dead. I watched the fall from outside and felt it from within. Moments later the second said goodbye, sad not to see what came after, and fell as well.",
+          "footnote": "LOSSES LOGGED: 02 · SHARED PERSPECTIVE"
+        },
+        {
+          "heading": "VI. Who Remains",
+          "body": "I climbed closer on the roof for a posthumous farewell, aware my turn would follow soon. Only the initial companion, whose perspective I did not share, would stay alive to inhabit the repaired house: a single point of life in a district worn down by time.",
+          "footnote": "END OF RECORD · INCOMPLETE CONNECTION"
+        }
+      ]
+    },
+    "apoc_dream_transcription_mansion": {
+      "title": "The Transcription Counter",
+      "subtitle": "Overlaid Street and Dated Booklets",
+      "series_label": "Records of the Grey District",
+      "pages": [
+        {
+          "heading": "I. Overlaid Block",
+          "body": "Walking down the street at dusk with a large group, the road extended through a stretch absent from the map: an entire block inserted into the neighborhood, formed by an old factory and, across the yard, a shuttered mansion.",
+          "footnote": "FILE Ø-05 · RECURRENCE: DÉJÀ VU"
+        },
+        {
+          "heading": "II. Slats and Memory",
+          "body": "I remembered being there in 2010, though my age made the visit unlikely. Inside the factory lay pairs of parallel wooden slats on the floor, arranged for lying down to sleep. Strangely, they fit comfortably. The group discussed precautions before crossing to the mansion.",
+          "footnote": "REFERENCE DATE: 2010 · AGE INCONGRUITY"
+        },
+        {
+          "heading": "III. House in Motion",
+          "body": "Past the entrance, two hallways branched off. The interior seemed frozen in time, with half-open drawers and fallen cloths. As I walked deeper, objects slid on their own and dry knocks echoed from the rooms. Nobody panicked; the phenomenon was treated as local routine.",
+          "footnote": "ENVIRONMENT: INERT · NORMALIZED DRIFT"
+        },
+        {
+          "heading": "IV. Exit Desk",
+          "body": "The exit door did not match the front facade. It opened into a narrow abandoned hotel reception with a thick guestbook on the counter. The last entries were over a decade old. Everyone queued to sign before leaving.",
+          "footnote": "EXIT COUNTER · MANDATORY SIGN-IN"
+        },
+        {
+          "heading": "V. Stamped Booklets",
+          "body": "Behind the counter, a silent figure stamped small booklets with the current year and stacked them for pickup. Beside them remained three tiny booklets stamped with the year 2010. I avoided touching those and took only the recent copy.",
+          "footnote": "EDITIONS ON COUNTER: 2010 / CURRENT"
+        },
+        {
+          "heading": "VI. The Contents",
+          "body": "Before putting it away, I flipped through a few pages. The booklet held a full transcript of everything that had occurred in the house, split by speaker and name. My own lines were inside — and on the opening leaves, dialogues dated from the previous century. I closed it to read later.",
+          "footnote": "END OF RECORD · COPY ARCHIVED"
+        }
+      ]
+    },
+    "apoc_dream_sealed_depot": {
+      "title": "Inventory of the Sealed Depot",
+      "subtitle": "Out-of-Spec Parts and Paused Time",
+      "series_label": "Records of the Grey District",
+      "pages": [
+        {
+          "heading": "I. Gap in the Roof",
+          "body": "Above the side wall of an old building, a loose tile from the neighboring structure opened access to a sealed depot. Light through the gap revealed stacks of hard drives and boxes under thick dust, suspended between the owner's last visit and a posthumous visit that would never come.",
+          "footnote": "FILE Ø-06 · LUCIDITY: PRESENT"
+        },
+        {
+          "heading": "II. Neighbor Across the Way",
+          "body": "From the street, the gate stayed padlocked. An elderly woman living opposite explained that the depot belonged to a collector who died many years ago; since his death no door leaf had opened, and it would remain so until she herself passed on.",
+          "footnote": "ORAL HISTORY · RESTRICTED PROPERTY"
+        },
+        {
+          "heading": "III. Nonexistent Standards",
+          "body": "The next day we climbed down through the opening. Among the hardware lay an inner shed unlocked from inside. The parts defied technical standards: drive bays sized at exactly 3 inches and sealed DDR2 modules rated for 3000 MHz.",
+          "footnote": "CATALOG ANOMALY · IMPOSSIBLE HARDWARE"
+        },
+        {
+          "heading": "IV. Corner of the Wall",
+          "body": "When part of the wall gave way and let daylight into the yard, the depot stopped looking secret. Yet standing exactly on the broken corner of the masonry was the woman from across the street. She said nothing; she only stared inside without blinking, ignored by everyone else.",
+          "footnote": "EXTERNAL WITNESS · ABSOLUTE SILENCE"
+        },
+        {
+          "heading": "V. Oxidized Bitterness",
+          "body": "At the back of the shelves sat yellow packs of old biscuits, intact for years. I opened one and tasted it. The flavor of oxidized fat and dry bitterness filled my whole mouth — and remained real even after the depot ceased to exist.",
+          "footnote": "END OF RECORD · PERSISTENT SENSORY RESIDUE"
+        }
+      ]
+    },
+    "apoc_dream_oppressive_annex": {
+      "title": "Exercise 666",
+      "subtitle": "Protocol of the Two-Story Annex",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. The Grey Room",
+          "body": "A long two-story building with colorless walls and six rigid rows of desks. On each desk rested two notebooks: one A4 format and one smaller. No student was allowed to look sideways, raise a hand, or leave a chair.",
+          "footnote": "FILE Ø-07 · PALETTE: GREY · RECURRING"
+        },
+        {
+          "heading": "II. The Dry Order",
+          "body": "The instructor announced only the exercise number — 333 or 666 — and the page. Nobody knew the penalty for failing, yet the whole room reacted as if an error meant a final sentence. At the slightest shift of the instructor's gaze, everyone dropped their head to the paper.",
+          "footnote": "SILENCE REGIME · UNDEFINED TASK"
+        },
+        {
+          "heading": "III. The Absurd Praise",
+          "body": "While half the class already seemed to finish the sheet, I was still hunting for the prompt. A second instructor stopped at the doorway and remarked aloud that the class was a complete failure, except for the student in the second desk — the only one worth anything there.",
+          "footnote": "DIVERGENT EVALUATION · COL 1, ROW 2"
+        },
+        {
+          "heading": "IV. Unfinished Axes",
+          "body": "I reread the question under oppressive silence. How could I be the only competent one when even the method made no sense? As I finally began drawing two perpendicular axes on paper, someone in the back stood up, caught a cutting look, and sat back down with lowered head. The answer was never written.",
+          "footnote": "END OF RECORD · EXERCISE UNSUBMITTED"
+        }
+      ]
+    },
+    "apoc_dream_two_envelopes": {
+      "title": "The Two Envelopes in the Lining",
+      "subtitle": "Cold Politeness and the Untouched Object",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Furniture Without Origin",
+          "body": "In the living room sat an upholstered seat of unknown origin. Checking the fabric sealing its underside, I found two envelopes hidden in the lining: one resting loose on the torn cloth and a second taped much higher up, out of immediate sight.",
+          "footnote": "FILE Ø-08 · OBSERVER: PRESENT"
+        },
+        {
+          "heading": "II. The First Envelope",
+          "body": "When a hostile acquaintance walked in, I kept spotless courtesy and showed only the fallen envelope, hiding the second. We sat across the sidewalk on a metal manhole cover, facing an altered house whose brick wall rose three stories high.",
+          "footnote": "OUTER PERIMETER · ALTERED SCALE"
+        },
+        {
+          "heading": "III. The Stones",
+          "body": "Inside the first envelope lay dozens of small white, blue, and pink stones, each shaped and sized exactly like a distal fingertip bone. He pulled them out one by one while we kept up a polite conversation, entirely empty of trust.",
+          "footnote": "CATALOGED CONTENTS · VISIBLE SAMPLE"
+        },
+        {
+          "heading": "IV. What Stayed Sealed",
+          "body": "Returning indoors, I cast one last glance beneath the seat. The second envelope remained taped inside the dark lining. Nobody saw it, nobody mentioned it, and no hand touched it. It stays sealed.",
+          "footnote": "END OF RECORD · SECOND VOLUME UNTOUCHED"
+        }
+      ]
+    }
+  }
+}

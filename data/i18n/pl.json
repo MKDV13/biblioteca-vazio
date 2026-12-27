@@ -466,5 +466,8 @@
   "whisper.cog_memory_loop_flash.0": "Znacznik otwarcia powtórzony",
   "whisper.cog_memory_loop_flash.1": "Ta sama minuta zapisana dwukrotnie",
   "whisper.cog_memory_loop_flash.2": "Kopia do czytania bez pliku źródłowego",
-  "whisper.menger_out_of_catalog": "Współrzędna poza katalogiem"
+  "whisper.menger_out_of_catalog": "Współrzędna poza katalogiem",
+  "apocrypha.untitled": "Tom Bez Rejestru",
+  "apocrypha.flyleaf_footer": "{count} KART · POZA KATALOGIEM",
+  "apocrypha.endleaf_colophon": "KONIEC ZAPISU · {count} KART"
 }

@@ -1,0 +1,468 @@
+{
+  "locale": "tr",
+  "categories": {
+    "history": "Ø · Kronikler",
+    "curiosities": "Ø · Tuhafiyeler",
+    "events": "Ø · Anomaliler",
+    "misc": "Ø · Ayrı Yapraklar"
+  },
+  "books": {
+    "apoc_ledger_01": {
+      "title": "Birinci Halka Envanteri",
+      "subtitle": "Metrik doğrulama teknik kaydı · Cilt I",
+      "series_label": "Taygeta Kronikleri",
+      "pages": [
+        {
+          "heading": "I. İÇ ÖLÇÜM",
+          "body": "Birinci halkanın ölçümü, zemin izdüşümünden daha büyük bir kullanışlı çevre kaydetti. Her bölme, özgün planın bildirdiğinden daha fazla sırt barındırır.\n\nYeni duvar örülmedi. Raflar yalnızca masadan sabit mesafede durur.",
+          "footnote": "Ref. Ø-01 · İmzasız arşiv"
+        },
+        {
+          "heading": "II. KAYMIŞ DİZİN",
+          "body": "Birimler saat yönünde yeniden sayıldığında son modül, turun başında zaten kaydedilmiş bir konumu kaplar.\n\nYalnızca seri kodunu yazıp mutlak bölme numarasını göz ardı etmek önerilir.",
+          "footnote": "Gözlenen sapma: +1 modül"
+        },
+        {
+          "heading": "III. KAPANIŞ NOTU",
+          "body": "Ana katalog dışında bulunan ciltlerin diskte karşılık gelen kaynak dosyası yoktur.\n\nØ işaretiyle ayrılmış bir kanatta serilere göre tutulmalıdırlar.",
+          "footnote": "Cilt I Sonu · Devamı Ø-02"
+        }
+      ]
+    },
+    "apoc_ledger_02": {
+      "title": "Merdivensiz Galeriler Planı",
+      "subtitle": "Üst katların düşey ölçümü · Cilt II",
+      "series_label": "Taygeta Kronikleri",
+      "pages": [
+        {
+          "heading": "I. ERİŞİLMEZ KATLAR",
+          "body": "İnsan erişiminin üstünde tam raf halkaları sürer. Orta zemini yüksek galerilere bağlayan merdiven, geçit veya korkuluk yoktur.\n\nEnvanter tüm üst ciltlerin dik ve dengeli durduğunu doğrular.",
+          "footnote": "Ref. Ø-02 · Optik ölçüm"
+        },
+        {
+          "heading": "II. YANAL ÇAĞRI",
+          "body": "Uzak bir raf istendiğinde hareket aynı anda düşey ve radyal eksende gerçekleşir. Öndeki modül çarpışma olmadan yer açar.\n\nBoşluğun geometrisi değişimi masa ışığını bozmadan emer.",
+          "footnote": "Halkaların şematik planı"
+        },
+        {
+          "heading": "III. GÖZLEM",
+          "body": "Hiçbir ölçüm masa platformunun altındaki tamburun gerçek dibine ulaşmadı. Sis, okuma odağını korumak için görüşü sınırlar.",
+          "footnote": "Cilt II Sonu · Devamı Ø-03"
+        }
+      ]
+    },
+    "apoc_ledger_03": {
+      "title": "Sapmalı Sayım Raporu",
+      "subtitle": "Lambanın kısa sönmesi sonrası denetim · Cilt III",
+      "series_label": "Taygeta Kronikleri",
+      "pages": [
+        {
+          "heading": "I. GECE SAPMASI",
+          "body": "Masa lambası kapatıldıktan hemen sonra üç ardışık denetim yapıldı.\n\nHer birinde dosya değişmediği hâlde toplam sırt sayısı tam bir adet arttı.",
+          "footnote": "Ref. Ø-03 · Düşük ışık protokolü"
+        },
+        {
+          "heading": "II. DİZİN DAVRANIŞI",
+          "body": "Fazla cilt art arda iki kez aynı gözde belirmez. Cildi odanın koyu tonuna uyar.\n\nOtomatik uzlaştırma onu yeni oturumda ana katalogdan çıkarır.",
+          "footnote": "Durum: yinelenen tutarsızlık"
+        },
+        {
+          "heading": "III. SON KAYIT",
+          "body": "Bu okuma biterken lamba titreşirse onaylı bir elektrik arızası yoktur. Filaman yalnızca sayımın kapanışına eşlik eder.",
+          "footnote": "Taygeta serisinin sonu"
+        }
+      ]
+    },
+    "apoc_curio_menger": {
+      "title": "Kübik Bölünmeler Defteri",
+      "subtitle": "Menger Süngeri ve dönemsel boşluklar üzerine notlar",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. KESİM KURALI",
+          "body": "Bir küp 27 eşit alt küpe bölünür. Ortadaki küp ve her yüzün merkezindeki altı küp çıkarılır.\n\nGeriye 20 özdeş cisim kalır. İşlem kalan her parçada sınırsızca tekrarlanır.",
+          "footnote": "Hausdorff boyutu: ~2.7268"
+        },
+        {
+          "heading": "II. ÖZYİNELEMELİ KESİT",
+          "body": "Her n adımında hacim (20/27)^n değerine yaklaşır ve sıfıra iner. Aynı sınırda yüzey alanı sınırsızca büyür.\n\nSonlu uzayda sonsuz sınır taşıyan bir yapıdır.",
+          "footnote": "Enine kesit düzey 3"
+        },
+        {
+          "heading": "III. MİMARİ SONUÇ",
+          "body": "Menger süngeri biçiminde oyulmuş bir kütüphane, tek bir küp blok içinde bitmeyen koridorlar saklar ve daima maddeden çok yüzey taşır.",
+          "footnote": "Geometrik not · Kaynaksız"
+        }
+      ]
+    },
+    "apoc_curio_borges": {
+      "title": "Eksik Kataloglar Üzerine Notlar",
+      "subtitle": "Kapalı arşivlerde özyineleme paradoksları",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. DİZİNİN DİZİNİ",
+          "body": "Kendisini bir kayıt olarak içeren her katalog, kendi revizyonunu yazmak için ek bir satır ister.\n\nTablo büyüdükçe dosya gerçek derlemenin yapısal olarak gerisinde kalır.",
+          "footnote": "Ref. Ø-C2 · Bibliyografik not"
+        },
+        {
+          "heading": "II. BİLİNÇLİ BOŞLUK",
+          "body": "Biçimsel tutumluluk için bazı sistemler ilk uygun öğeye dokunulana dek listelenmemiş bir bölme tutar.\n\nToplanmadan önce yokluk, var olmamaktan ayırt edilemez.",
+          "footnote": "Ayrılmış hücre şeması"
+        },
+        {
+          "heading": "III. SONUÇ",
+          "body": "Kaynaksız tüm ciltlerin eksiksiz dizini, kendi yönettiği listede hiçbir zaman yer alamaz.",
+          "footnote": "Not sonu · Tuhafiyeler"
+        }
+      ]
+    },
+    "apoc_event_blackout": {
+      "title": "Lamba Söndürme Protokolü",
+      "subtitle": "Denetimli gölge döngüsünde okuma yöntemi",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. AMAÇ",
+          "body": "Bu belge, kayıtsız bir cildin doğrudan masa lambası konisi altında incelenmesi hâlinde beklenen davranışı açıklar.\n\nOkuma, dizin sayacında anlık bir uzlaştırma başlatır.",
+          "footnote": "Ref. Ø-E1 · Bağlı olay"
+        },
+        {
+          "heading": "II. SIRA",
+          "body": "Sayfalar çevrilirken lamba nominal gerilimde kalır. İnceleme sırasında elle komut gerekmez.\n\nSönme darbesi yalnızca son paragraftan sonra oluşur.",
+          "footnote": "Nominal süre: geçici"
+        },
+        {
+          "heading": "III. UYGULAMA",
+          "body": "İnceleme bittiğinde sistem, odanın temel düzeyini geri yüklemek için ışığı kısa süre keser.",
+          "footnote": "Kayıt tamamlandı"
+        }
+      ]
+    },
+    "apoc_event_menger_gate": {
+      "title": "Ek IV: Duvarsız Geçit",
+      "subtitle": "Kübik kesime bağlı uzamsal ek",
+      "series_label": "Uzamsal Anomaliler",
+      "pages": [
+        {
+          "heading": "I. SÜREKSİZLİK",
+          "body": "Çevre sınırının bazı noktalarında katı yüzey ince bir kenar ağına dönüşür. Görünür derinlik artık salon sınırıyla örtüşmez.",
+          "footnote": "Ref. Ø-E2 · Ek IV"
+        },
+        {
+          "heading": "II. AÇIKLIK PROFİLİ",
+          "body": "Kabul edilen model üçüncü düzey özyinelemeli kesite uyar. Orta boşluklar sürekli bir dik eksen boyunca hizalanır.\n\nAçıklık standart mimari planda yer almaz.",
+          "footnote": "İç kod: noclip_menger"
+        },
+        {
+          "heading": "III. TETİK KOŞULU",
+          "body": "Bu eki tamamlamak, ilgili uzamsal işareti ortamın sonraki işlemi için kaydeder.",
+          "footnote": "Tetik kuruldu · Eylem kaydedildi"
+        }
+      ]
+    },
+    "apoc_misc_margin": {
+      "title": "Ciltsiz Ayrı Yaprak",
+      "subtitle": "Bildirilmiş serisi olmayan tekil parça",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. TEKİL NOT",
+          "body": "Kapak, damga ve çapraz başvuru olmadan kurtarılan sayfa. Yalnızca sert kurşun kalemle çizilmiş denetim çizgileri taşır.",
+          "footnote": "Ref. Ø-M1 · Ayrı yaprak"
+        },
+        {
+          "heading": "II. KENAR",
+          "body": "\"Ana koleksiyonla birlikte dosyalamayın. Yalnızca yerde bulunduğu sırayı koruyun.\"",
+          "footnote": "Tarihsiz · İmzasız"
+        },
+        {
+          "heading": "III. ARKA YÜZ",
+          "body": "Arka yüz boştur; yalnızca sağ alt köşede kağıdın ikiye katlandığını gösteren iki kısa iz vardır.",
+          "footnote": "Parça sonu"
+        }
+      ]
+    },
+    "apoc_dream_dissociation": {
+      "title": "Ayrışma Defteri",
+      "subtitle": "Bakışla Süreklilik Yasası",
+      "series_label": "Gözlemci Dosyaları",
+      "pages": [
+        {
+          "heading": "I. İlk Sapma",
+          "body": "Başta dünya akılcı ve okunaklıydı. Her nesne adına ve işlevine uyuyordu. İlk hatalar inceydi: bir halı yer bezi sayıldı, mavi masa mora döndü, bir ip zincir gibi uyandı. Hatayı kendimde aramayı yeğledim.",
+          "footnote": "DOSYA Ø-01 · PALET: AŞI · BERRAKLIK: YOK"
+        },
+        {
+          "heading": "II. Üst Üste Binme",
+          "body": "Çok geçmeden biçim zamana uymayı bıraktı. Farklı günlerde görülen nesneler aynı noktayı kapladı, uzayın atamadığı sürümler gibi odada birikti. Başkaları da fark etti ama kimse konuşmadı.",
+          "footnote": "BAKIŞ: TANIK · GÖZLEMCİ: MEVCUT"
+        },
+        {
+          "heading": "III. Son Gün",
+          "body": "Son gün başladığında tüm ev hatlarını korumak için zorlanıyordu. Arkada iki tanık avlu sessizce dağılırken kıpırdamadan durdu. Ev hayvanı bir direğe çıkıp yalnız ön patileriyle tutunarak yatay biçimde asılı kaldı.",
+          "footnote": "DURUŞ ANOMALİSİ · ARKA AVLU"
+        },
+        {
+          "heading": "IV. Kayıt Hatası",
+          "body": "Sahneyi fotoğraflamaya çalıştım. Deklanşör etraftaki bozulmayı hızlandırdı. Karede hayvan yoktu; aynı düzlemde eski tanıdıklar duruyordu. Elimi oynatmadan yeniden çektim ve merceğe çok yakın yabancı bir yüz belirdi.",
+          "footnote": "OPTİK SAPMA · 2. POZLAMA"
+        },
+        {
+          "heading": "V. Çıplak Duvar",
+          "body": "Merceği yandaki boş duvara çevirdim. Fotoğraf hiç kimsenin olmadığı yerde gülümseyen figürler verdi. Ekranı tanıklara gösterdim. Biri olağan düzenine dönmek için kapıdan çıktı ve tüm odalardan silindi.",
+          "footnote": "TEMAS KAYBI · TANIK 02 YOK"
+        },
+        {
+          "heading": "VI. Güneş Varsayımı",
+          "body": "İki kişi kaldık. Dışarıda güneş aşırı büyük görünüyordu ve perdeler kapalıyken ağır bir sarı döküyordu. Kuralı çıkardım: bir nesne ancak biri onu izleyip ne olduğunu hatırladıkça biçimini korur. Güneş ilk önce dağıldı.",
+          "footnote": "SÜREKLİLİK VARSAYIMI · ETKİN BELLEK"
+        },
+        {
+          "heading": "VII. Bakışı Çevirmek",
+          "body": "Kanıt avludaydı: fotoğraflara bakmak için gözümüzü hayvandan ayırdığımız saniye kesin biçimini unuttuk ve soyutlaştı. İpler zincire büküldü; dolap kulpları koridor boyunca metal sürüngenlere dönüştü.",
+          "footnote": "İÇ KORİDOR · SON GEÇİŞ"
+        },
+        {
+          "heading": "VIII. Yokluk",
+          "body": "Ufka son bir bakış için çıktık. Her şey erirken kendi bedenimi zihinde tutmak dayanılmazdı. Kapıya birkaç adım kala son tanığın biçimini korumaya çalıştım ve kendime bakmayı unuttum.",
+          "footnote": "KAYIT SONU · BİÇİM VE ZAMAN YİTİK"
+        }
+      ]
+    },
+    "apoc_dream_window_double": {
+      "title": "Pencere Çerçevesindeki İkiz",
+      "subtitle": "Eski plan ve ses kaybı",
+      "series_label": "Gözlemci Dosyaları",
+      "pages": [
+        {
+          "heading": "I. Eski Plan",
+          "body": "Yapı şimdiki durumuna uymuyordu. Onarım henüz yapılmamıştı: arkada eski açık atölye duruyordu ve yatak odası penceresi o dar gölge koridoruna bakıyordu. Tüm ev yıllar önce yıkılmış bir plana uyuyordu.",
+          "footnote": "DOSYA Ø-02 · PALET: KARANLIK · YİNELENEN"
+        },
+        {
+          "heading": "II. Boş Oda",
+          "body": "İki ayrı odada sohbet sürüyordu: biri yatak odasında, öbürü mutfakta. Dışarıdaki gece yoğundu, yalnız arkadan sızan sönük ışıkla kesiliyordu. Grup mutfağa geçtiğinde birkaç saniye geride kaldım.",
+          "footnote": "YAYIK IŞIK · AÇIK PENCERE"
+        },
+        {
+          "heading": "III. Yarım Yüz",
+          "body": "Diğerlerine yetişmek için odadan geçerken açık pencerede birini gördüm. Karanlıktan yarım bir yüz, az önce mutfakta bıraktığım bir akrabanın tıpatıp benzeri olarak bakıyordu. Şaka sandım ve yan odaya yürüdüm.",
+          "footnote": "DIŞ GÖZLEM · ARKA PENCERE"
+        },
+        {
+          "heading": "IV. Kilitli Kapı",
+          "body": "İçeride oturmuş diğerleriyle sakin bir sohbete dalmıştı. Avluya açılan kapı kilitliydi; odaya girdiğimden beri ne mandal ne menteşe sesi duyuldu. Pencereyle o sandalye arasında fiziksel bir yol yoktu.",
+          "footnote": "GEÇİŞ ÇELİŞKİSİ · KAPI MÜHÜRLÜ"
+        },
+        {
+          "heading": "V. Ses Kaybı",
+          "body": "Masadakileri uyarmaya çalıştım. Boğazım kuru bir düğümle kapandı ve havadan ses geçmedi. Omuzlara dokundum, gözlerinin önünde el salladım. Sohbet oda beni hiç kaydetmiyormuş gibi duraksamadan sürdü.",
+          "footnote": "GÖZLEMCİ: VAR · YANIT: YOK"
+        },
+        {
+          "heading": "VI. Kenar Notu",
+          "body": "Mutfakta oturan özgün olandı. Yıkılmış pencereden bakanın evde kaydı yoktu. Not burada kesiliyor; pencerenin şafaktan önce kapatıldığına dair kayıt bulunmuyor.",
+          "footnote": "KAYIT SONU · TEMAS KURULAMADI"
+        }
+      ]
+    },
+    "apoc_dream_false_lucidity": {
+      "title": "Çevre Dikişi",
+      "subtitle": "Uydurma bellek ve sahte uyanış",
+      "series_label": "Gözlemci Dosyaları",
+      "pages": [
+        {
+          "heading": "I. Ek Yeri",
+          "body": "Kapıdan çıkınca doğrudan evin arka duvarına açılan bir tarladan dümdüz yürüdüm. Bu bağlantı gerçek coğrafyada yoktur: iki uzak arazi, güzergah sürekliliği için görünmez biçimde birbirine dikilmişti.",
+          "footnote": "DOSYA Ø-03 · SAHTE UYANIŞ"
+        },
+        {
+          "heading": "II. Ölçek Gerilemesi",
+          "body": "Garajda oraya hiç ait olmayan bir araç vardı. Hatayı fark edip berraklaştığımı sandım. İç kapıdan geçinceyse vakit çoktan gece yarısını geçmiş, boyum küçülmüştü. Kapalı odaların sessizliğini dinleyerek mutfağa oturdum.",
+          "footnote": "BAKIŞ: GERİYE DÖNÜK · YİNELENEN"
+        },
+        {
+          "heading": "III. Eklenen Bellek",
+          "body": "Eski bir olayı yeniden görmek istedim. Sahne hemen sıfırlandı ve yaşım daha da geriledi. Yıllar önce sandığım olay aslında beş dakika önce yaşanmıştı. Evde uyanık kimse kalmayana dek odalar boşaldı.",
+          "footnote": "BELLEK KÖKENİ: DÖNGÜDE ÜRETİLDİ"
+        },
+        {
+          "heading": "IV. Sahte Uyanış",
+          "body": "Her şey karardı ve uyandım. Ekran karşısında iki tanıdığa sesli bağlantı açtım. Tek ayrıntı anlatmadan biri dışarıdaki avlunun bozuk olduğunu söyledi: figürler donmuş, bir beden dokusunu yitirmişti.",
+          "footnote": "SES KANALI · VERİ AKTARILMADI"
+        },
+        {
+          "heading": "V. Sıkışma",
+          "body": "Uzaktan konuşurken avluyu nasıl görüyorlardı ve anlatmadan önce nereden biliyorlardı? Hatta kuru bir sessizlik oldu. Sonra alçak bir ses dedi ki: hâlâ uyuyor; şimdi fark edecek.",
+          "footnote": "GÖZLEMCİ: VAR · KATMAN KIRILMASI"
+        },
+        {
+          "heading": "VI. Ek Not",
+          "body": "Tüm oda merkeze doğru çekildi, duvarları ve düşünceyi dağılana dek sıkıştırdı. Bunu gözlerimi ikinci kez açtıktan hemen sonra yazıyorum. Bu masanın altında başka katman olmadığını kesinlemek olanaksız.",
+          "footnote": "KAYIT SONU · DOĞRULAMA BEKLİYOR"
+        }
+      ]
+    },
+    "apoc_dream_barricaded_house": {
+      "title": "Barikatlı Ev",
+      "subtitle": "Çatıdaki üç bakış açısının kaydı",
+      "series_label": "Gri Bölge Kayıtları",
+      "pages": [
+        {
+          "heading": "I. Ölü Bölge",
+          "body": "Tüm bölge zamana terk edilmiş görünüyordu. Evler görünür sebep olmadan kapalı ve mat gökyüzü altında çürüyordu. Tanımadığım bir yol arkadaşıyla tahtalarla kapatılmış tanıdık bir ev bulduk.",
+          "footnote": "DOSYA Ø-04 · PALET: GRİ VE AŞI"
+        },
+        {
+          "heading": "II. Açılış",
+          "body": "Girişi zorlayıp açtık. İçerideki plan geçmişi, bugünü ve yıpranmış bir geleceği karıştırıyordu. Mobilyanın beşte birinden azı kalın toz altında kalmıştı. Ahşap tavanlar nemden eğilmişti.",
+          "footnote": "YAPI: YENİDEN KULLANIM · YIPRANMIŞ"
+        },
+        {
+          "heading": "III. Diğer İkisi",
+          "body": "Merdiven kurduk, tahtaları söktük, tozu kazıdık. Bir ara yardıma iki kişi daha geldi. Yabancı değillerdi: aynı bilinci üç bedende paylaşıyorduk. Zamanlarının az kaldığını biliyorlardı.",
+          "footnote": "BAKIŞ: ÜÇLÜ · MEVCUT"
+        },
+        {
+          "heading": "IV. Günbatımında Çatı",
+          "body": "Akşamüstü soluk altın bir çizgi evlerin ardındaki gri sisi yardı. İkisi son kiremitleri yerleştirmek için arka çatıda durmadan çalıştı. Korku değil, yalnız sakin bir acele vardı.",
+          "footnote": "ALÇAK UFUK · ONARIM SÜRÜYOR"
+        },
+        {
+          "heading": "V. Çifte Veda",
+          "body": "İlki çıtalar arasında gücünü yitirdi. Vaktinin geldiğini söyleyip öbürüne el salladı ve ölü olarak yana devrildi. Düşüşü dışarıdan gördüm, içeriden hissettim. Az sonra ikincisi de veda edip düştü.",
+          "footnote": "KAYIP: 02 · ORTAK BAKIŞ"
+        },
+        {
+          "heading": "VI. Kim Kalır",
+          "body": "Sıramın yaklaştığını bilerek son bir veda için yaklaştım. Yalnızca bakışını paylaşmadığım ilk yol arkadaşım onarılmış evde yaşamaya devam edecekti.",
+          "footnote": "KAYIT SONU · EKSİK BAĞ"
+        }
+      ]
+    },
+    "apoc_dream_transcription_mansion": {
+      "title": "Döküm Bankosu",
+      "subtitle": "Bindirilmiş sokak ve tarihli kitapçıklar",
+      "series_label": "Gri Bölge Kayıtları",
+      "pages": [
+        {
+          "heading": "I. Bindirilmiş Blok",
+          "body": "Alacakaranlıkta kalabalık bir grupla sokağa inerken yol haritada olmayan bir kesitle uzadı: mahalleye sokulmuş koca bir blok, eski bir fabrika ve avlunun karşısında kapalı bir konak.",
+          "footnote": "DOSYA Ø-05 · YİNELEME: DÉJÀ VU"
+        },
+        {
+          "heading": "II. Çıtalar ve Bellek",
+          "body": "Yaşım bunu olasılık dışı kılsa da 2010 yılında orada bulunduğumu hatırlıyordum. Fabrikanın içinde yatmak için paralel tahta çıtalar vardı. Tuhaf biçimde rahattı. Konaktan önce önlemleri konuştuk.",
+          "footnote": "BAŞVURU TARİHİ: 2010 · YAŞ ÇELİŞKİSİ"
+        },
+        {
+          "heading": "III. Hareketli Ev",
+          "body": "Girişte iki koridor ayrılıyordu. İçerisi yarı açık çekmecelerle zamanda donmuş gibiydi. Derinde nesneler kendiliğinden kaydı ve kuru tıkırtılar yankılandı. Kimse telaşlanmadı.",
+          "footnote": "ORTAM: DURGUN · NORMAL KAYMA"
+        },
+        {
+          "heading": "IV. Çıkış Bankosu",
+          "body": "Çıkış kapısı ön cepheye uymuyordu. Terk edilmiş bir otelin dar resepsiyonuna ve kalın bir imza defterine açıldı. Son kayıtlar on yıldan eskiydi. Herkes çıkmadan önce sıraya girip imzaladı.",
+          "footnote": "ÇIKIŞ BANKOSU · ZORUNLU İMZA"
+        },
+        {
+          "heading": "V. Damgalı Kitapçıklar",
+          "body": "Bankonun ardında sessiz bir figür küçük kitapçıklara güncel yılı damgalıyordu. Yanda 2010 damgalı üç minicik kitapçık kaldı. Onlara dokunmadım ve yalnız güncel nüshayı aldım.",
+          "footnote": "BASIMLAR: 2010 / GÜNCEL"
+        },
+        {
+          "heading": "VI. İçerik",
+          "body": "Kaldırmadan önce birkaç yaprak çevirdim. Kitapçık evde olan her şeyin konuşma ve adlarla ayrılmış tam dökümünü içeriyordu. Benim cümlelerim de vardı — başlarda ise geçen yüzyıldan diyaloglar.",
+          "footnote": "KAYIT SONU · NÜSHA ARŞİVLENDİ"
+        }
+      ]
+    },
+    "apoc_dream_sealed_depot": {
+      "title": "Mühürlü Depo Envanteri",
+      "subtitle": "Olmayan standartlar ve durmuş zaman",
+      "series_label": "Gri Bölge Kayıtları",
+      "pages": [
+        {
+          "heading": "I. Çatıdaki Aralık",
+          "body": "Eski bir yapının yan duvarı üstünde kaymış bir kiremit mühürlü bir depoya geçit açıyordu. Işık, sahibinin son gelişiyle hiç gelmeyecek sonraki ziyaret arasına sıkışmış tozlu disk yığınlarını gösterdi.",
+          "footnote": "DOSYA Ø-06 · BERRAKLIK: MEVCUT"
+        },
+        {
+          "heading": "II. Karşı Komşu",
+          "body": "Sokaktan kapı kilitli duruyordu. Karşı evdeki yaşlı kadın deponun yıllar önce ölen bir koleksiyoncuya ait olduğunu, o günden beri hiçbir kapının açılmadığını ve kendi ölümüne dek öyle kalacağını söyledi.",
+          "footnote": "SÖZLÜ KAYIT · GİRİŞ YASAK"
+        },
+        {
+          "heading": "III. İmkansız Standartlar",
+          "body": "Ertesi gün açıklıktan indik. Donanım arasında içeriden kilidi açık bir bölme vardı. Parçalar her standardı bozuyordu: tam 3 inçlik disk yuvaları ve 3000 MHz hızında mühürlü DDR2 modülleri.",
+          "footnote": "ANOMALİ · OLANAKSIZ DONANIM"
+        },
+        {
+          "heading": "IV. Duvar Köşesi",
+          "body": "Duvarın bir parçası yıkılıp avluya ışık dolunca gizlilik bozuldu. Ancak tam kırık köşede karşı evdeki kadın duruyordu. Hiç konuşmadı; gözünü kırpmadan içeri baktı, diğerleri onu görmedi.",
+          "footnote": "DIŞ TANIK · MUTLAK SESSİZLİK"
+        },
+        {
+          "heading": "V. Oksitlenmiş Acılık",
+          "body": "Rafların dibinde bozulmamış sarı bisküvi paketleri duruyordu. Birini açıp tattım. Oksitlenmiş yağ ve kuru acılık ağzımı doldurdu — depo yok olduktan sonra bile gerçek kaldı.",
+          "footnote": "KAYIT SONU · KALICI DUYU İZİ"
+        }
+      ]
+    },
+    "apoc_dream_oppressive_annex": {
+      "title": "Alıştırma 666",
+      "subtitle": "İki katlı ek bina protokolü",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Gri Salon",
+          "body": "Renksiz duvarlı uzun iki katlı bir yapı ve altı katı sıra düzeni. Her masada iki defter duruyordu: biri A4, diğeri daha küçük. Yana bakmak, el kaldırmak veya kalkmak yasaktı.",
+          "footnote": "DOSYA Ø-07 · PALET: GRİ · YİNELENEN"
+        },
+        {
+          "heading": "II. Kuru Emir",
+          "body": "Eğitmen yalnızca alıştırma numarasını — 333 veya 666 — ve sayfayı söyledi. Kimse cezayı bilmiyordu ama tüm salon hata kesin hüküm sayılacakmış gibi başını kağıda gömdü.",
+          "footnote": "SESSİZLİK REJİMİ · BELİRSİZ GÖREV"
+        },
+        {
+          "heading": "III. Anlamsız Övgü",
+          "body": "Sınıfın yarısı bitiriyor görünürken ben hâlâ soruyu arıyordum. İkinci bir eğitmen kapıda durup tüm sınıfın başarısız olduğunu, yalnız ikinci sıradaki öğrencinin işe yaradığını söyledi.",
+          "footnote": "DEĞERLENDİRME · SÜTUN 1, SIRA 2"
+        },
+        {
+          "heading": "IV. Yarım Kalan Eksenler",
+          "body": "Soruyu ağır sessizlikte yeniden okudum. Yöntemi bile anlamazken nasıl tek yetkin kişi olabilirdim? İki dik eksen çizmeye başlayınca arkadan biri kalktı, sert bir bakış aldı ve oturdu. Yanıt hiç yazılmadı.",
+          "footnote": "KAYIT SONU · ALIŞTIRMA TESLİM EDİLMEDİ"
+        }
+      ]
+    },
+    "apoc_dream_two_envelopes": {
+      "title": "Astardaki İki Zarf",
+      "subtitle": "Soğuk nezaket ve dokunulmayan nesne",
+      "series_label": "",
+      "pages": [
+        {
+          "heading": "I. Kaynaksız Mobilya",
+          "body": "Salonda nereden geldiği bilinmeyen döşemeli bir oturak vardı. Altındaki kumaşı inceleyince astarda iki zarf buldum: biri yırtık bezde serbest, öbürü çok daha yukarıda bantla yapıştırılmış.",
+          "footnote": "DOSYA Ø-08 · GÖZLEMCİ: MEVCUT"
+        },
+        {
+          "heading": "II. İlk Zarf",
+          "body": "Düşmanca davranan bir tanıdık içeri girince kusursuz nezaket gösterip yalnız düşen zarfı sundum. Karşı kaldırımda metal bir rögar kapağına, üç kat yüksek tuğla duvarlı değişmiş evin karşısına oturduk.",
+          "footnote": "DIŞ ÇEVRE · DEĞİŞMİŞ ÖLÇEK"
+        },
+        {
+          "heading": "III. Taşlar",
+          "body": "İlk zarfın içinde uç parmak kemiği biçiminde ve boyutunda onlarca küçük beyaz, mavi ve pembe taş vardı. Güvenden bütünüyle yoksun kibar bir sohbet sürdürürken taşları tek tek çıkardı.",
+          "footnote": "KATALOGLANAN İÇERİK · GÖRÜNÜR ÖRNEK"
+        },
+        {
+          "heading": "IV. Mühürlü Kalan",
+          "body": "Odaya dönünce oturağın altına son bir kez baktım. İkinci zarf karanlık astarın içinde hâlâ bantlı duruyordu. Kimse görmedi, sözünü etmedi ve hiçbir el dokunmadı. Mühürlü kalıyor.",
+          "footnote": "KAYIT SONU · İKİNCİ CİLT DOKUNULMADI"
+        }
+      ]
+    }
+  }
+}
