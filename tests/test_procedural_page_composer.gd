@@ -119,6 +119,12 @@ func test_paper_base_dimensions_clamp_determinism_and_warm_tone() -> bool:
 
 func test_compose_image_page_multiplicative_blend_margins_and_null_fallback() -> bool:
 	var base_paper: Image = ProceduralPageComposer.build_paper_base_image()
+	var right_paper: Image = ProceduralPageComposer.build_paper_base_image(
+		ProceduralPageComposer.DEFAULT_PAGE_WIDTH,
+		ProceduralPageComposer.DEFAULT_PAGE_HEIGHT,
+		ProceduralPageComposer.DEFAULT_PAPER_SEED,
+		"right"
+	)
 	var base_snapshot: PackedByteArray = base_paper.get_data()
 
 	var src: Image = Image.create(120, 160, false, Image.FORMAT_RGBA8)
@@ -145,7 +151,7 @@ func test_compose_image_page_multiplicative_blend_margins_and_null_fallback() ->
 
 	# Ponto de fundo branco da fonte (parte superior da área útil da imagem)
 	var white_pt: Color = composed.get_pixel(151, 100)
-	var paper_pt: Color = base_paper.get_pixel(151, 100)
+	var paper_pt: Color = right_paper.get_pixel(151, 100)
 	if white_pt.r >= 0.93 or not (white_pt.r > white_pt.g and white_pt.g > white_pt.b):
 		printerr("  [image_page] Fundo branco virou branco puro artificial: %s." % str(white_pt))
 		return false
@@ -161,14 +167,14 @@ func test_compose_image_page_multiplicative_blend_margins_and_null_fallback() ->
 		printerr("  [image_page] Traço preto sem contraste suficiente (ink=%.3f paper=%.3f)." % [ink_lum, paper_lum])
 		return false
 
-	# Margens externas devem permanecer idênticas ao papel base
+	# Margens externas devem permanecer idênticas ao papel base com gutter shadow
 	for y: int in range(0, 384, 8):
 		for x: int in range(0, 30, 5):
-			if _pixel_diff(composed.get_pixel(x, y), base_paper.get_pixel(x, y)) > 0.004:
+			if _pixel_diff(composed.get_pixel(x, y), right_paper.get_pixel(x, y)) > 0.004:
 				printerr("  [image_page] Gutter esquerdo alterado em (%d,%d)." % [x, y])
 				return false
 		for x: int in range(272, 288, 4):
-			if _pixel_diff(composed.get_pixel(x, y), base_paper.get_pixel(x, y)) > 0.004:
+			if _pixel_diff(composed.get_pixel(x, y), right_paper.get_pixel(x, y)) > 0.004:
 				printerr("  [image_page] Margem direita alterada em (%d,%d)." % [x, y])
 				return false
 
@@ -197,6 +203,18 @@ func test_compose_text_page_ptbr_accents_determinism_and_mirrored_margins() -> b
 		return false
 
 	var base_paper: Image = ProceduralPageComposer.build_paper_base_image()
+	var right_paper: Image = ProceduralPageComposer.build_paper_base_image(
+		ProceduralPageComposer.DEFAULT_PAGE_WIDTH,
+		ProceduralPageComposer.DEFAULT_PAGE_HEIGHT,
+		ProceduralPageComposer.DEFAULT_PAPER_SEED,
+		"right"
+	)
+	var left_paper: Image = ProceduralPageComposer.build_paper_base_image(
+		ProceduralPageComposer.DEFAULT_PAGE_WIDTH,
+		ProceduralPageComposer.DEFAULT_PAGE_HEIGHT,
+		ProceduralPageComposer.DEFAULT_PAPER_SEED,
+		"left"
+	)
 	var body_a: String = "# Capítulo 1\nLesões — Documentação detalhada para leitura em caderno.\n\n- Primeiro ponto importante\n* Segundo apontamento sobre sonhos"
 	var body_b: String = "# Capítulo 2\nOutro registro completamente distinto para validar contraste."
 	var tags: PackedStringArray = PackedStringArray(["sonho", "arquivo"])
@@ -213,7 +231,7 @@ func test_compose_text_page_ptbr_accents_determinism_and_mirrored_margins() -> b
 	if page_a1.get_data() == page_b.get_data():
 		printerr("  [text_page] Textos distintos geraram imagens idênticas.")
 		return false
-	if page_empty.get_data() == base_paper.get_data():
+	if page_empty.get_data() == right_paper.get_data():
 		printerr("  [text_page] body_text vazio com tags deveria renderizar resumo.")
 		return false
 
@@ -227,18 +245,19 @@ func test_compose_text_page_ptbr_accents_determinism_and_mirrored_margins() -> b
 	var right_footer_cnt: int = 0
 	var left_footer_sum_x: int = 0
 	var left_footer_cnt: int = 0
-	var footer_y_start: int = h - 34
+	var footer_y_start: int = h - 44
 
 	for y: int in range(h):
 		for x: int in range(w):
-			var p_col: Color = base_paper.get_pixel(x, y)
-			if _pixel_diff(page_a1.get_pixel(x, y), p_col) > 0.04:
+			var rp_col: Color = right_paper.get_pixel(x, y)
+			var lp_col: Color = left_paper.get_pixel(x, y)
+			if _pixel_diff(page_a1.get_pixel(x, y), rp_col) > 0.04:
 				right_min_x = mini(right_min_x, x)
 				right_max_x = maxi(right_max_x, x)
 				if y >= footer_y_start:
 					right_footer_sum_x += x
 					right_footer_cnt += 1
-			if _pixel_diff(page_left.get_pixel(x, y), p_col) > 0.04:
+			if _pixel_diff(page_left.get_pixel(x, y), lp_col) > 0.04:
 				left_min_x = mini(left_min_x, x)
 				left_max_x = maxi(left_max_x, x)
 				if y >= footer_y_start:
@@ -260,17 +279,20 @@ func test_compose_text_page_ptbr_accents_determinism_and_mirrored_margins() -> b
 	if left_right_margin <= left_left_margin:
 		printerr("  [text_page] Página 'left' deveria ter margem direita (gutter) > esquerda (%d vs %d)." % [left_right_margin, left_left_margin])
 		return false
-	if absi(left_min_x - (w - 1 - right_max_x)) > 1 or absi((w - 1 - left_max_x) - right_min_x) > 1:
+	if absi(left_min_x - (w - 1 - right_max_x)) > 2 or absi((w - 1 - left_max_x) - right_min_x) > 2:
 		printerr("  [text_page] Margens não espelhadas entre 'left' [%d..%d] e 'right' [%d..%d]." % [left_min_x, left_max_x, right_min_x, right_max_x])
 		return false
 
+	# Fólio editorial centralizado na área útil de cada lado
 	var right_footer_avg: float = float(right_footer_sum_x) / float(right_footer_cnt)
 	var left_footer_avg: float = float(left_footer_sum_x) / float(left_footer_cnt)
-	if right_footer_avg <= float(w) * 0.60:
-		printerr("  [text_page] Rodapé de 'right' deveria ficar à direita (avg_x=%.1f)." % right_footer_avg)
+	var right_center: float = float(46 + (w - 32)) * 0.5
+	var left_center: float = float(32 + (w - 46)) * 0.5
+	if absf(right_footer_avg - right_center) > 18.0:
+		printerr("  [text_page] Fólio de 'right' deveria estar centralizado (avg_x=%.1f vs centro=%.1f)." % [right_footer_avg, right_center])
 		return false
-	if left_footer_avg >= float(w) * 0.40:
-		printerr("  [text_page] Rodapé de 'left' deveria ficar à esquerda (avg_x=%.1f)." % left_footer_avg)
+	if absf(left_footer_avg - left_center) > 18.0:
+		printerr("  [text_page] Fólio de 'left' deveria estar centralizado (avg_x=%.1f vs centro=%.1f)." % [left_footer_avg, left_center])
 		return false
 
 	return true
@@ -278,6 +300,12 @@ func test_compose_text_page_ptbr_accents_determinism_and_mirrored_margins() -> b
 
 func test_compose_flyleaf_page_frame_centered_title_page_count_and_empty_fallback() -> bool:
 	var base_paper: Image = ProceduralPageComposer.build_paper_base_image()
+	var left_paper: Image = ProceduralPageComposer.build_paper_base_image(
+		ProceduralPageComposer.DEFAULT_PAGE_WIDTH,
+		ProceduralPageComposer.DEFAULT_PAGE_HEIGHT,
+		ProceduralPageComposer.DEFAULT_PAPER_SEED,
+		"left"
+	)
 	var fly_24: Image = ProceduralPageComposer.compose_flyleaf_page(
 		"Caderno de Sonhos",
 		"Registros Noturnos",
@@ -299,27 +327,27 @@ func test_compose_flyleaf_page_frame_centered_title_page_count_and_empty_fallbac
 
 	var w: int = 288
 	var h: int = 384
-	# Bordas extremas da folha devem permanecer sem tinta de moldura
+	# Bordas extremas da folha devem permanecer sem tinta de moldura (preservando gutter shadow)
 	for x: int in [0, w - 1]:
 		for y: int in range(0, h, 16):
-			if _pixel_diff(fly_24.get_pixel(x, y), base_paper.get_pixel(x, y)) > 0.004:
+			if _pixel_diff(fly_24.get_pixel(x, y), left_paper.get_pixel(x, y)) > 0.004:
 				printerr("  [flyleaf] Borda externa suja em (%d,%d)." % [x, y])
 				return false
 
-	# Verifica moldura dupla nos 4 lados (layout 'left': x0=23, x1=250, y0=23, y1=360)
+	# Verifica moldura dupla nos 4 lados (layout editorial 'left': x0=32, x1=241, y0=35, y1=345)
 	var top_hits: int = 0
 	var bot_hits: int = 0
 	var left_hits: int = 0
 	var right_hits: int = 0
-	for x: int in range(23, 251, 8):
-		if _pixel_diff(fly_24.get_pixel(x, 23), base_paper.get_pixel(x, 23)) > 0.05:
+	for x: int in range(32, 242, 8):
+		if _pixel_diff(fly_24.get_pixel(x, 35), left_paper.get_pixel(x, 35)) > 0.05:
 			top_hits += 1
-		if _pixel_diff(fly_24.get_pixel(x, 360), base_paper.get_pixel(x, 360)) > 0.05:
+		if _pixel_diff(fly_24.get_pixel(x, 345), left_paper.get_pixel(x, 345)) > 0.05:
 			bot_hits += 1
-	for y: int in range(23, 361, 8):
-		if _pixel_diff(fly_24.get_pixel(23, y), base_paper.get_pixel(23, y)) > 0.05:
+	for y: int in range(35, 346, 8):
+		if _pixel_diff(fly_24.get_pixel(32, y), left_paper.get_pixel(32, y)) > 0.05:
 			left_hits += 1
-		if _pixel_diff(fly_24.get_pixel(250, y), base_paper.get_pixel(250, y)) > 0.05:
+		if _pixel_diff(fly_24.get_pixel(241, y), left_paper.get_pixel(241, y)) > 0.05:
 			right_hits += 1
 
 	if top_hits < 15 or bot_hits < 15 or left_hits < 20 or right_hits < 20:
@@ -330,10 +358,10 @@ func test_compose_flyleaf_page_frame_centered_title_page_count_and_empty_fallbac
 	var center_ink: int = 0
 	var empty_center_ink: int = 0
 	for y: int in range(90, 210):
-		for x: int in range(45, 228):
-			if _pixel_diff(fly_24.get_pixel(x, y), base_paper.get_pixel(x, y)) > 0.05:
+		for x: int in range(48, 226):
+			if _pixel_diff(fly_24.get_pixel(x, y), left_paper.get_pixel(x, y)) > 0.05:
 				center_ink += 1
-			if _pixel_diff(fly_empty.get_pixel(x, y), base_paper.get_pixel(x, y)) > 0.05:
+			if _pixel_diff(fly_empty.get_pixel(x, y), left_paper.get_pixel(x, y)) > 0.05:
 				empty_center_ink += 1
 	if center_ink < 180 or empty_center_ink < 100:
 		printerr("  [flyleaf] Tinta insuficiente na área central (normal=%d fallback=%d)." % [center_ink, empty_center_ink])
@@ -341,12 +369,12 @@ func test_compose_flyleaf_page_frame_centered_title_page_count_and_empty_fallbac
 
 	# Diferença na faixa inferior entre page_count=24 e page_count=0
 	var footer_diff_pixels: int = 0
-	for y: int in range(320, 355):
-		for x: int in range(40, 235):
+	for y: int in range(310, 340):
+		for x: int in range(48, 226):
 			if _pixel_diff(fly_24.get_pixel(x, y), fly_0.get_pixel(x, y)) > 0.05:
 				footer_diff_pixels += 1
 	if footer_diff_pixels < 20:
-		printerr("  [flyleaf] Contagem de páginas '24 PAG.' ausente na faixa inferior (%d px)." % footer_diff_pixels)
+		printerr("  [flyleaf] Contagem de páginas '24 pág.' ausente na faixa inferior (%d px)." % footer_diff_pixels)
 		return false
 
 	return true

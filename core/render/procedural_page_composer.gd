@@ -26,8 +26,16 @@ const INK_BODY_COLOR: Color = Color(0.08, 0.06, 0.045, 1.0)
 const INK_HEADING_COLOR: Color = Color(0.05, 0.035, 0.025, 1.0)
 const INK_MUTED_COLOR: Color = Color(0.22, 0.17, 0.12, 1.0)
 const INK_RULE_COLOR: Color = Color(0.34, 0.27, 0.19, 1.0)
+const INK_RUBRIC_COLOR: Color = Color(0.32, 0.11, 0.07, 1.0)
 const IMAGE_INK_STRENGTH: float = 0.94
 const INV_255: float = 1.0 / 255.0
+const SIDED_PAPER_CACHE_LIMIT: int = 12
+const EDITORIAL_LINE_STEP_Y: int = BitmapTypography.DEFAULT_LINE_STEP_Y
+const PARAGRAPH_INDENT_PX: int = 12
+const PARAGRAPH_GAP_PX: int = 8
+
+static var _paper_cache_mutex: Mutex = Mutex.new()
+static var _sided_paper_cache: Dictionary = {}
 
 const GLYPH_5X7: Dictionary = {
 	" ": [0, 0, 0, 0, 0, 0, 0],
@@ -209,41 +217,21 @@ class _PageCanvas extends RefCounted:
 	) -> void:
 		if text.is_empty():
 			return
-		var safe_scale: int = maxi(scale, 1)
-		var x_limit: int = width if max_x_exclusive <= 0 else mini(max_x_exclusive, width)
-		var ir: float = col.r * 255.0
-		var ig: float = col.g * 255.0
-		var ib: float = col.b * 255.0
-		var step_x: int = GLYPH_STEP_X * safe_scale
-		var bold_alpha: float = alpha * 0.36
-		var cursor_x: int = x
-
-		for i: int in range(text.length()):
-			if cursor_x >= x_limit:
-				break
-			var ch: String = text.substr(i, 1)
-			var glyph_rows: Array = GLYPH_5X7.get(ch, GLYPH_5X7["."]) as Array
-			if ch != " ":
-				for gy: int in range(GLYPH_H):
-					var row_bits: int = int(glyph_rows[gy])
-					if row_bits == 0:
-						continue
-					var base_py: int = y + gy * safe_scale
-					for gx: int in range(GLYPH_W):
-						if (row_bits & (1 << (4 - gx))) == 0:
-							continue
-						var base_px: int = cursor_x + gx * safe_scale
-						for sy: int in range(safe_scale):
-							var py: int = base_py + sy
-							if py < 0 or py >= height:
-								continue
-							for sx: int in range(safe_scale):
-								var px: int = base_px + sx
-								if px >= 0 and px < x_limit:
-									blend_ink_pixel(px, py, ir, ig, ib, alpha)
-									if bold and (px + 1) < x_limit:
-										blend_ink_pixel(px + 1, py, ir, ig, ib, bold_alpha)
-			cursor_x += step_x
+		BitmapTypography.draw_text_on_bytes(
+			bytes,
+			width,
+			height,
+			4,
+			text,
+			x,
+			y,
+			col,
+			scale,
+			alpha,
+			max_x_exclusive,
+			bold,
+			0.05
+		)
 
 
 static func clamp_page_dim(dim: int) -> int:
@@ -267,10 +255,146 @@ static func normalize_text_for_bitmap(text: String) -> String:
 	return out
 
 
+static func apply_organic_fiber_and_foxing_to_bytes(
+	bytes: PackedByteArray,
+	width: int,
+	height: int,
+	channels: int,
+	seed_val: int = DEFAULT_PAPER_SEED
+) -> void:
+	if width <= 0 or height <= 0:
+		return
+	var safe_ch: int = 4 if channels == 4 else 3
+	var inv_w: float = 1.0 / float(maxi(width - 1, 1))
+	var inv_h: float = 1.0 / float(maxi(height - 1, 1))
+
+	# Fibra horizontal sutil de papel vergado (laid paper)
+	for y: int in range(height):
+		var row_hash: int = ((y * 1664525) ^ (seed_val * 1013904223)) & 255
+		var laid: float = 1.0 - (0.011 if (y % 4 == 0) else 0.0) + (float(row_hash) / 255.0 - 0.5) * 0.012
+		var row_off: int = y * width
+		for x: int in range(width):
+			var h: int = ((x * 374761393) ^ (y * 668265263) ^ (seed_val * 2246822519)) & 255
+			var fiber: float = laid + (float(h) / 255.0 - 0.5) * 0.014
+			var off: int = (row_off + x) * safe_ch
+			bytes[off] = clampi(int(round(float(bytes[off]) * fiber)), 0, 255)
+			bytes[off + 1] = clampi(int(round(float(bytes[off + 1]) * fiber)), 0, 255)
+			bytes[off + 2] = clampi(int(round(float(bytes[off + 2]) * fiber)), 0, 255)
+
+	# Manchas discretas de foxing (deterministicas, concentradas perto das margens)
+	var spot_count: int = clampi(int(round(float(width * height) / 14000.0)), 6, 18)
+	var rng_state: int = (seed_val * 1103515245 + 12345) & 0x7fffffff
+	for _s: int in range(spot_count):
+		rng_state = (rng_state * 1103515245 + 12345) & 0x7fffffff
+		var sx: int = rng_state % width
+		rng_state = (rng_state * 1103515245 + 12345) & 0x7fffffff
+		var sy: int = rng_state % height
+		rng_state = (rng_state * 1103515245 + 12345) & 0x7fffffff
+		var radius: int = 2 + (rng_state % 5)
+		var u: float = float(sx) * inv_w
+		var v: float = float(sy) * inv_h
+		var edge_d: float = minf(minf(u, 1.0 - u), minf(v, 1.0 - v))
+		# Mais perceptivel perto de bordas; quase invisivel no centro de leitura
+		var spot_strength: float = lerpf(0.055, 0.018, clampf(edge_d / 0.25, 0.0, 1.0))
+		var r2: float = float(radius * radius)
+		for dy: int in range(-radius, radius + 1):
+			var py: int = sy + dy
+			if py < 0 or py >= height:
+				continue
+			for dx: int in range(-radius, radius + 1):
+				var px: int = sx + dx
+				if px < 0 or px >= width:
+					continue
+				var dist2: float = float(dx * dx + dy * dy)
+				if dist2 > r2:
+					continue
+				var falloff: float = 1.0 - sqrt(dist2 / maxf(r2, 1.0))
+				var amt: float = falloff * falloff * spot_strength
+				var off: int = (py * width + px) * safe_ch
+				bytes[off] = clampi(int(round(float(bytes[off]) * (1.0 - amt * 0.72))), 0, 255)
+				bytes[off + 1] = clampi(int(round(float(bytes[off + 1]) * (1.0 - amt * 1.05))), 0, 255)
+				bytes[off + 2] = clampi(int(round(float(bytes[off + 2]) * (1.0 - amt * 1.48))), 0, 255)
+
+
+static func apply_gutter_shadow_to_bytes(
+	bytes: PackedByteArray,
+	width: int,
+	height: int,
+	channels: int,
+	side: String,
+	strength: float = 1.0
+) -> void:
+	if width <= 0 or height <= 0:
+		return
+	var norm_side: String = side.strip_edges().to_lower()
+	if norm_side != "left" and norm_side != "right":
+		return
+	var safe_ch: int = 4 if channels == 4 else 3
+	var is_left: bool = norm_side == "left"
+	var gutter_px: int = clampi(roundi(float(width) * 0.145), 38, 46)
+	var inv_gutter: float = 1.0 / float(maxi(gutter_px, 1))
+	var eff_strength: float = clampf(strength, 0.0, 1.5)
+
+	# Pre-calcula curva nao linear de vinco sepia para custo O(W+H) + loop enxuto
+	var curve: PackedFloat32Array = PackedFloat32Array()
+	curve.resize(gutter_px)
+	for d: int in range(gutter_px):
+		var t: float = 1.0 - float(d) * inv_gutter
+		var shade: float = clampf((pow(t, 1.85) * 0.34 + pow(t, 4.5) * 0.24) * eff_strength, 0.0, 0.62)
+		curve[d] = shade
+
+	for y: int in range(height):
+		var crease_n: float = float(((y * 73856093) ^ 0x5bd1e995) & 31) / 31.0 - 0.5
+		var crease_mod: float = crease_n * 0.014
+		var row_off: int = y * width
+		for d: int in range(gutter_px):
+			var px: int = (width - 1 - d) if is_left else d
+			if px < 0 or px >= width:
+				continue
+			var shade: float = clampf(curve[d] + crease_mod * (1.0 - float(d) * inv_gutter), 0.0, 0.64)
+			var mul_r: float = 1.0 - shade * 0.90
+			var mul_g: float = 1.0 - shade * 0.98
+			var mul_b: float = 1.0 - shade * 1.12
+			var off: int = (row_off + px) * safe_ch
+			bytes[off] = clampi(int(round(float(bytes[off]) * mul_r)), 0, 255)
+			bytes[off + 1] = clampi(int(round(float(bytes[off + 1]) * mul_g)), 0, 255)
+			bytes[off + 2] = clampi(int(round(float(bytes[off + 2]) * mul_b)), 0, 255)
+
+
+static func _get_cached_sided_paper_bytes(
+	width: int,
+	height: int,
+	seed_val: int,
+	side: String
+) -> PackedByteArray:
+	var norm_side: String = side.strip_edges().to_lower()
+	if norm_side != "left" and norm_side != "right":
+		norm_side = ""
+	var key: String = "%dx%d|%d|%s" % [width, height, seed_val, norm_side]
+	_paper_cache_mutex.lock()
+	if _sided_paper_cache.has(key):
+		var cached: PackedByteArray = (_sided_paper_cache[key] as PackedByteArray).duplicate()
+		_paper_cache_mutex.unlock()
+		return cached
+	_paper_cache_mutex.unlock()
+
+	var built: Image = build_paper_base_image(width, height, seed_val, norm_side)
+	var bytes: PackedByteArray = built.get_data()
+
+	_paper_cache_mutex.lock()
+	if _sided_paper_cache.size() >= SIDED_PAPER_CACHE_LIMIT and not _sided_paper_cache.has(key):
+		_sided_paper_cache.clear()
+	_sided_paper_cache[key] = bytes
+	var copy: PackedByteArray = bytes.duplicate()
+	_paper_cache_mutex.unlock()
+	return copy
+
+
 static func build_paper_base_image(
 	width: int = DEFAULT_PAGE_WIDTH,
 	height: int = DEFAULT_PAGE_HEIGHT,
-	seed_val: int = DEFAULT_PAPER_SEED
+	seed_val: int = DEFAULT_PAPER_SEED,
+	side: String = ""
 ) -> Image:
 	var safe_w: int = clamp_page_dim(width)
 	var safe_h: int = clamp_page_dim(height)
@@ -324,6 +448,10 @@ static func build_paper_base_image(
 			bytes[off + 2] = clampi(int(round(b * 255.0)), 0, 255)
 			bytes[off + 3] = 255
 
+	apply_organic_fiber_and_foxing_to_bytes(bytes, safe_w, safe_h, 4, seed_val)
+	if not side.strip_edges().is_empty():
+		apply_gutter_shadow_to_bytes(bytes, safe_w, safe_h, 4, side, 1.0)
+
 	return Image.create_from_data(safe_w, safe_h, false, Image.FORMAT_RGBA8, bytes)
 
 
@@ -357,7 +485,7 @@ static func compose_image_page(
 	if source_image == null or source_image.is_empty() or source_image.get_width() <= 0 or source_image.get_height() <= 0:
 		return compose_text_page(title, "", page_label, side, PackedStringArray(), base_paper, clamp_page_dim(safe_w), clamp_page_dim(safe_h))
 
-	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h)
+	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h, side)
 	var layout: Dictionary = _compute_layout(safe_w, safe_h, side)
 	var is_left: bool = bool(layout["is_left"])
 	var content_x: int = int(layout["content_x"])
@@ -366,28 +494,31 @@ static func compose_image_page(
 	var header_y: int = int(layout["header_y"])
 	var header_rule_y: int = int(layout["header_rule_y"])
 	var body_y: int = int(layout["body_y"])
-	var footer_y: int = int(layout["footer_y"])
-	var body_bottom: int = int(layout["body_bottom"])
-	var max_chars: int = maxi(4, int(floor(float(content_w + 1) / float(GLYPH_STEP_X))))
+	# Preserva alinhamento/posicao de rodape compacto de pranchas e PDFs (compose_pdf_image_page)
+	var img_footer_y: int = mini(
+		safe_h - maxi(14, roundi(float(safe_h) * 0.06)) - BitmapTypography.GLYPH_HEIGHT,
+		safe_h - BitmapTypography.GLYPH_HEIGHT - 4
+	)
+	var img_body_bottom: int = img_footer_y - 8
 
-	var clean_title: String = normalize_text_for_bitmap(title.strip_edges())
+	var clean_title: String = BitmapTypography.to_display_upper(title.strip_edges())
 	var has_title: bool = not clean_title.is_empty()
 	if has_title:
-		var trunc_title: String = _truncate_text(clean_title, max_chars)
-		var title_w: int = _measure_text_px(trunc_title, 1)
+		var trunc_title: String = BitmapTypography.truncate_text(clean_title, content_w, 1)
+		var title_w: int = BitmapTypography.measure_text_width(trunc_title, 1)
 		var title_x: int = content_x if is_left else (content_x_end - title_w)
 		canvas.draw_text(trunc_title, title_x, header_y, INK_MUTED_COLOR, 1, 0.84, content_x_end, false)
 		canvas.draw_hline(content_x, content_x_end - 1, header_rule_y, INK_RULE_COLOR, 0.55)
 
-	var clean_label: String = normalize_text_for_bitmap(page_label.strip_edges())
+	var clean_label: String = page_label.strip_edges()
 	if not clean_label.is_empty():
-		var trunc_label: String = _truncate_text(clean_label, max_chars)
-		var label_w: int = _measure_text_px(trunc_label, 1)
+		var trunc_label: String = BitmapTypography.truncate_text(clean_label, content_w, 1)
+		var label_w: int = BitmapTypography.measure_text_width(trunc_label, 1)
 		var label_x: int = content_x if is_left else (content_x_end - label_w)
-		canvas.draw_text(trunc_label, label_x, footer_y, INK_MUTED_COLOR, 1, 0.82, content_x_end, false)
+		canvas.draw_text(trunc_label, label_x, img_footer_y, INK_MUTED_COLOR, 1, 0.82, content_x_end, false)
 
 	var area_y: int = body_y if has_title else (int(layout["margin_top"]) + 4)
-	var area_h: int = maxi(16, body_bottom - area_y)
+	var area_h: int = maxi(16, img_body_bottom - area_y)
 
 	var src_copy: Image = source_image.duplicate() as Image
 	if src_copy.is_compressed():
@@ -444,6 +575,49 @@ static func compose_image_page(
 	return canvas.to_image()
 
 
+static func _is_opening_page_label(label: String) -> bool:
+	var trimmed: String = label.strip_edges()
+	if trimmed.is_empty():
+		return false
+	if trimmed == "1":
+		return true
+	if trimmed.begins_with("1 ") or trimmed.begins_with("1/") or trimmed.begins_with("1-") or trimmed.begins_with("1."):
+		return true
+	return false
+
+
+static func _draw_drop_cap_box(
+	canvas: _PageCanvas,
+	ch: String,
+	x: int,
+	y: int,
+	scale: int
+) -> int:
+	var up_ch: String = BitmapTypography.to_display_upper(ch)
+	if up_ch.length() > 1:
+		up_ch = up_ch.substr(0, 1)
+	var gw: int = BitmapTypography.get_glyph_width(up_ch, scale)
+	var pad_x: int = 3
+	var pad_y: int = 2
+	var box_w: int = gw + pad_x * 2
+	var box_h: int = 7 * scale + pad_y * 2
+	canvas.draw_rect_outline(x, y, x + box_w - 1, y + box_h - 1, INK_RULE_COLOR, 0.52)
+	canvas.draw_text(up_ch, x + pad_x, y + pad_y - 1 * scale, INK_RUBRIC_COLOR, scale, 0.96, x + box_w, true)
+	return box_w
+
+
+static func _draw_closing_ornament(
+	canvas: _PageCanvas,
+	cx: int,
+	y: int,
+	content_w: int
+) -> void:
+	var half_span: int = maxi(14, roundi(float(content_w) * 0.16))
+	canvas.draw_hline(cx - half_span, cx - 10, y, INK_RULE_COLOR, 0.42)
+	canvas.draw_hline(cx + 10, cx + half_span, y, INK_RULE_COLOR, 0.42)
+	canvas.draw_diamond(cx, y, 2, INK_MUTED_COLOR, 0.72)
+
+
 static func compose_text_page(
 	title: String,
 	body_text: String,
@@ -456,9 +630,8 @@ static func compose_text_page(
 ) -> Image:
 	var safe_w: int = clamp_page_dim(width)
 	var safe_h: int = clamp_page_dim(height)
-	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h)
+	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h, side)
 	var layout: Dictionary = _compute_layout(safe_w, safe_h, side)
-	var is_left: bool = bool(layout["is_left"])
 	var content_x: int = int(layout["content_x"])
 	var content_w: int = int(layout["content_w"])
 	var content_x_end: int = int(layout["content_x_end"])
@@ -467,102 +640,211 @@ static func compose_text_page(
 	var body_y: int = int(layout["body_y"])
 	var footer_y: int = int(layout["footer_y"])
 	var body_bottom: int = int(layout["body_bottom"])
-	var max_chars: int = maxi(4, int(floor(float(content_w + 1) / float(GLYPH_STEP_X))))
+	var glyph_h: int = BitmapTypography.GLYPH_HEIGHT
 
-	var clean_title: String = normalize_text_for_bitmap(title.strip_edges())
+	var clean_title: String = BitmapTypography.to_display_upper(title.strip_edges())
 	if not clean_title.is_empty():
-		var trunc_title: String = _truncate_text(clean_title, max_chars)
-		canvas.draw_text(trunc_title, content_x, header_y, INK_HEADING_COLOR, 1, 0.98, content_x_end, true)
+		var trunc_title: String = BitmapTypography.truncate_text(clean_title, content_w, 1)
+		canvas.draw_text(trunc_title, content_x, header_y, INK_HEADING_COLOR, 1, 0.96, content_x_end, true)
 	canvas.draw_hline(content_x, content_x_end - 1, header_rule_y, INK_RULE_COLOR, 0.62)
 
-	var clean_tags: PackedStringArray = _normalize_tags(tags)
+	var clean_tags: PackedStringArray = _normalize_tags_display(tags)
 	var cursor_y: int = body_y
 	var clean_body: String = body_text.replace("\r\n", "\n").replace("\r", "\n")
 	var tags_drawn_in_empty_state: bool = false
+	var is_chapter_opening: bool = _is_opening_page_label(page_label)
+	var rendered_any_narrative: bool = false
+	var had_overflow: bool = false
 
 	if clean_body.strip_edges().is_empty():
 		tags_drawn_in_empty_state = true
 		var summary_lines: PackedStringArray = PackedStringArray()
 		if not clean_title.is_empty():
-			summary_lines.append_array(_wrap_text_lines(clean_title, max_chars))
+			summary_lines.append_array(BitmapTypography.wrap_text_lines(clean_title, content_w, 1))
 			summary_lines.append("")
 		if not clean_tags.is_empty():
 			summary_lines.append("TAGS:")
-			summary_lines.append_array(_wrap_text_lines(" ".join(clean_tags), max_chars))
+			summary_lines.append_array(BitmapTypography.wrap_text_lines(" ".join(clean_tags), content_w, 1))
 		else:
-			var clean_ref: String = normalize_text_for_bitmap(page_label.strip_edges())
+			var clean_ref: String = page_label.strip_edges()
 			if not clean_ref.is_empty():
 				summary_lines.append("REF: " + clean_ref)
-			summary_lines.append("PAGINA SEM TEXTO")
+			summary_lines.append("Página sem texto")
 
 		for line: String in summary_lines:
-			if cursor_y + GLYPH_H > body_bottom:
+			if cursor_y + glyph_h > body_bottom:
 				break
 			if line.is_empty():
-				cursor_y += 5
+				cursor_y += 6
 				continue
 			canvas.draw_text(line, content_x, cursor_y, INK_MUTED_COLOR, 1, 0.86, content_x_end, false)
-			cursor_y += LINE_STEP_Y
+			cursor_y += EDITORIAL_LINE_STEP_Y
 	else:
+		# Pre-parseia blocos editoriais mantendo caixa mista real no corpo
+		var blocks: Array[Dictionary] = []
 		var raw_lines: PackedStringArray = clean_body.split("\n", true)
-		var bullet_indent: int = 8
-		var bullet_max_chars: int = maxi(4, int(floor(float(content_w - bullet_indent + 1) / float(GLYPH_STEP_X))))
+		var para_buf: PackedStringArray = PackedStringArray()
+
 		for raw_line: String in raw_lines:
-			if cursor_y + GLYPH_H > body_bottom:
-				break
 			var trimmed: String = raw_line.strip_edges()
 			if trimmed.is_empty():
-				cursor_y += 5
+				if not para_buf.is_empty():
+					var joined_p: String = " ".join(para_buf).strip_edges()
+					if not joined_p.is_empty():
+						blocks.append({"kind": "para", "text": joined_p})
+					para_buf.clear()
 				continue
-
 			if trimmed.begins_with("#"):
-				var heading_raw: String = trimmed.trim_prefix("#")
+				if not para_buf.is_empty():
+					var joined_h: String = " ".join(para_buf).strip_edges()
+					if not joined_h.is_empty():
+						blocks.append({"kind": "para", "text": joined_h})
+					para_buf.clear()
+				var heading_raw: String = trimmed
 				while heading_raw.begins_with("#"):
 					heading_raw = heading_raw.trim_prefix("#")
-				var heading_text: String = normalize_text_for_bitmap(heading_raw.strip_edges())
-				if heading_text.is_empty():
-					continue
-				if cursor_y > body_y:
-					cursor_y += 3
-				var h_lines: PackedStringArray = _wrap_text_lines(heading_text, max_chars)
+				var heading_text: String = BitmapTypography.to_display_upper(heading_raw.strip_edges())
+				if not heading_text.is_empty():
+					blocks.append({"kind": "heading", "text": heading_text})
+			elif trimmed.begins_with("- ") or trimmed.begins_with("* ") or trimmed.begins_with("• "):
+				if not para_buf.is_empty():
+					var joined_b: String = " ".join(para_buf).strip_edges()
+					if not joined_b.is_empty():
+						blocks.append({"kind": "para", "text": joined_b})
+					para_buf.clear()
+				var item_text: String = trimmed.substr(2).strip_edges()
+				if not item_text.is_empty():
+					blocks.append({"kind": "bullet", "text": item_text})
+			else:
+				para_buf.append(trimmed)
+		if not para_buf.is_empty():
+			var joined_end: String = " ".join(para_buf).strip_edges()
+			if not joined_end.is_empty():
+				blocks.append({"kind": "para", "text": joined_end})
+			para_buf.clear()
+
+		var leading: int = EDITORIAL_LINE_STEP_Y
+		var para_gap: int = PARAGRAPH_GAP_PX
+		var avail_h: int = maxi(16, body_bottom - body_y)
+
+		# Estimativa rapida para conceder respiro vertical em paginas curtas
+		var est_lines: int = 0
+		for blk: Dictionary in blocks:
+			var b_kind: String = str(blk["kind"])
+			var b_text: String = str(blk["text"])
+			var eff_w: int = (content_w - 8) if b_kind == "bullet" else content_w
+			est_lines += BitmapTypography.wrap_text_lines(b_text, eff_w, 1).size()
+		var est_h: int = est_lines * leading + maxi(0, blocks.size() - 1) * para_gap
+		if est_h < int(float(avail_h) * 0.52) and blocks.size() > 0:
+			leading = EDITORIAL_LINE_STEP_Y + 2
+			para_gap = PARAGRAPH_GAP_PX + 2
+
+		var bullet_indent: int = 8
+		var narrative_para_idx: int = 0
+		var drop_cap_done: bool = false
+		var pending_drop_cap: bool = is_chapter_opening
+
+		for bi: int in range(blocks.size()):
+			if cursor_y + glyph_h > body_bottom:
+				had_overflow = true
+				break
+			var blk: Dictionary = blocks[bi]
+			var b_kind: String = str(blk["kind"])
+			var b_text: String = str(blk["text"])
+
+			if b_kind == "heading":
+				if bi > 0:
+					cursor_y += 6
+				var h_lines: PackedStringArray = BitmapTypography.wrap_text_lines(b_text, content_w, 1)
 				for h_line: String in h_lines:
-					if cursor_y + GLYPH_H > body_bottom:
+					if cursor_y + glyph_h > body_bottom:
+						had_overflow = true
 						break
 					canvas.draw_text(h_line, content_x, cursor_y, INK_HEADING_COLOR, 1, 0.98, content_x_end, true)
-					cursor_y += LINE_STEP_Y
+					cursor_y += leading
 				if cursor_y <= body_bottom:
-					canvas.draw_hline(content_x, content_x_end - 1, cursor_y - 2, INK_RULE_COLOR, 0.42)
-					cursor_y += 3
-			elif trimmed.begins_with("- ") or trimmed.begins_with("* ") or trimmed.begins_with("• "):
-				var item_text: String = normalize_text_for_bitmap(trimmed.substr(2).strip_edges())
-				var b_lines: PackedStringArray = _wrap_text_lines(item_text, bullet_max_chars)
+					canvas.draw_hline(content_x, content_x_end - 1, cursor_y - 3, INK_RULE_COLOR, 0.45)
+					cursor_y += 5
+				pending_drop_cap = true
+			elif b_kind == "bullet":
+				var b_lines: PackedStringArray = BitmapTypography.wrap_text_lines(b_text, content_w - bullet_indent, 1)
 				if b_lines.is_empty():
 					continue
-				canvas.draw_filled_rect(content_x + 2, cursor_y + 2, content_x + 3, cursor_y + 3, INK_HEADING_COLOR, 0.94)
+				canvas.draw_filled_rect(content_x + 2, cursor_y + 4, content_x + 3, cursor_y + 5, INK_HEADING_COLOR, 0.92)
 				for b_line: String in b_lines:
-					if cursor_y + GLYPH_H > body_bottom:
+					if cursor_y + glyph_h > body_bottom:
+						had_overflow = true
 						break
 					canvas.draw_text(b_line, content_x + bullet_indent, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
-					cursor_y += LINE_STEP_Y
+					cursor_y += leading
+				cursor_y += 3
+				rendered_any_narrative = true
 			else:
-				var para_text: String = normalize_text_for_bitmap(trimmed)
-				var p_lines: PackedStringArray = _wrap_text_lines(para_text, max_chars)
-				for p_line: String in p_lines:
-					if cursor_y + GLYPH_H > body_bottom:
-						break
-					canvas.draw_text(p_line, content_x, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
-					cursor_y += LINE_STEP_Y
+				if narrative_para_idx > 0:
+					cursor_y += para_gap
+				if cursor_y + glyph_h > body_bottom:
+					had_overflow = true
+					break
+				var first_ch: String = b_text.substr(0, 1)
+				var use_drop_cap: bool = (
+					pending_drop_cap
+					and not drop_cap_done
+					and b_text.length() >= 3
+					and BitmapTypography.is_letter(first_ch)
+					and (cursor_y + 28 <= body_bottom)
+				)
+				if use_drop_cap:
+					drop_cap_done = true
+					pending_drop_cap = false
+					var dc_scale: int = 2
+					var dc_box_w: int = _draw_drop_cap_box(canvas, first_ch, content_x, cursor_y + 1, dc_scale)
+					var dc_gap: int = 5
+					var dc_text_x: int = content_x + dc_box_w + dc_gap
+					var dc_line_w: int = maxi(24, content_w - dc_box_w - dc_gap)
+					var rest_text: String = b_text.substr(1).strip_edges(true, false)
+					var widths: Array[int] = [dc_line_w, dc_line_w]
+					var dc_lines: PackedStringArray = BitmapTypography.wrap_text_lines_varied(rest_text, widths, content_w, 1)
+					for li: int in range(dc_lines.size()):
+						if cursor_y + glyph_h > body_bottom:
+							had_overflow = true
+							break
+						var lx: int = dc_text_x if li < 2 else content_x
+						canvas.draw_text(dc_lines[li], lx, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
+						cursor_y += leading
+					if dc_lines.size() < 2:
+						cursor_y += (2 - dc_lines.size()) * leading
+				else:
+					pending_drop_cap = false
+					var indent_px: int = PARAGRAPH_INDENT_PX if narrative_para_idx > 0 else 0
+					var widths: Array[int] = []
+					if indent_px > 0:
+						widths.append(maxi(24, content_w - indent_px))
+					var p_lines: PackedStringArray = BitmapTypography.wrap_text_lines_varied(b_text, widths, content_w, 1)
+					for li: int in range(p_lines.size()):
+						if cursor_y + glyph_h > body_bottom:
+							had_overflow = true
+							break
+						var lx: int = (content_x + indent_px) if (li == 0 and indent_px > 0) else content_x
+						canvas.draw_text(p_lines[li], lx, cursor_y, INK_BODY_COLOR, 1, 0.96, content_x_end, false)
+						cursor_y += leading
+				narrative_para_idx += 1
+				rendered_any_narrative = true
 
-	if not tags_drawn_in_empty_state and not clean_tags.is_empty() and (cursor_y + GLYPH_H + 8 <= body_bottom):
-		var tags_line: String = _truncate_text(" ".join(clean_tags), max_chars)
-		var tags_y: int = body_bottom - GLYPH_H
+		# Ornamento discreto de encerramento em paginas curtas
+		if rendered_any_narrative and not had_overflow and (body_bottom - cursor_y) >= 34:
+			var orn_y: int = cursor_y + 14
+			_draw_closing_ornament(canvas, content_x + (content_w >> 1), orn_y, content_w)
+
+	if not tags_drawn_in_empty_state and not clean_tags.is_empty() and (cursor_y + glyph_h + 8 <= body_bottom):
+		var tags_line: String = BitmapTypography.truncate_text(" ".join(clean_tags), content_w, 1)
+		var tags_y: int = body_bottom - glyph_h
 		canvas.draw_text(tags_line, content_x, tags_y, INK_MUTED_COLOR, 1, 0.72, content_x_end, false)
 
-	var clean_label: String = normalize_text_for_bitmap(page_label.strip_edges())
+	var clean_label: String = page_label.strip_edges()
 	if not clean_label.is_empty():
-		var trunc_label: String = _truncate_text(clean_label, max_chars)
-		var label_w: int = _measure_text_px(trunc_label, 1)
-		var label_x: int = content_x if is_left else (content_x_end - label_w)
+		var trunc_label: String = BitmapTypography.truncate_text(clean_label, content_w, 1)
+		var label_w: int = BitmapTypography.measure_text_width(trunc_label, 1)
+		var label_x: int = content_x + ((content_w - label_w) >> 1)
 		canvas.draw_text(trunc_label, label_x, footer_y, INK_MUTED_COLOR, 1, 0.84, content_x_end, false)
 
 	return canvas.to_image()
@@ -578,7 +860,7 @@ static func compose_flyleaf_page(
 ) -> Image:
 	var safe_w: int = clamp_page_dim(width)
 	var safe_h: int = clamp_page_dim(height)
-	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h)
+	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h, "left")
 	var layout: Dictionary = _compute_layout(safe_w, safe_h, "left")
 
 	var frame_x0: int = int(layout["content_x"])
@@ -601,16 +883,19 @@ static func compose_flyleaf_page(
 	var inner_w: int = maxi(16, inner_right_excl - inner_left)
 
 	var raw_title: String = book_title.strip_edges()
-	var clean_title: String = normalize_text_for_bitmap(raw_title if not raw_title.is_empty() else "VOLUME SEM TITULO")
-	var title_scale: int = 2 if inner_w >= 144 else 1
-	var title_step_x: int = GLYPH_STEP_X * title_scale
-	var title_line_step: int = (GLYPH_H + 3) * title_scale
-	var title_max_chars: int = maxi(4, int(floor(float(inner_w + title_scale) / float(title_step_x))))
-	var title_lines: PackedStringArray = _clamp_lines(_wrap_text_lines(clean_title, title_max_chars), 4, title_max_chars)
+	var clean_title: String = BitmapTypography.to_display_upper(raw_title if not raw_title.is_empty() else "Volume sem título")
+	var title_scale: int = 2 if inner_w >= 160 else 1
+	var title_line_step: int = (BitmapTypography.GLYPH_HEIGHT + 3) * title_scale
+	var title_lines: PackedStringArray = _clamp_lines_px(
+		BitmapTypography.wrap_text_lines(clean_title, inner_w, title_scale),
+		4,
+		inner_w,
+		title_scale
+	)
 
 	var cursor_y: int = roundi(float(safe_h) * 0.28)
 	for line: String in title_lines:
-		var line_w: int = _measure_text_px(line, title_scale)
+		var line_w: int = BitmapTypography.measure_text_width(line, title_scale)
 		var line_x: int = clampi(center_x - (line_w >> 1), inner_left, maxi(inner_left, inner_right_excl - line_w))
 		canvas.draw_text(line, line_x, cursor_y, INK_HEADING_COLOR, title_scale, 0.94, inner_right_excl, false)
 		cursor_y += title_line_step
@@ -621,24 +906,28 @@ static func compose_flyleaf_page(
 	canvas.draw_hline(center_x + 8, center_x + half_span, orn_y, INK_RULE_COLOR, 0.65)
 	canvas.draw_diamond(center_x, orn_y, 4, INK_MUTED_COLOR, 0.80)
 
-	var clean_subtitle: String = normalize_text_for_bitmap(subtitle.strip_edges())
+	var clean_subtitle: String = subtitle.strip_edges()
 	if not clean_subtitle.is_empty():
-		var sub_max_chars: int = maxi(4, int(floor(float(inner_w + 1) / float(GLYPH_STEP_X))))
-		var sub_lines: PackedStringArray = _clamp_lines(_wrap_text_lines(clean_subtitle, sub_max_chars), 3, sub_max_chars)
+		var sub_lines: PackedStringArray = _clamp_lines_px(
+			BitmapTypography.wrap_text_lines(clean_subtitle, inner_w, 1),
+			3,
+			inner_w,
+			1
+		)
 		var sub_y: int = orn_y + 14
 		for s_line: String in sub_lines:
-			if sub_y + GLYPH_H > frame_y1 - 32:
+			if sub_y + BitmapTypography.GLYPH_HEIGHT > frame_y1 - 32:
 				break
-			var sw: int = _measure_text_px(s_line, 1)
+			var sw: int = BitmapTypography.measure_text_width(s_line, 1)
 			var sx: int = clampi(center_x - (sw >> 1), inner_left, maxi(inner_left, inner_right_excl - sw))
 			canvas.draw_text(s_line, sx, sub_y, INK_MUTED_COLOR, 1, 0.86, inner_right_excl, false)
-			sub_y += LINE_STEP_Y
+			sub_y += EDITORIAL_LINE_STEP_Y
 
 	if page_count > 0:
-		var count_text: String = "%d PAG." % page_count
-		var cw: int = _measure_text_px(count_text, 1)
+		var count_text: String = "%d pág." % page_count
+		var cw: int = BitmapTypography.measure_text_width(count_text, 1)
 		var cx: int = clampi(center_x - (cw >> 1), inner_left, maxi(inner_left, inner_right_excl - cw))
-		var cy: int = frame_y1 - 22
+		var cy: int = frame_y1 - 24
 		canvas.draw_text(count_text, cx, cy, INK_MUTED_COLOR, 1, 0.85, inner_right_excl, false)
 
 	return canvas.to_image()
@@ -646,21 +935,21 @@ static func compose_flyleaf_page(
 
 static func _compute_layout(width: int, height: int, side: String) -> Dictionary:
 	var is_left: bool = side.strip_edges().to_lower() == "left"
-	var gutter_margin: int = maxi(10, roundi(float(width) * 0.13))
-	var outer_margin: int = maxi(6, roundi(float(width) * 0.08))
+	var gutter_margin: int = maxi(14, roundi(float(width) * 0.16))
+	var outer_margin: int = maxi(10, roundi(float(width) * 0.11))
 	var margin_left: int = outer_margin if is_left else gutter_margin
 	var margin_right: int = gutter_margin if is_left else outer_margin
-	var margin_top: int = maxi(12, roundi(float(height) * 0.06))
-	var margin_bottom: int = maxi(12, roundi(float(height) * 0.06))
+	var margin_top: int = maxi(14, roundi(float(height) * 0.09))
+	var margin_bottom: int = maxi(14, roundi(float(height) * 0.10))
 
 	var content_x: int = margin_left
 	var content_w: int = maxi(16, width - margin_left - margin_right)
 	var content_x_end: int = content_x + content_w
 	var header_y: int = margin_top
-	var header_rule_y: int = header_y + GLYPH_H + 4
-	var body_y: int = header_rule_y + 8
-	var footer_y: int = height - margin_bottom - GLYPH_H
-	var body_bottom: int = footer_y - 8
+	var header_rule_y: int = header_y + BitmapTypography.GLYPH_HEIGHT + 3
+	var body_y: int = header_rule_y + 10
+	var footer_y: int = mini(height - margin_bottom, height - BitmapTypography.GLYPH_HEIGHT - 4)
+	var body_bottom: int = footer_y - 10
 
 	return {
 		"is_left": is_left,
@@ -679,21 +968,39 @@ static func _compute_layout(width: int, height: int, side: String) -> Dictionary
 	}
 
 
-static func _create_canvas_from_paper(base_paper: Image, safe_w: int, safe_h: int) -> _PageCanvas:
-	var paper_img: Image = null
+static func _create_canvas_from_paper(
+	base_paper: Image,
+	safe_w: int,
+	safe_h: int,
+	side: String = ""
+) -> _PageCanvas:
+	var bytes: PackedByteArray
 	if base_paper == null or base_paper.is_empty():
-		paper_img = build_paper_base_image(mini(safe_w, MAX_PAGE_DIM), mini(safe_h, MAX_PAGE_DIM))
-	else:
-		paper_img = base_paper.duplicate() as Image
-		if paper_img.is_compressed():
-			paper_img.decompress()
-		if paper_img.has_mipmaps():
-			paper_img.clear_mipmaps()
-		if paper_img.get_format() != Image.FORMAT_RGBA8:
-			paper_img.convert(Image.FORMAT_RGBA8)
-		if paper_img.get_width() != safe_w or paper_img.get_height() != safe_h:
-			paper_img.resize(safe_w, safe_h, Image.INTERPOLATE_BILINEAR)
-	return _PageCanvas.new(safe_w, safe_h, paper_img.get_data())
+		var paper_w: int = mini(safe_w, MAX_PAGE_DIM)
+		var paper_h: int = mini(safe_h, MAX_PAGE_DIM)
+		if paper_w == safe_w and paper_h == safe_h:
+			bytes = _get_cached_sided_paper_bytes(safe_w, safe_h, DEFAULT_PAPER_SEED, side)
+			return _PageCanvas.new(safe_w, safe_h, bytes)
+		var paper_img: Image = build_paper_base_image(paper_w, paper_h, DEFAULT_PAPER_SEED, "")
+		paper_img.resize(safe_w, safe_h, Image.INTERPOLATE_BILINEAR)
+		bytes = paper_img.get_data()
+		if not side.strip_edges().is_empty():
+			apply_gutter_shadow_to_bytes(bytes, safe_w, safe_h, 4, side, 1.0)
+		return _PageCanvas.new(safe_w, safe_h, bytes)
+
+	var copy_img: Image = base_paper.duplicate() as Image
+	if copy_img.is_compressed():
+		copy_img.decompress()
+	if copy_img.has_mipmaps():
+		copy_img.clear_mipmaps()
+	if copy_img.get_format() != Image.FORMAT_RGBA8:
+		copy_img.convert(Image.FORMAT_RGBA8)
+	if copy_img.get_width() != safe_w or copy_img.get_height() != safe_h:
+		copy_img.resize(safe_w, safe_h, Image.INTERPOLATE_BILINEAR)
+	bytes = copy_img.get_data()
+	if not side.strip_edges().is_empty():
+		apply_gutter_shadow_to_bytes(bytes, safe_w, safe_h, 4, side, 1.0)
+	return _PageCanvas.new(safe_w, safe_h, bytes)
 
 
 static func _sample_noise_grid(
@@ -789,6 +1096,33 @@ static func _clamp_lines(lines: PackedStringArray, max_lines: int, max_chars: in
 		out.append(last_line + "...")
 	else:
 		out.append(_truncate_text(last_line, max_chars))
+	return out
+
+
+static func _clamp_lines_px(
+	lines: PackedStringArray,
+	max_lines: int,
+	max_width_px: int,
+	scale: int
+) -> PackedStringArray:
+	var safe_limit: int = maxi(max_lines, 1)
+	if lines.size() <= safe_limit:
+		return lines
+	var out: PackedStringArray = PackedStringArray()
+	for i: int in range(safe_limit - 1):
+		out.append(lines[i])
+	var last_line: String = lines[safe_limit - 1]
+	out.append(BitmapTypography.truncate_text(last_line + "…", max_width_px, scale))
+	return out
+
+
+static func _normalize_tags_display(tags: PackedStringArray) -> PackedStringArray:
+	var out: PackedStringArray = PackedStringArray()
+	for raw_tag: String in tags:
+		var trimmed: String = raw_tag.strip_edges().trim_prefix("#")
+		if trimmed.is_empty():
+			continue
+		out.append("#" + trimmed)
 	return out
 
 
