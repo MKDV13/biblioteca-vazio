@@ -14,6 +14,15 @@ const LINE_STEP_Y: int = ProceduralPageComposer.LINE_STEP_Y
 
 const GLYPH_NULL_SIGN: Array = [15, 19, 21, 21, 21, 25, 30]
 const GLYPH_MIDDLE_DOT: Array = [0, 0, 0, 12, 12, 0, 0]
+const GLYPH_TILDE: Array = [0, 0, 8, 21, 2, 0, 0]
+const GLYPH_CARET: Array = [4, 10, 17, 0, 0, 0, 0]
+
+const EXTRA_GLYPHS_5X7: Dictionary = {
+	"Ø": GLYPH_NULL_SIGN,
+	"·": GLYPH_MIDDLE_DOT,
+	"~": GLYPH_TILDE,
+	"^": GLYPH_CARET,
+}
 
 const PTBR_CHAR_NORMALIZE_MAP: Dictionary = {
 	"á": "A", "à": "A", "â": "A", "ã": "A", "ä": "A", "å": "A",
@@ -206,10 +215,8 @@ class _RgbCanvas extends RefCounted:
 				break
 			var ch: String = text.substr(i, 1)
 			var glyph_rows: Array
-			if ch == "Ø":
-				glyph_rows = GLYPH_NULL_SIGN
-			elif ch == "·":
-				glyph_rows = GLYPH_MIDDLE_DOT
+			if EXTRA_GLYPHS_5X7.has(ch):
+				glyph_rows = EXTRA_GLYPHS_5X7[ch] as Array
 			else:
 				glyph_rows = ProceduralPageComposer.GLYPH_5X7.get(ch, ProceduralPageComposer.GLYPH_5X7["."]) as Array
 			if ch != " ":
@@ -235,9 +242,48 @@ class _RgbCanvas extends RefCounted:
 			cursor_x += step_x
 
 
+static func has_glyph(ch: String) -> bool:
+	if ch == " ":
+		return true
+	return EXTRA_GLYPHS_5X7.has(ch) or ProceduralPageComposer.GLYPH_5X7.has(ch)
+
+
+static func resolve_spread_page_indices(page_index: int, total_pages: int) -> Dictionary:
+	if total_pages <= 0:
+		return {
+			"left_index": -1,
+			"right_index": -1,
+			"is_flyleaf": true,
+			"is_endleaf": false,
+		}
+	var safe_index: int = clampi(page_index, 0, total_pages - 1)
+	if safe_index <= 0:
+		return {
+			"left_index": -1,
+			"right_index": 0,
+			"is_flyleaf": true,
+			"is_endleaf": false,
+		}
+	var left_index: int = safe_index if (safe_index % 2 == 1) else (safe_index - 1)
+	var right_candidate: int = left_index + 1
+	if right_candidate < total_pages:
+		return {
+			"left_index": left_index,
+			"right_index": right_candidate,
+			"is_flyleaf": false,
+			"is_endleaf": false,
+		}
+	return {
+		"left_index": left_index,
+		"right_index": -1,
+		"is_flyleaf": false,
+		"is_endleaf": true,
+	}
+
+
 static func render_book_spread_images(
 	book_def: Dictionary,
-	spread_index: int,
+	page_index: int,
 	page_width: int = DEFAULT_PAGE_WIDTH,
 	page_height: int = DEFAULT_PAGE_HEIGHT
 ) -> Dictionary:
@@ -245,29 +291,32 @@ static func render_book_spread_images(
 	var safe_h: int = clampi(page_height, MIN_PAGE_DIM, MAX_PAGE_DIM)
 	var pages_var: Variant = book_def.get("pages", [])
 	var pages: Array = pages_var as Array if pages_var is Array else []
+	var total_safe: int = maxi(pages.size(), 1)
+	var spread: Dictionary = resolve_spread_page_indices(page_index, pages.size())
 
-	if spread_index <= 0:
-		var left_flyleaf: Image = _render_flyleaf_page(book_def, pages.size(), safe_w, safe_h)
-		var first_page: Dictionary = (
-			pages[0] as Dictionary if (not pages.is_empty() and pages[0] is Dictionary) else {}
+	var left_img: Image = null
+	var left_idx: int = int(spread["left_index"])
+	if bool(spread["is_flyleaf"]) or left_idx < 0:
+		left_img = _render_flyleaf_page(book_def, pages.size(), safe_w, safe_h)
+	else:
+		var left_def: Dictionary = (
+			pages[left_idx] as Dictionary if (left_idx < pages.size() and pages[left_idx] is Dictionary) else {}
 		)
-		var right_first: Image = _render_content_page(first_page, 1, maxi(pages.size(), 1), "right", safe_w, safe_h)
-		return {
-			"left": left_flyleaf,
-			"right": right_first,
-		}
+		left_img = _render_content_page(left_def, left_idx + 1, total_safe, "left", safe_w, safe_h)
 
-	var right_idx: int = clampi(spread_index, 0, maxi(pages.size() - 1, 0))
-	var left_idx: int = maxi(right_idx - 1, 0)
-	var left_def: Dictionary = (
-		pages[left_idx] as Dictionary if (left_idx < pages.size() and pages[left_idx] is Dictionary) else {}
-	)
-	var right_def: Dictionary = (
-		pages[right_idx] as Dictionary if (right_idx < pages.size() and pages[right_idx] is Dictionary) else {}
-	)
+	var right_img: Image = null
+	var right_idx: int = int(spread["right_index"])
+	if bool(spread["is_endleaf"]):
+		right_img = _render_endleaf_page(book_def, pages.size(), safe_w, safe_h)
+	elif right_idx >= 0 and right_idx < pages.size():
+		var right_def: Dictionary = pages[right_idx] as Dictionary if pages[right_idx] is Dictionary else {}
+		right_img = _render_content_page(right_def, right_idx + 1, total_safe, "right", safe_w, safe_h)
+	else:
+		right_img = _render_content_page({}, 1, total_safe, "right", safe_w, safe_h)
+
 	return {
-		"left": _render_content_page(left_def, left_idx + 1, maxi(pages.size(), 1), "left", safe_w, safe_h),
-		"right": _render_content_page(right_def, right_idx + 1, maxi(pages.size(), 1), "right", safe_w, safe_h),
+		"left": left_img,
+		"right": right_img,
 	}
 
 
@@ -390,6 +439,49 @@ static func _render_flyleaf_page(
 	var footer: String = _normalize_text("%d FOLHAS · SEM CATALOGO" % maxi(page_count, 1))
 	var fw: int = _measure_text_px(footer, 1)
 	canvas.draw_text(footer, cx - (fw >> 1), y1 - 24, INK_MUTED_COLOR, 1, 0.82, inner_right, false)
+	return canvas.to_image()
+
+
+static func _render_endleaf_page(
+	_book_def: Dictionary,
+	page_count: int,
+	width: int,
+	height: int
+) -> Image:
+	var canvas: _RgbCanvas = _RgbCanvas.new(width, height, _get_base_paper_rgb8(width, height))
+	var gutter_m: int = maxi(16, roundi(float(width) * 0.13))
+	var outer_m: int = maxi(12, roundi(float(width) * 0.08))
+	var top_m: int = maxi(18, roundi(float(height) * 0.06))
+	var bottom_m: int = maxi(18, roundi(float(height) * 0.06))
+	var x0: int = gutter_m
+	var x1: int = width - outer_m - 1
+	var y0: int = top_m
+	var y1: int = height - bottom_m - 1
+	var cx: int = (x0 + x1) >> 1
+	var inner_left: int = x0 + 14
+	var inner_right: int = x1 - 13
+	var inner_w: int = maxi(24, inner_right - inner_left)
+
+	canvas.draw_rect_outline(x0, y0, x1, y1, INK_RULE_COLOR, 0.65)
+	canvas.draw_rect_outline(x0 + 5, y0 + 5, x1 - 5, y1 - 5, INK_RULE_COLOR, 0.40)
+
+	var emblem_y: int = roundi(float(height) * 0.44)
+	canvas.draw_circle_outline(cx, emblem_y, 18, INK_MUTED_COLOR, 0.58)
+	var emblem_w: int = _measure_text_px("Ø", 2)
+	canvas.draw_text("Ø", cx - (emblem_w >> 1), emblem_y - 7, INK_MUTED_COLOR, 2, 0.78, inner_right, false)
+
+	var orn_y: int = emblem_y + 32
+	var span: int = maxi(20, int(round(float(inner_w) * 0.24)))
+	canvas.draw_hline(cx - span, cx - 8, orn_y, INK_RULE_COLOR, 0.55)
+	canvas.draw_hline(cx + 8, cx + span, orn_y, INK_RULE_COLOR, 0.55)
+	canvas.draw_diamond(cx, orn_y, 3, INK_MUTED_COLOR, 0.68)
+
+	var colophon: String = _normalize_text("FIM DO REGISTRO · %d FOLHAS" % maxi(page_count, 1))
+	var max_chars: int = maxi(6, int(floor(float(inner_w) / float(GLYPH_STEP_X))))
+	var col_trunc: String = _truncate_text(colophon, max_chars)
+	var col_w: int = _measure_text_px(col_trunc, 1)
+	var col_x: int = clampi(cx - (col_w >> 1), inner_left, maxi(inner_left, inner_right - col_w))
+	canvas.draw_text(col_trunc, col_x, y1 - 32, INK_MUTED_COLOR, 1, 0.80, inner_right, false)
 	return canvas.to_image()
 
 

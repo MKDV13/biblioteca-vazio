@@ -9,6 +9,8 @@ const BASE_PAGES_THICKNESS: float = 0.034
 const MIN_PAGES_THICKNESS: float = 0.018
 const MAX_PAGES_THICKNESS: float = 0.064
 const SPINE_THICKNESS: float = 0.016
+const PAGE_GUTTER_HALF_GAP: float = 0.0012
+const CENTER_GUTTER_HALF_WIDTH: float = 0.0075
 const PAGE_ARCH_HEIGHT: float = 0.010
 const NOTE_CURVE_CLEARANCE_Y: float = 0.0022
 const MIN_SIDE_THICKNESS_RATIO: float = 0.18
@@ -47,6 +49,7 @@ var _page_flip_pivot: Node3D = null
 var _turning_leaf_mesh: MeshInstance3D = null
 var _left_pages_mesh: MeshInstance3D = null
 var _right_pages_mesh: MeshInstance3D = null
+var _center_gutter_mesh: MeshInstance3D = null
 var _bookmark_ribbon: MeshInstance3D = null
 var _contact_shadow: MeshInstance3D = null
 
@@ -56,6 +59,7 @@ static var _open_block_mesh_cache: Dictionary = {}
 static var _back_cover_mesh_cache: Dictionary = {}
 static var _front_cover_mesh_cache: Dictionary = {}
 static var _turning_leaf_mesh_cache: Dictionary = {}
+static var _center_gutter_mesh_cache: Dictionary = {}
 
 var _material_factory: ProceduralMaterialFactory = null
 var _book_key: String = "default"
@@ -75,6 +79,7 @@ var _transit_end_scale: Vector3 = Vector3.ONE
 var _cover_material: StandardMaterial3D = null
 var _open_page_material: StandardMaterial3D = null
 var _page_edges_material: StandardMaterial3D = null
+var _center_gutter_material: StandardMaterial3D = null
 var _left_live_page_material: StandardMaterial3D = null
 var _right_live_page_material: StandardMaterial3D = null
 var _page_lamp_bounce: float = 0.0
@@ -236,6 +241,137 @@ static func _get_cached_turning_leaf_mesh(
 	return mesh
 
 
+static func _emit_gutter_quad(
+	st: SurfaceTool,
+	v0: Vector3,
+	v1: Vector3,
+	v2: Vector3,
+	v3: Vector3,
+	c0: Color,
+	c1: Color,
+	c2: Color,
+	c3: Color,
+	expected_normal: Vector3,
+	smooth_group: int = -1
+) -> void:
+	# Godot 4 usa winding horário (CW) para front-face: normal = (v2 - v0).cross(v1 - v0)
+	var tri_n: Vector3 = (v2 - v0).cross(v1 - v0)
+	st.set_smooth_group(smooth_group)
+	if tri_n.dot(expected_normal) >= 0.0:
+		st.set_color(c0)
+		st.add_vertex(v0)
+		st.set_color(c1)
+		st.add_vertex(v1)
+		st.set_color(c2)
+		st.add_vertex(v2)
+
+		st.set_color(c0)
+		st.add_vertex(v0)
+		st.set_color(c2)
+		st.add_vertex(v2)
+		st.set_color(c3)
+		st.add_vertex(v3)
+	else:
+		st.set_color(c0)
+		st.add_vertex(v0)
+		st.set_color(c3)
+		st.add_vertex(v3)
+		st.set_color(c2)
+		st.add_vertex(v2)
+
+		st.set_color(c0)
+		st.add_vertex(v0)
+		st.set_color(c2)
+		st.add_vertex(v2)
+		st.set_color(c1)
+		st.add_vertex(v1)
+
+
+static func _get_cached_center_gutter_mesh(
+	page_depth: float,
+	left_h: float,
+	right_h: float
+) -> ArrayMesh:
+	var key: String = "%d|%d|%d" % [
+		_quantize_half_mm(page_depth),
+		_quantize_half_mm(left_h),
+		_quantize_half_mm(right_h),
+	]
+	if _center_gutter_mesh_cache.has(key):
+		return _center_gutter_mesh_cache[key] as ArrayMesh
+
+	var hz: float = maxf(page_depth, 0.05) * 0.5
+	var min_h: float = minf(left_h, right_h)
+	var y_center: float = maxf(min_h - 0.0022, 0.0012)
+	var xs: Array[float] = [
+		-CENTER_GUTTER_HALF_WIDTH,
+		-0.0035,
+		0.0,
+		0.0035,
+		CENTER_GUTTER_HALF_WIDTH,
+	]
+	var ys: Array[float] = [
+		left_h + 0.0004,
+		lerpf(y_center, left_h, 0.55),
+		y_center,
+		lerpf(y_center, right_h, 0.55),
+		right_h + 0.0004,
+	]
+	var aos: Array[float] = [0.60, 0.46, 0.30, 0.46, 0.60]
+
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 4 quads superiores (8 tris) + 4 tampas frontais em +Z (8 tris) + 4 tampas traseiras em -Z (8 tris) = 24 tris
+	for i: int in range(4):
+		var x0: float = xs[i]
+		var x1: float = xs[i + 1]
+		var y0: float = ys[i]
+		var y1: float = ys[i + 1]
+		var c0: Color = Color(aos[i], aos[i], aos[i], 1.0)
+		var c1: Color = Color(aos[i + 1], aos[i + 1], aos[i + 1], 1.0)
+		var c0_bot: Color = Color(aos[i] * 0.72, aos[i] * 0.72, aos[i] * 0.72, 1.0)
+		var c1_bot: Color = Color(aos[i + 1] * 0.72, aos[i + 1] * 0.72, aos[i + 1] * 0.72, 1.0)
+
+		_emit_gutter_quad(
+			st,
+			Vector3(x0, y0, -hz),
+			Vector3(x1, y1, -hz),
+			Vector3(x1, y1, hz),
+			Vector3(x0, y0, hz),
+			c0, c1, c1, c0,
+			Vector3.UP,
+			1
+		)
+		_emit_gutter_quad(
+			st,
+			Vector3(x0, 0.0, hz),
+			Vector3(x0, y0, hz),
+			Vector3(x1, y1, hz),
+			Vector3(x1, 0.0, hz),
+			c0_bot, c0, c1, c1_bot,
+			Vector3(0.0, 0.0, 1.0),
+			-1
+		)
+		_emit_gutter_quad(
+			st,
+			Vector3(x1, 0.0, -hz),
+			Vector3(x1, y1, -hz),
+			Vector3(x0, y0, -hz),
+			Vector3(x0, 0.0, -hz),
+			c1_bot, c1, c0, c0_bot,
+			Vector3(0.0, 0.0, -1.0),
+			-1
+		)
+
+	st.generate_normals()
+	st.index()
+	var mesh: ArrayMesh = st.commit()
+	mesh.surface_set_name(0, "center_gutter")
+	_put_cached_mesh(_center_gutter_mesh_cache, key, mesh)
+	return mesh
+
+
 func set_material_factory(factory: ProceduralMaterialFactory = null) -> void:
 	_material_factory = factory if factory != null else _get_fallback_material_factory()
 	if _book_root != null:
@@ -311,6 +447,14 @@ func _apply_page_lamp_bounce_to_active_materials() -> void:
 	_apply_page_lamp_bounce_to_material(_open_page_material)
 	_apply_page_lamp_bounce_to_material(_left_live_page_material)
 	_apply_page_lamp_bounce_to_material(_right_live_page_material)
+	if _center_gutter_material != null:
+		var active: bool = _page_lamp_bounce > 0.001
+		_center_gutter_material.emission_enabled = active
+		if active:
+			_center_gutter_material.emission = Color(0.30, 0.25, 0.19, 1.0)
+			_center_gutter_material.emission_energy_multiplier = _page_lamp_bounce * 0.40
+		else:
+			_center_gutter_material.emission_energy_multiplier = 0.0
 
 
 func set_live_page_materials(
@@ -411,6 +555,16 @@ func get_book_page_depth() -> float:
 	return _book_page_depth
 
 
+func has_center_gutter_mesh() -> bool:
+	return _center_gutter_mesh != null and _center_gutter_mesh.mesh != null
+
+
+func get_page_blocks_inner_gap_meters() -> float:
+	if _left_pages_mesh != null and _right_pages_mesh != null:
+		return _right_pages_mesh.position.x - _left_pages_mesh.position.x
+	return PAGE_GUTTER_HALF_GAP * 2.0
+
+
 func set_rest_mount_transform(rest_transform: Transform3D) -> void:
 	_rest_mount_transform = Transform3D(rest_transform.basis.orthonormalized(), rest_transform.origin)
 	_has_rest_mount_transform = true
@@ -462,6 +616,8 @@ func set_cover_open_progress(t: float) -> void:
 		0.0,
 		lerpf(COVER_CLOSED_RAD, COVER_OPEN_RAD, clamped_t)
 	)
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = clamped_t >= 0.45 and _book_root != null and _book_root.visible
 
 
 func get_front_cover_min_local_y() -> float:
@@ -748,8 +904,8 @@ func pick_open_book_local(
 
 	# Prioridade 2: superfície da página esquerda, centro/vinco ou página direita
 	var root_off: Vector3 = _book_root.position
-	var half_spine: float = SPINE_THICKNESS * 0.5
-	var center_half_x: float = half_spine + 0.014
+	var half_gap: float = PAGE_GUTTER_HALF_GAP
+	var center_half_x: float = half_gap + 0.014
 	var half_z: float = _book_page_depth * 0.5
 	var y_min: float = root_off.y + COVER_THICKNESS
 	var left_y_max: float = y_min + _left_pages_thickness + PAGE_ARCH_HEIGHT
@@ -759,7 +915,7 @@ func pick_open_book_local(
 	var zones: Array[Dictionary] = [
 		{
 			"zone": "left_page",
-			"min": Vector3(root_off.x - (half_spine + _book_page_width), y_min, root_off.z - half_z),
+			"min": Vector3(root_off.x - (half_gap + _book_page_width), y_min, root_off.z - half_z),
 			"max": Vector3(root_off.x - center_half_x, left_y_max, root_off.z + half_z),
 		},
 		{
@@ -770,7 +926,7 @@ func pick_open_book_local(
 		{
 			"zone": "right_page",
 			"min": Vector3(root_off.x + center_half_x, y_min, root_off.z - half_z),
-			"max": Vector3(root_off.x + (half_spine + _book_page_width), right_y_max, root_off.z + half_z),
+			"max": Vector3(root_off.x + (half_gap + _book_page_width), right_y_max, root_off.z + half_z),
 		},
 	]
 
@@ -907,6 +1063,8 @@ func play_open_cover(on_finished: Callable = Callable()) -> void:
 		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = false
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = false
 	if _page_flip_pivot != null:
 		_page_flip_pivot.visible = false
 	_reset_contact_shadow(false)
@@ -1011,6 +1169,8 @@ func play_close_cover(on_finished: Callable = Callable()) -> void:
 
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = false
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = false
 
 	if not _can_run_tween():
 		if _front_cover_pivot != null:
@@ -1042,6 +1202,8 @@ func set_open_static(page_count: int = 3) -> void:
 		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_OPEN_RAD)
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = true
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = true
 	if _page_flip_pivot != null:
 		_page_flip_pivot.visible = false
 	_reset_contact_shadow(true)
@@ -1070,6 +1232,8 @@ func cancel_and_hide() -> void:
 		_front_cover_pivot.rotation = Vector3(0.0, 0.0, COVER_CLOSED_RAD)
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = false
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = false
 	_reset_contact_shadow(false)
 
 
@@ -1138,8 +1302,11 @@ func _reset_contact_shadow(opened: bool) -> void:
 
 
 func _reveal_left_pages_mid_open() -> void:
-	if _left_pages_mesh != null and _book_root != null and _book_root.visible:
-		_left_pages_mesh.visible = true
+	if _book_root != null and _book_root.visible:
+		if _left_pages_mesh != null:
+			_left_pages_mesh.visible = true
+		if _center_gutter_mesh != null:
+			_center_gutter_mesh.visible = true
 
 
 func _step_transit_arc(t: float) -> void:
@@ -1175,6 +1342,8 @@ func _on_open_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
 	if _left_pages_mesh != null:
 		_left_pages_mesh.visible = true
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.visible = true
 	if on_finished.is_valid():
 		on_finished.call()
 
@@ -1243,7 +1412,7 @@ func _apply_thickness(pages_h: float) -> void:
 			_right_pages_thickness,
 			true
 		)
-		_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
+		_right_pages_mesh.position = Vector3(PAGE_GUTTER_HALF_GAP, COVER_THICKNESS, 0.0)
 		_right_pages_mesh.set_surface_override_material(
 			0,
 			_right_live_page_material if _right_live_page_material != null else _open_page_material
@@ -1257,12 +1426,21 @@ func _apply_thickness(pages_h: float) -> void:
 			_left_pages_thickness,
 			false
 		)
-		_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
+		_left_pages_mesh.position = Vector3(-PAGE_GUTTER_HALF_GAP, COVER_THICKNESS, 0.0)
 		_left_pages_mesh.set_surface_override_material(
 			0,
 			_left_live_page_material if _left_live_page_material != null else _open_page_material
 		)
 		_left_pages_mesh.set_surface_override_material(1, _page_edges_material)
+
+	if _center_gutter_mesh != null:
+		_center_gutter_mesh.mesh = _get_cached_center_gutter_mesh(
+			_book_page_depth,
+			_left_pages_thickness,
+			_right_pages_thickness
+		)
+		_center_gutter_mesh.position = Vector3(0.0, COVER_THICKNESS, 0.0)
+		_center_gutter_mesh.material_override = _center_gutter_material
 
 	if _page_flip_pivot != null:
 		var pivot_base_h: float = maxf(_left_pages_thickness, _right_pages_thickness)
@@ -1285,7 +1463,7 @@ func _apply_thickness(pages_h: float) -> void:
 	if _bookmark_ribbon != null:
 		var ribbon_u: float = lerpf(0.82, 0.22, ratio)
 		_bookmark_ribbon.position = Vector3(
-			SPINE_THICKNESS * 0.5 + _book_page_width * ribbon_u,
+			PAGE_GUTTER_HALF_GAP + _book_page_width * ribbon_u,
 			COVER_THICKNESS + _right_pages_thickness
 				+ ProceduralMeshBakery.sample_open_page_arch_y(ribbon_u, PAGE_ARCH_HEIGHT)
 				+ 0.002,
@@ -1339,6 +1517,13 @@ func _build_rig() -> void:
 	_configure_reading_page_material(_open_page_material)
 	_apply_page_lamp_bounce_to_material(_open_page_material)
 	_page_edges_material = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
+	_center_gutter_material = StandardMaterial3D.new()
+	_center_gutter_material.albedo_color = Color(0.84, 0.78, 0.67, 1.0)
+	_center_gutter_material.vertex_color_use_as_albedo = true
+	_center_gutter_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	_center_gutter_material.roughness = ProceduralMaterialFactory.LIVE_PAGE_ROUGHNESS
+	_center_gutter_material.metallic = 0.0
+	_center_gutter_material.metallic_specular = ProceduralMaterialFactory.LIVE_PAGE_METALLIC_SPECULAR
 	_turning_leaf_material = _material_factory.get_turning_leaf_material().duplicate() as ShaderMaterial
 
 	_ribbon_material = StandardMaterial3D.new()
@@ -1385,7 +1570,7 @@ func _build_rig() -> void:
 	_right_pages_mesh = MeshInstance3D.new()
 	_right_pages_mesh.name = "RightPagesBlock"
 	_right_pages_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_right_pages_mesh.position = Vector3(SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
+	_right_pages_mesh.position = Vector3(PAGE_GUTTER_HALF_GAP, COVER_THICKNESS, 0.0)
 	_book_root.add_child(_right_pages_mesh)
 
 	# Fita marcadora discreta na borda inferior (move-se com set_reading_progress)
@@ -1401,9 +1586,17 @@ func _build_rig() -> void:
 	_left_pages_mesh = MeshInstance3D.new()
 	_left_pages_mesh.name = "LeftPagesBlock"
 	_left_pages_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_left_pages_mesh.position = Vector3(-SPINE_THICKNESS * 0.5, COVER_THICKNESS, 0.0)
+	_left_pages_mesh.position = Vector3(-PAGE_GUTTER_HALF_GAP, COVER_THICKNESS, 0.0)
 	_left_pages_mesh.visible = false
 	_book_root.add_child(_left_pages_mesh)
+
+	_center_gutter_mesh = MeshInstance3D.new()
+	_center_gutter_mesh.name = "CenterGutterMesh"
+	_center_gutter_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_center_gutter_mesh.position = Vector3(0.0, COVER_THICKNESS, 0.0)
+	_center_gutter_mesh.material_override = _center_gutter_material
+	_center_gutter_mesh.visible = false
+	_book_root.add_child(_center_gutter_mesh)
 
 	# Pivô da folha flexível (FEAT-04) deformada por vertex shader
 	_page_flip_pivot = Node3D.new()

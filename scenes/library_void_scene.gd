@@ -353,10 +353,13 @@ var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _prev_camera_yaw: float = 0.0
 var _last_planar_speed: float = 0.0
 var _camera_micro_physics: CameraMicroPhysics = CameraMicroPhysics.new()
+const DESK_PREVIEW_HIDE_ZOOM_THRESHOLD: float = 0.15
+
 var _scroll_zoom_level: float = 0.0
 var _hold_zoom_key_active: bool = false
 var _hold_zoom_rmb_active: bool = false
 var _current_zoom_level: float = 0.0
+var _desk_preview_hidden_by_zoom: bool = false
 var _last_hud_zoom_mag: float = 1.0
 
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -1136,6 +1139,15 @@ func _update_optical_zoom(delta: float) -> void:
 		if absf(_current_zoom_level - target_zoom) < 0.001:
 			_current_zoom_level = target_zoom
 	_apply_camera_zoom_fov()
+	if _book_anim_state.is_open_on_desk() and _active_apocryphal_book_id.is_empty() and not _is_modal_open():
+		if _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
+			if not _desk_preview_hidden_by_zoom:
+				_desk_preview_hidden_by_zoom = true
+				if _preview_panel != null:
+					_preview_panel.hide_preview(true)
+		elif _desk_preview_hidden_by_zoom:
+			_desk_preview_hidden_by_zoom = false
+			_show_desk_book_preview(_refresh_desk_postits(false))
 
 
 func _pulse_dust_turbulence(strength: float) -> void:
@@ -4125,7 +4137,9 @@ func _update_apocrypha_reading_modulation(page_turned: bool) -> void:
 		return
 	var total_pages: int = _carried_projection.items.size() if _carried_projection != null else 1
 	var current_page: int = clampi(_book_anim_state.item_index, 0, maxi(total_pages - 1, 0))
-	var progress: float = clampf(float(current_page) / float(maxi(1, total_pages - 1)), 0.0, 1.0)
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(current_page, total_pages)
+	var max_visible_idx: int = maxi(int(spread["left_index"]), int(spread["right_index"]))
+	var progress: float = clampf(float(maxi(max_visible_idx, 0)) / float(maxi(1, total_pages - 1)), 0.0, 1.0)
 	_active_apocrypha_reading_progress = progress
 
 	_apoc_read_lamp_color_target = WARM_LAMP_COLOR
@@ -4269,7 +4283,12 @@ func _check_apocryphal_last_page_hooks() -> void:
 		return
 	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
-	if _book_anim_state.item_index < _carried_projection.items.size() - 1:
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(
+		_book_anim_state.item_index,
+		_carried_projection.items.size()
+	)
+	var max_visible_idx: int = maxi(int(spread["left_index"]), int(spread["right_index"]))
+	if max_visible_idx < _carried_projection.items.size() - 1:
 		return
 
 	_apocrypha_last_page_triggered_in_open = true
@@ -5166,15 +5185,52 @@ func _on_desk_cover_opened() -> void:
 			item.locator if item != null else ""
 		)
 		if _desk_book_rig != null:
-			_desk_book_rig.set_reading_progress(idx, _carried_projection.items.size())
+			var open_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(idx, _carried_projection.items.size())
+			var open_max_visible: int = maxi(int(open_spread["left_index"]), int(open_spread["right_index"]))
+			_desk_book_rig.set_reading_progress(maxi(open_max_visible, 0), _carried_projection.items.size())
 	_sync_desk_book_ui(false)
+
+
+func _resolve_next_spread_target_index(current_idx: int, total_pages: int, delta: int) -> int:
+	if total_pages <= 1 or delta == 0:
+		return -1
+	var safe_cur: int = clampi(current_idx, 0, total_pages - 1)
+	var cur_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(safe_cur, total_pages)
+	var cur_left: int = int(cur_spread["left_index"])
+	if delta > 0:
+		if safe_cur <= 0:
+			return 1 if total_pages > 1 else -1
+		var next_left: int = cur_left + 2
+		return next_left if next_left < total_pages else -1
+	if safe_cur <= 2:
+		return 0 if safe_cur > 0 else -1
+	return maxi(cur_left - 2, 0)
+
+
+func _should_hide_desk_book_preview() -> bool:
+	if not _active_apocryphal_book_id.is_empty():
+		return true
+	if _book_anim_state.is_open_on_desk() and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
+		return true
+	return false
 
 
 func _on_desk_page_turn_requested(delta: int) -> void:
 	if _is_modal_open():
 		return
-	if not _book_anim_state.begin_turn_page(delta):
+	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
+	if _book_anim_state.state != BookAnimationState.State.OPEN_ON_DESK:
+		return
+	var total_pages: int = _carried_projection.items.size()
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
+	var target_idx: int = _resolve_next_spread_target_index(current_idx, total_pages, delta)
+	if target_idx < 0 or target_idx == current_idx:
+		return
+	var step_dir: int = 1 if target_idx > current_idx else -1
+	if not _book_anim_state.begin_turn_page(step_dir):
+		return
+	_book_anim_state.pending_item_index = target_idx
 	_request_live_page_spread(_book_anim_state.pending_item_index, true)
 	if _audio_player != null:
 		_audio_player.play_page_turn_foley(_book_anim_state.turn_direction)
@@ -5208,7 +5264,9 @@ func _jump_desk_book_to_page(target_page_index: int) -> void:
 		_carried_item.locator if _carried_item != null else ""
 	)
 	if _desk_book_rig != null:
-		_desk_book_rig.set_reading_progress(clamped_idx, total)
+		var jump_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(clamped_idx, total)
+		var jump_max_visible: int = maxi(int(jump_spread["left_index"]), int(jump_spread["right_index"]))
+		_desk_book_rig.set_reading_progress(maxi(jump_max_visible, 0), total)
 	if _audio_player != null:
 		_audio_player.play_page_turn_foley(dir)
 	_refresh_desk_book_live_pages()
@@ -5230,7 +5288,12 @@ func _on_desk_page_turn_finished() -> void:
 			_carried_item.locator if _carried_item != null else ""
 		)
 		if _desk_book_rig != null:
-			_desk_book_rig.set_reading_progress(_book_anim_state.item_index, _carried_projection.items.size())
+			var done_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(
+				_book_anim_state.item_index,
+				_carried_projection.items.size()
+			)
+			var done_max_visible: int = maxi(int(done_spread["left_index"]), int(done_spread["right_index"]))
+			_desk_book_rig.set_reading_progress(maxi(done_max_visible, 0), _carried_projection.items.size())
 	_refresh_desk_book_live_pages()
 	_sync_desk_book_ui(false)
 	if not _active_apocryphal_book_id.is_empty():
@@ -5241,14 +5304,38 @@ func _on_desk_page_turn_finished() -> void:
 func _sync_desk_book_ui(turning: bool) -> void:
 	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
-	var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+	var total_pages: int = _carried_projection.items.size()
+	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
 	var current_item: ShelfItem = _carried_projection.items[current_idx]
 	_carried_item = current_item
 
-	if _desk_book_rig != null:
-		_desk_book_rig.set_reading_progress(current_idx, _carried_projection.items.size())
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(current_idx, total_pages)
+	var left_idx: int = int(spread["left_index"])
+	var right_idx: int = int(spread["right_index"])
+	var max_visible_idx: int = maxi(left_idx, right_idx)
 
-	var pos_text: String = "%d / %d" % [current_idx + 1, _carried_projection.items.size()]
+	if _desk_book_rig != null:
+		_desk_book_rig.set_reading_progress(maxi(max_visible_idx, 0), total_pages)
+
+	var pos_text: String = "%d / %d" % [current_idx + 1, total_pages]
+	if left_idx >= 0 and right_idx >= 0:
+		pos_text = "%d–%d / %d" % [left_idx + 1, right_idx + 1, total_pages]
+	elif right_idx >= 0:
+		pos_text = "%d / %d" % [right_idx + 1, total_pages]
+	elif left_idx >= 0:
+		pos_text = "%d / %d" % [left_idx + 1, total_pages]
+
+	var can_prev: bool = (
+		_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+		and current_idx > 0
+		and total_pages > 1
+	)
+	var can_next: bool = (
+		_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+		and max_visible_idx >= 0
+		and max_visible_idx < total_pages - 1
+	)
+
 	var book_title: String = _carried_book_group.title if _carried_book_group != null else _carried_projection.title
 	var page_label: String = current_item.display_title if not current_item.display_title.is_empty() else current_item.locator
 	var banner_title: String = book_title if page_label == book_title else "%s — %s" % [book_title, page_label]
@@ -5258,8 +5345,8 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			true,
 			banner_title,
 			pos_text,
-			_book_anim_state.can_turn_prev(),
-			_book_anim_state.can_turn_next(),
+			can_prev,
+			can_next,
 			turning
 		)
 		_hud.set_desk_book_favorite(_reading_state != null and _reading_state.is_favorite(_book_anim_state.source_id))
@@ -5272,13 +5359,22 @@ func _sync_desk_book_ui(turning: bool) -> void:
 
 	var page_postits: Array[Dictionary] = _refresh_desk_postits(not turning)
 
-	if _preview_panel != null and not _is_modal_open():
-		_preview_panel.show_preview(
-			current_item,
-			current_idx,
-			_carried_projection.items.size(),
-			page_postits
-		)
+	if _preview_panel != null:
+		if _is_modal_open() or _should_hide_desk_book_preview():
+			_desk_preview_hidden_by_zoom = (
+				_active_apocryphal_book_id.is_empty()
+				and not _is_modal_open()
+				and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD
+			)
+			_preview_panel.hide_preview(true)
+		else:
+			_desk_preview_hidden_by_zoom = false
+			_preview_panel.show_preview(
+				current_item,
+				current_idx,
+				total_pages,
+				page_postits
+			)
 
 
 func _open_current_book_in_reader_2d() -> void:
@@ -5395,6 +5491,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	pending_postit_color = ""
 	_active_apocryphal_book_id = ""
 	_apocrypha_last_page_triggered_in_open = false
+	_desk_preview_hidden_by_zoom = false
 	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, true)
 	if _desk_book_rig != null:
@@ -5583,6 +5680,9 @@ func _apply_postit_mutation(
 
 func _show_desk_book_preview(page_postits: Array[Dictionary]) -> void:
 	if _preview_panel == null or _carried_projection == null or _carried_projection.items.is_empty():
+		return
+	if _is_modal_open() or _should_hide_desk_book_preview():
+		_preview_panel.hide_preview(true)
 		return
 	var current_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
 	_preview_panel.show_preview(
@@ -6998,6 +7098,18 @@ func _make_flyleaf_key(
 	]
 
 
+func _make_endleaf_key(
+	book_title: String,
+	total_pages: int,
+	source_id: String
+) -> String:
+	return "endleaf|%s|%s|%d" % [
+		source_id,
+		book_title,
+		total_pages,
+	]
+
+
 func _promote_or_find_upload_queue(cache_key: String, current_gen: int, high_priority: bool) -> bool:
 	for idx: int in range(_live_page_upload_queue.size()):
 		var entry: Dictionary = _live_page_upload_queue[idx]
@@ -7169,6 +7281,51 @@ func _enqueue_flyleaf_job(
 		_live_page_in_flight_keys.erase(cache_key)
 
 
+func _enqueue_endleaf_job(
+	book_title: String,
+	total_pages: int,
+	source_id: String,
+	high_priority: bool
+) -> void:
+	if _material_factory == null or _is_live_page_shutdown():
+		return
+
+	var cache_key: String = _make_endleaf_key(book_title, total_pages, source_id)
+	var current_gen: int = _get_live_page_generation()
+
+	if _live_page_material_cache.has(cache_key):
+		return
+	if _promote_or_find_upload_queue(cache_key, current_gen, high_priority):
+		return
+	if int(_live_page_in_flight_keys.get(cache_key, -1)) == current_gen:
+		return
+
+	var job: Dictionary = {
+		"is_endleaf": true,
+		"cache_key": cache_key,
+		"generation": current_gen,
+		"high_priority": high_priority,
+		"base_paper": _get_live_page_base_paper_snapshot(),
+		"done": false,
+		"composed_image": null,
+		"media_result": null,
+	}
+
+	_live_page_in_flight_keys[cache_key] = current_gen
+	var task_id: int = WorkerThreadPool.add_task(
+		Callable(self, "_live_page_worker_task").bind(job),
+		high_priority,
+		"LivePage_endleaf"
+	)
+	if task_id >= 0:
+		_live_page_tasks.append({
+			"task_id": task_id,
+			"job": job,
+		})
+	else:
+		_live_page_in_flight_keys.erase(cache_key)
+
+
 func _live_page_worker_task(job: Dictionary) -> void:
 	# Executado em WorkerThreadPool: APENAS CPU (load isolado + composição + mipmaps), zero Node/SceneTree/ImageTexture
 	var job_gen: int = int(job.get("generation", -1))
@@ -7180,7 +7337,20 @@ func _live_page_worker_task(job: Dictionary) -> void:
 	var composed: Image = null
 	var loaded_media_result: MediaLoadResult = null
 
-	if bool(job.get("is_flyleaf", false)):
+	if bool(job.get("is_endleaf", false)):
+		if base_paper != null and not base_paper.is_empty():
+			composed = base_paper.duplicate() as Image
+			if composed.is_compressed():
+				composed.decompress()
+			if composed.has_mipmaps():
+				composed.clear_mipmaps()
+			if composed.get_format() != Image.FORMAT_RGBA8:
+				composed.convert(Image.FORMAT_RGBA8)
+			if composed.get_width() != LIVE_PAGE_TEX_WIDTH or composed.get_height() != LIVE_PAGE_TEX_HEIGHT:
+				composed.resize(LIVE_PAGE_TEX_WIDTH, LIVE_PAGE_TEX_HEIGHT, Image.INTERPOLATE_BILINEAR)
+		else:
+			composed = ProceduralPageComposer.build_paper_base_image(LIVE_PAGE_TEX_WIDTH, LIVE_PAGE_TEX_HEIGHT)
+	elif bool(job.get("is_flyleaf", false)):
 		composed = ProceduralPageComposer.compose_flyleaf_page(
 			str(job.get("book_title", "")),
 			str(job.get("subtitle", "")),
@@ -7390,34 +7560,52 @@ func _request_live_page_spread(target_index: int, high_priority: bool) -> void:
 		return
 	var total_pages: int = _carried_projection.items.size()
 	var clamped_idx: int = clampi(target_index, 0, total_pages - 1)
-	var right_item: ShelfItem = _carried_projection.items[clamped_idx]
-	_enqueue_live_page_item_job(right_item, clamped_idx, total_pages, "right", true, high_priority)
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(clamped_idx, total_pages)
+	var left_idx: int = int(spread["left_index"])
+	var right_idx: int = int(spread["right_index"])
+	var fallback_item: ShelfItem = _carried_projection.items[clamped_idx]
+	var book_title: String = _get_active_live_page_book_title(fallback_item)
+	var source_id: String = _carried_book_group.source_id if _carried_book_group != null else fallback_item.source_id
 
-	if clamped_idx <= 0:
-		var book_title: String = _get_active_live_page_book_title(right_item)
-		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
+	if bool(spread["is_flyleaf"]):
 		_enqueue_flyleaf_job(book_title, _build_flyleaf_subtitle(), total_pages, source_id, high_priority)
-	else:
-		var prev_item: ShelfItem = _carried_projection.items[clamped_idx - 1]
-		_enqueue_live_page_item_job(prev_item, clamped_idx - 1, total_pages, "left", false, high_priority)
+	elif left_idx >= 0 and left_idx < total_pages:
+		var left_item: ShelfItem = _carried_projection.items[left_idx]
+		_enqueue_live_page_item_job(left_item, left_idx, total_pages, "left", true, high_priority)
+
+	if bool(spread["is_endleaf"]):
+		_enqueue_endleaf_job(book_title, total_pages, source_id, high_priority)
+	elif right_idx >= 0 and right_idx < total_pages:
+		var right_item: ShelfItem = _carried_projection.items[right_idx]
+		_enqueue_live_page_item_job(right_item, right_idx, total_pages, "right", true, high_priority)
 
 
 func _schedule_speculative_next_spread(current_idx: int) -> void:
 	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
 	var total_pages: int = _carried_projection.items.size()
-	if current_idx < 0 or current_idx + 1 >= total_pages:
+	var next_target: int = _resolve_next_spread_target_index(current_idx, total_pages, 1)
+	if next_target < 0:
 		return
 
-	# Próxima página esquerda será a atual (normalmente já com mídia em _live_page_media_cache)
-	var next_left_item: ShelfItem = _carried_projection.items[current_idx]
-	_enqueue_live_page_item_job(next_left_item, current_idx, total_pages, "left", false, false)
+	var next_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(next_target, total_pages)
+	var next_left_idx: int = int(next_spread["left_index"])
+	var next_right_idx: int = int(next_spread["right_index"])
+	var fallback_item: ShelfItem = _carried_projection.items[clampi(next_target, 0, total_pages - 1)]
+	var book_title: String = _get_active_live_page_book_title(fallback_item)
+	var source_id: String = _carried_book_group.source_id if _carried_book_group != null else fallback_item.source_id
 
-	# Próxima página direita (pula disparo especulativo de sidecar pesado se ainda não estiver em cache)
-	var next_right_item: ShelfItem = _carried_projection.items[current_idx + 1]
-	if _item_requires_sidecar(next_right_item) and _lookup_cached_media_result(next_right_item) == null:
-		return
-	_enqueue_live_page_item_job(next_right_item, current_idx + 1, total_pages, "right", false, false)
+	if next_left_idx >= 0 and next_left_idx < total_pages:
+		var next_left_item: ShelfItem = _carried_projection.items[next_left_idx]
+		if not (_item_requires_sidecar(next_left_item) and _lookup_cached_media_result(next_left_item) == null):
+			_enqueue_live_page_item_job(next_left_item, next_left_idx, total_pages, "left", false, false)
+
+	if bool(next_spread["is_endleaf"]):
+		_enqueue_endleaf_job(book_title, total_pages, source_id, false)
+	elif next_right_idx >= 0 and next_right_idx < total_pages:
+		var next_right_item: ShelfItem = _carried_projection.items[next_right_idx]
+		if not (_item_requires_sidecar(next_right_item) and _lookup_cached_media_result(next_right_item) == null):
+			_enqueue_live_page_item_job(next_right_item, next_right_idx, total_pages, "right", false, false)
 
 
 func _get_active_live_page_book_title(fallback_item: ShelfItem) -> String:
@@ -7441,27 +7629,45 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 
 	var total_pages: int = _carried_projection.items.size()
 	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
-	var right_item: ShelfItem = _carried_projection.items[current_idx]
-	var right_keys: Dictionary = _make_live_page_keys(right_item, current_idx, "right")
-	var right_full_key: String = str(right_keys["full_key"])
-	var right_meta_key: String = str(right_keys["meta_key"])
-	var right_mat: StandardMaterial3D = _get_cached_live_page_material(right_full_key)
-	var right_applied_key: String = right_full_key if right_mat != null else ""
-	var right_ready: bool = right_mat != null
-	if right_mat == null:
-		var right_meta_mat: StandardMaterial3D = _get_cached_live_page_material(right_meta_key)
-		if right_meta_mat != null:
-			right_mat = right_meta_mat
-			right_applied_key = right_meta_key
-		if enqueue_missing:
-			_enqueue_live_page_item_job(right_item, current_idx, total_pages, "right", true, true)
+	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(current_idx, total_pages)
+	var left_idx: int = int(spread["left_index"])
+	var right_idx: int = int(spread["right_index"])
+	var fallback_item: ShelfItem = _carried_projection.items[current_idx]
+	var book_title: String = _get_active_live_page_book_title(fallback_item)
+	var source_id: String = _carried_book_group.source_id if _carried_book_group != null else fallback_item.source_id
+
+	var right_mat: StandardMaterial3D = null
+	var right_applied_key: String = ""
+	var right_ready: bool = false
+	if bool(spread["is_endleaf"]):
+		var endleaf_key: String = _make_endleaf_key(book_title, total_pages, source_id)
+		right_mat = _get_cached_live_page_material(endleaf_key)
+		if right_mat != null:
+			right_applied_key = endleaf_key
+			right_ready = true
+		elif enqueue_missing:
+			_enqueue_endleaf_job(book_title, total_pages, source_id, true)
+	elif right_idx >= 0 and right_idx < total_pages:
+		var right_item: ShelfItem = _carried_projection.items[right_idx]
+		var right_keys: Dictionary = _make_live_page_keys(right_item, right_idx, "right")
+		var right_full_key: String = str(right_keys["full_key"])
+		var right_meta_key: String = str(right_keys["meta_key"])
+		right_mat = _get_cached_live_page_material(right_full_key)
+		if right_mat != null:
+			right_applied_key = right_full_key
+			right_ready = true
+		else:
+			var right_meta_mat: StandardMaterial3D = _get_cached_live_page_material(right_meta_key)
+			if right_meta_mat != null:
+				right_mat = right_meta_mat
+				right_applied_key = right_meta_key
+			if enqueue_missing:
+				_enqueue_live_page_item_job(right_item, right_idx, total_pages, "right", true, true)
 
 	var left_mat: StandardMaterial3D = null
 	var left_applied_key: String = ""
 	var left_ready: bool = false
-	if current_idx <= 0:
-		var book_title: String = _get_active_live_page_book_title(right_item)
-		var source_id: String = _carried_book_group.source_id if _carried_book_group != null else right_item.source_id
+	if bool(spread["is_flyleaf"]):
 		var subtitle: String = _build_flyleaf_subtitle()
 		var flyleaf_key: String = _make_flyleaf_key(book_title, subtitle, total_pages, source_id)
 		left_mat = _get_cached_live_page_material(flyleaf_key)
@@ -7470,9 +7676,9 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 			left_ready = true
 		elif enqueue_missing:
 			_enqueue_flyleaf_job(book_title, subtitle, total_pages, source_id, true)
-	else:
-		var prev_item: ShelfItem = _carried_projection.items[current_idx - 1]
-		var left_keys: Dictionary = _make_live_page_keys(prev_item, current_idx - 1, "left")
+	elif left_idx >= 0 and left_idx < total_pages:
+		var left_item: ShelfItem = _carried_projection.items[left_idx]
+		var left_keys: Dictionary = _make_live_page_keys(left_item, left_idx, "left")
 		var left_full_key: String = str(left_keys["full_key"])
 		var left_meta_key: String = str(left_keys["meta_key"])
 		left_mat = _get_cached_live_page_material(left_full_key)
@@ -7484,10 +7690,10 @@ func _apply_cached_desk_spread(force_apply: bool, enqueue_missing: bool) -> bool
 			if left_meta_mat != null:
 				left_mat = left_meta_mat
 				left_applied_key = left_meta_key
-				if _item_requires_sidecar(prev_item) and _lookup_cached_media_result(prev_item) == null:
+				if _item_requires_sidecar(left_item) and _lookup_cached_media_result(left_item) == null:
 					left_ready = true
 			if not left_ready and enqueue_missing:
-				_enqueue_live_page_item_job(prev_item, current_idx - 1, total_pages, "left", false, true)
+				_enqueue_live_page_item_job(left_item, left_idx, total_pages, "left", true, true)
 
 	if force_apply or left_applied_key != _live_page_applied_left_key or right_applied_key != _live_page_applied_right_key:
 		_desk_book_rig.set_live_page_materials(left_mat, right_mat)

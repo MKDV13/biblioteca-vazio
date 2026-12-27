@@ -358,8 +358,8 @@ func test_apocrypha_page_renderer_headless_format_and_diagrams() -> bool:
 	var images_to_check: Array[Dictionary] = [
 		{"name": "menger_flyleaf", "img": spread_m0.get("left", null)},
 		{"name": "menger_p1", "img": spread_m0.get("right", null)},
-		{"name": "menger_p2_diagram", "img": spread_m1.get("right", null)},
-		{"name": "rings_p2_diagram", "img": spread_r1.get("right", null)},
+		{"name": "menger_p2_diagram", "img": spread_m1.get("left", null)},
+		{"name": "rings_p2_diagram", "img": spread_r1.get("left", null)},
 	]
 
 	for entry: Dictionary in images_to_check:
@@ -380,11 +380,11 @@ func test_apocrypha_page_renderer_headless_format_and_diagrams() -> bool:
 			return false
 
 	# Verifica renderização real dos diagramas na metade inferior
-	var menger_diag_stats: Dictionary = _compute_luma_stats(spread_m1["right"] as Image, 90, 240, 290, 440)
+	var menger_diag_stats: Dictionary = _compute_luma_stats(spread_m1["left"] as Image, 90, 240, 290, 440)
 	if int(menger_diag_stats["dark_count"]) < 2500:
 		printerr("  Diagrama Esponja de Menger parece vazio: %s" % str(menger_diag_stats))
 		return false
-	var rings_diag_stats: Dictionary = _compute_luma_stats(spread_r1["right"] as Image, 90, 240, 290, 440)
+	var rings_diag_stats: Dictionary = _compute_luma_stats(spread_r1["left"] as Image, 90, 240, 290, 440)
 	if int(rings_diag_stats["dark_count"]) < 300:
 		printerr("  Diagrama concentric_rings parece vazio: %s" % str(rings_diag_stats))
 		return false

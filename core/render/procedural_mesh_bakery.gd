@@ -1974,15 +1974,15 @@ static func build_desk_lectern_mesh(
 	var wood_mesh: ArrayMesh = _finalize_surface(st_wood)
 	wood_mesh.surface_set_name(0, "lectern_wood")
 
-	# --- LATÃO (friso/batente inferior + 2 prendedores laterais) ---
+	# --- LATÃO (friso/batente inferior + 2 grampos externos baixos) ---
 	var st_brass: SurfaceTool = SurfaceTool.new()
 	st_brass.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st_brass.set_smooth_group(-1)
 
-	var lip_h: float = board_t + 0.018
+	var lip_h: float = board_t + 0.009
 	var lip_y_min: float = 0.004
 	var lip_size: Vector3 = Vector3(safe_w - 0.008, lip_h, 0.010)
-	var lip_center_local: Vector3 = Vector3(0.0, lip_y_min + lip_h * 0.5, 0.003)
+	var lip_center_local: Vector3 = Vector3(0.0, lip_y_min + lip_h * 0.5, 0.004)
 	var lip_ao: Dictionary = {
 		"top": 0.98,
 		"bottom": 0.64,
@@ -2004,27 +2004,25 @@ static func build_desk_lectern_mesh(
 		Vector2(0.0, 0.0)
 	)
 
-	# Dois prendedores laterais de latão presos ao batente
-	var retainer_y_base: float = lip_y_min + lip_h - 0.004
+	# Dois grampos externos baixos sobre o batente (sem invadir o rodapé das páginas)
+	var cleat_y_top: float = lip_y_min + lip_h
 	for side_sign: float in [-1.0, 1.0]:
-		var rx: float = side_sign * safe_w * 0.30
-		# Poste vertical sobre o friso
+		var rx: float = side_sign * safe_w * 0.42
 		_add_transformed_simple_box(
 			st_brass,
 			board_xf,
-			Vector3(rx, retainer_y_base + 0.008, 0.003),
-			Vector3(0.016, 0.020, 0.008),
+			Vector3(rx, cleat_y_top + 0.001, 0.004),
+			Vector3(0.016, 0.006, 0.008),
 			1,
 			0.78,
 			0.96,
 			Vector2(0.11, 0.23)
 		)
-		# Haste inclinada voltada sobre a margem inferior das páginas
 		_add_transformed_simple_box(
 			st_brass,
 			board_xf,
-			Vector3(rx, retainer_y_base + 0.018, -0.024),
-			Vector3(0.012, 0.006, 0.056),
+			Vector3(rx, cleat_y_top + 0.0025, 0.000),
+			Vector3(0.014, 0.004, 0.010),
 			2,
 			0.82,
 			0.98,
