@@ -15,6 +15,13 @@ const DESK_BOUNCE_STRENGTH_NORMAL: float = 0.16
 const DESK_BOUNCE_STRENGTH_HOVER: float = 0.25
 const DUST_PARTICLE_COUNT: int = 42
 const DUST_TURBULENCE_DECAY_SPEED: float = 1.45
+const DUST_DESK_CLEARANCE_Y: float = 0.012
+const DESK_CONTACT_SHADOW_COUNT: int = 12
+const CONTACT_SHADOW_IDX_FOOT_BASE: int = 0
+const CONTACT_SHADOW_IDX_LECTERN: int = 4
+const CONTACT_SHADOW_IDX_MODE_SWITCH: int = 5
+const CONTACT_SHADOW_IDX_LAMP: int = 6
+const CONTACT_SHADOW_IDX_POSTIT_BASE: int = 7
 const PSYCH_GPU_DUST_SHADER_CODE: String = """shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, cull_disabled;
 
@@ -22,7 +29,7 @@ uniform vec4 dust_color : source_color = vec4(1.0, 0.90, 0.72, 0.28);
 uniform float flicker_multiplier : hint_range(0.0, 2.0) = 1.0;
 uniform float turbulence_impulse : hint_range(0.0, 2.0) = 0.0;
 uniform float dust_time = 0.0;
-uniform float cone_height = 0.52;
+uniform float cone_height = 0.443;
 uniform float cone_top_radius = 0.16;
 uniform float cone_bottom_radius = 0.52;
 
@@ -66,10 +73,7 @@ void vertex() {
 void fragment() {
 	vec2 p = UV * 2.0 - vec2(1.0);
 	float r2 = dot(p, p);
-	if (r2 > 1.0) {
-		discard;
-	}
-	float soft_disk = pow(1.0 - r2, 2.0);
+	float soft_disk = pow(max(1.0 - r2, 0.0), 2.0);
 	ALBEDO = dust_color.rgb;
 	ALPHA = clamp(soft_disk * dust_color.a * v_alpha, 0.0, 1.0);
 }
@@ -289,9 +293,13 @@ var _hovered_desk: bool = false
 var _hovered_lamp: bool = false
 var _hovered_lectern: bool = false
 var _hovered_mode_switch: bool = false
+var _hovered_recent_book: bool = false
 var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
-var _postit_pad_shadows: Dictionary = {}
+var _postit_pad_shadow_indices: Dictionary = {}
+var _contact_shadows_multimesh: MultiMeshInstance3D = null
+var _contact_shadow_transforms: Array[Transform3D] = []
+var _last_shelf_ray_hit_dist: float = RAYCAST_MAX_DISTANCE + 1.0
 var _pending_postit_color: String = ""
 var _pending_postit_press_pos: Vector2 = Vector2.ZERO
 var _pending_postit_hold_sec: float = 0.0
@@ -349,6 +357,7 @@ var _recent_books_stack: DeskRecentBooksStack = null
 var _recent_books_craft_root: Node3D = null
 var _recent_books_craft_shadow: MeshInstance3D = null
 var _recent_books_craft_entries: Array[Dictionary] = []
+var _last_recent_books_craft_sig: String = ""
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_bounce_material: ShaderMaterial = null
@@ -419,6 +428,11 @@ var _hold_zoom_rmb_active: bool = false
 var _current_zoom_level: float = 0.0
 var _desk_preview_hidden_by_zoom: bool = false
 var _last_hud_zoom_mag: float = 1.0
+var _last_applied_camera_fov: float = -1.0
+var _last_applied_zoom_level: float = -1.0
+var _last_applied_base_fov: float = -1.0
+var _last_applied_fov_offset: float = 0.0
+var _last_applied_overlay_intensity: float = -1.0
 
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _scheduler: AtmosphereScheduler = AtmosphereScheduler.new()
@@ -1107,6 +1121,8 @@ func _apply_effective_lamp_lighting() -> void:
 		_desk_bounce_material.set_shader_parameter("lamp_flicker", eff)
 	if _dust_material != null:
 		_dust_material.set_shader_parameter("flicker_multiplier", eff)
+	if _dust_multimesh_node != null:
+		_dust_multimesh_node.visible = lit
 	if _lamp_shade_outer_material != null:
 		_lamp_shade_outer_material.emission_energy_multiplier = _lamp_shade_outer_base_emission_energy * eff
 	if _lamp_shade_inner_material != null:
@@ -1195,18 +1211,24 @@ func _get_base_fov_deg() -> float:
 
 func _apply_camera_zoom_fov() -> void:
 	var base_fov: float = _get_base_fov_deg()
+	var fov_offset: float = _psych_camera_fov_offset + _apoc_read_fov_offset
 	var target_min_fov: float = DeskTactileMath.compute_target_min_fov_deg(
 		base_fov,
 		ZOOM_MAX_MAGNIFICATION,
 		ZOOM_SAFE_MIN_FOV_DEG
 	)
 	var zoom_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, target_min_fov)
-	if _camera != null:
-		_camera.fov = clampf(
-			zoom_fov + _psych_camera_fov_offset + _apoc_read_fov_offset,
-			ZOOM_EFFECTIVE_MIN_FOV_DEG,
-			90.0
-		)
+	var final_fov: float = clampf(
+		zoom_fov + fov_offset,
+		ZOOM_EFFECTIVE_MIN_FOV_DEG,
+		90.0
+	)
+	if _camera != null and (absf(final_fov - _last_applied_camera_fov) > 0.0005 or absf(_camera.fov - final_fov) > 0.0005):
+		_camera.fov = final_fov
+		_last_applied_camera_fov = final_fov
+	_last_applied_zoom_level = _current_zoom_level
+	_last_applied_base_fov = base_fov
+	_last_applied_fov_offset = fov_offset
 	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, zoom_fov)
 	if absf(mag - _last_hud_zoom_mag) > 0.02 or (mag <= 1.05 and _last_hud_zoom_mag > 1.05):
 		_last_hud_zoom_mag = mag
@@ -1230,7 +1252,15 @@ func _update_optical_zoom(delta: float) -> void:
 		_current_zoom_level = lerpf(_current_zoom_level, target_zoom, weight)
 		if absf(_current_zoom_level - target_zoom) < 0.001:
 			_current_zoom_level = target_zoom
-	_apply_camera_zoom_fov()
+	var base_fov: float = _get_base_fov_deg()
+	var fov_offset: float = _psych_camera_fov_offset + _apoc_read_fov_offset
+	if (
+		_last_applied_camera_fov < 0.0
+		or not is_equal_approx(_current_zoom_level, _last_applied_zoom_level)
+		or not is_equal_approx(base_fov, _last_applied_base_fov)
+		or not is_equal_approx(fov_offset, _last_applied_fov_offset)
+	):
+		_apply_camera_zoom_fov()
 	if _book_anim_state.is_open_on_desk() and _active_apocryphal_book_id.is_empty() and not _is_modal_open():
 		if not _desk_preview_hidden_by_zoom and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
 			_desk_preview_hidden_by_zoom = true
@@ -1293,6 +1323,9 @@ func _sync_atmosphere_overlay_intensity() -> void:
 	var user_grain: float = _user_settings.grain_intensity if _user_settings != null else 1.0
 	var modal_scale: float = 0.35 if _is_modal_open() else 1.0
 	var effective: float = clampf(user_grain * _mood_vignette_scale * modal_scale, 0.0, 1.2)
+	if absf(effective - _last_applied_overlay_intensity) <= 0.0005:
+		return
+	_last_applied_overlay_intensity = effective
 	_atmosphere_overlay.set_intensity_scale(effective)
 
 
@@ -1583,6 +1616,7 @@ func _restore_psych_lectern_creep() -> void:
 	_psych_lectern_creep_remaining = 0.0
 	if _desk_lectern_root != null and is_instance_valid(_desk_lectern_root) and (_lectern_tween == null or not _lectern_tween.is_valid()):
 		_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+		_sync_lectern_contact_shadow()
 
 
 func _step_psychological_transients(delta: float) -> void:
@@ -1672,9 +1706,10 @@ func _step_psychological_transients(delta: float) -> void:
 			_psych_dust_scale_target = 1.0
 	if not is_equal_approx(_psych_dust_time_scale, _psych_dust_scale_target):
 		_psych_dust_time_scale = move_toward(_psych_dust_time_scale, _psych_dust_scale_target, safe_delta * 2.2)
-	_psych_dust_time += safe_delta * _get_effective_dust_time_scale()
-	if _dust_material != null:
-		_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
+	if _dust_multimesh_node != null and _dust_multimesh_node.visible:
+		_psych_dust_time += safe_delta * _get_effective_dust_time_scale()
+		if _dust_material != null:
+			_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
 
 	# 6. Chuva fantasma temporária
 	if _psych_rain_override_active:
@@ -1998,6 +2033,7 @@ func _perform_reversible_lectern_creep(side_sign: float, duration_sec: float, so
 	var base_pose: Transform3D = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
 	_psych_lectern_creep_offset = Vector3(side_sign * 0.018, 0.0, 0.022)
 	_desk_lectern_root.position = base_pose.origin + _psych_lectern_creep_offset
+	_sync_lectern_contact_shadow()
 	_psych_lectern_creep_remaining = maxf(duration_sec, 0.45)
 	if sound_enabled and _audio_player != null:
 		_audio_player.play_lectern_slide_3d(_desk_lectern_root.position, true)
@@ -2642,11 +2678,11 @@ func _build_desk_and_warm_light() -> void:
 		Vector2(-desk_leg_x, desk_leg_z),
 		Vector2(desk_leg_x, desk_leg_z),
 	]
+	_build_desk_contact_shadows_multimesh(desk_root)
 	for foot_idx: int in range(desk_foot_positions.size()):
 		var foot_position: Vector2 = desk_foot_positions[foot_idx]
-		_add_contact_shadow(
-			desk_root,
-			"DeskFootContactShadow_%d" % foot_idx,
+		_set_contact_shadow_instance(
+			CONTACT_SHADOW_IDX_FOOT_BASE + foot_idx,
 			Vector3(foot_position.x, 0.002, foot_position.y),
 			Vector2(0.14, 0.14),
 			"radial",
@@ -2711,15 +2747,8 @@ func _build_desk_and_warm_light() -> void:
 	lectern_brass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_desk_lectern_root.add_child(lectern_brass)
 
-	_add_contact_shadow(
-		_desk_lectern_root,
-		"LecternContactShadow",
-		Vector3(0.0, 0.0015, 0.0),
-		Vector2(LECTERN_WIDTH + 0.08, LECTERN_DEPTH + 0.08),
-		"rounded_rect",
-		0.50
-	)
 	desk_root.add_child(_desk_lectern_root)
+	_sync_lectern_contact_shadow()
 
 	_desk_mode_switch_root = Node3D.new()
 	_desk_mode_switch_root.name = "DeskModeSwitch"
@@ -2767,13 +2796,13 @@ func _build_desk_and_warm_light() -> void:
 	_desk_mode_switch_body.add_child(switch_collider)
 	_desk_mode_switch_root.add_child(_desk_mode_switch_body)
 
-	_add_contact_shadow(
-		_desk_mode_switch_root,
-		"DeskModeSwitchContactShadow",
-		Vector3(0.0, 0.0015, 0.0),
+	_set_contact_shadow_instance(
+		CONTACT_SHADOW_IDX_MODE_SWITCH,
+		Vector3(DESK_MODE_SWITCH_POS_XZ.x, DESK_SURFACE_Y + 0.0015, DESK_MODE_SWITCH_POS_XZ.y),
 		Vector2(0.125, 0.092),
 		"rounded_rect",
-		0.45
+		0.45,
+		deg_to_rad(DESK_MODE_SWITCH_YAW_DEG)
 	)
 	desk_root.add_child(_desk_mode_switch_root)
 
@@ -2852,10 +2881,9 @@ func _build_desk_and_warm_light() -> void:
 	_lamp_light_cone_node.position = Vector3(0.0, crafted_shade_bottom_y, 0.0)
 	_lamp_lean_pivot.add_child(_lamp_light_cone_node)
 
-	_add_contact_shadow(
-		_lamp_root,
-		"LampBaseContactShadow",
-		Vector3(0.0, 0.0015, 0.0),
+	_set_contact_shadow_instance(
+		CONTACT_SHADOW_IDX_LAMP,
+		Vector3(lamp_x, DESK_SURFACE_Y + 0.0015, lamp_z),
 		Vector2(0.36, 0.36),
 		"radial",
 		0.62
@@ -2892,21 +2920,23 @@ func _build_desk_and_warm_light() -> void:
 	_lamp_base_energy = _desk_light.light_energy
 	desk_root.add_child(_desk_light)
 
+	var dust_cone_height: float = maxf(crafted_shade_bottom_y - DUST_DESK_CLEARANCE_Y, 0.08)
 	_build_gpu_dust_multimesh(
-		desk_root,
-		Vector3(lamp_x, DESK_SURFACE_Y + lamp_shade_bottom_y, lamp_z)
+		_lamp_lean_pivot,
+		Vector3(0.0, crafted_shade_bottom_y, 0.0),
+		dust_cone_height
 	)
 
 	_build_postit_pads(desk_root)
 	_apply_effective_lamp_lighting()
 
 
-func _build_gpu_dust_multimesh(desk_root: StaticBody3D, origin: Vector3) -> void:
+func _build_gpu_dust_multimesh(parent_node: Node3D, local_origin: Vector3, cone_height: float) -> void:
 	_dust_multimesh_node = MultiMeshInstance3D.new()
 	_dust_multimesh_node.name = "LampDustMultiMesh"
 	_dust_multimesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_dust_multimesh_node.extra_cull_margin = 1.0
-	_dust_multimesh_node.position = origin
+	_dust_multimesh_node.position = local_origin
 
 	var dust_quad: QuadMesh = QuadMesh.new()
 	dust_quad.size = Vector2(0.014, 0.014)
@@ -2939,34 +2969,92 @@ func _build_gpu_dust_multimesh(desk_root: StaticBody3D, origin: Vector3) -> void
 	if _psych_dust_shader == null:
 		_psych_dust_shader = Shader.new()
 		_psych_dust_shader.code = PSYCH_GPU_DUST_SHADER_CODE
-	_dust_material = _material_factory.get_gpu_dust_multimesh_material().duplicate() as ShaderMaterial
+	_dust_material = ShaderMaterial.new()
 	_dust_material.shader = _psych_dust_shader
+	_dust_material.render_priority = 1
+	_dust_material.set_shader_parameter("dust_color", Color(1.0, 0.90, 0.72, 0.28))
+	_dust_material.set_shader_parameter("flicker_multiplier", 1.0)
+	_dust_material.set_shader_parameter("turbulence_impulse", 0.0)
 	_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
+	_dust_material.set_shader_parameter("cone_height", cone_height)
+	_dust_material.set_shader_parameter("cone_top_radius", 0.16)
+	_dust_material.set_shader_parameter("cone_bottom_radius", 0.52)
 	_dust_multimesh_node.multimesh = mm
 	_dust_multimesh_node.material_override = _dust_material
-	desk_root.add_child(_dust_multimesh_node)
+	parent_node.add_child(_dust_multimesh_node)
 
 
-func _add_contact_shadow(
-	parent: Node3D,
-	node_name: String,
-	position: Vector3,
+func get_contact_shadow_multimesh() -> MultiMeshInstance3D:
+	return _contact_shadows_multimesh
+
+
+func get_contact_shadow_transform(idx: int) -> Transform3D:
+	if idx < 0 or idx >= _contact_shadow_transforms.size():
+		return Transform3D.IDENTITY
+	return _contact_shadow_transforms[idx]
+
+
+func _build_desk_contact_shadows_multimesh(desk_root: StaticBody3D) -> void:
+	_contact_shadows_multimesh = MultiMeshInstance3D.new()
+	_contact_shadows_multimesh.name = "DeskContactShadowsMultiMesh"
+	_contact_shadows_multimesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_contact_shadows_multimesh.extra_cull_margin = 0.5
+
+	var unit_plane: PlaneMesh = PlaneMesh.new()
+	unit_plane.size = Vector2(1.0, 1.0)
+
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.mesh = unit_plane
+	mm.instance_count = DESK_CONTACT_SHADOW_COUNT
+	_contact_shadow_transforms.resize(DESK_CONTACT_SHADOW_COUNT)
+	_contact_shadow_transforms.fill(Transform3D.IDENTITY)
+
+	_contact_shadows_multimesh.multimesh = mm
+	_contact_shadows_multimesh.material_override = _material_factory.get_contact_shadow_sdf_material(
+		"rounded_rect",
+		0.54
+	)
+	desk_root.add_child(_contact_shadows_multimesh)
+
+
+func _set_contact_shadow_instance(
+	idx: int,
+	pos: Vector3,
 	size: Vector2,
 	shape: String,
 	opacity: float,
 	yaw_rad: float = 0.0
-) -> MeshInstance3D:
-	var shadow_node: MeshInstance3D = MeshInstance3D.new()
-	shadow_node.name = node_name
-	var shadow_mesh: QuadMesh = QuadMesh.new()
-	shadow_mesh.size = size
-	shadow_node.mesh = shadow_mesh
-	shadow_node.material_override = _material_factory.get_contact_shadow_material(shape, opacity)
-	shadow_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	shadow_node.position = position
-	shadow_node.rotation = Vector3(-PI * 0.5, yaw_rad, 0.0)
-	parent.add_child(shadow_node)
-	return shadow_node
+) -> void:
+	if _contact_shadows_multimesh == null or _contact_shadows_multimesh.multimesh == null:
+		return
+	var mm: MultiMesh = _contact_shadows_multimesh.multimesh
+	if idx < 0 or idx >= mm.instance_count:
+		return
+	var basis: Basis = Basis(Vector3.UP, yaw_rad) * Basis.from_scale(Vector3(size.x, 1.0, size.y))
+	var xf: Transform3D = Transform3D(basis, pos)
+	if idx < _contact_shadow_transforms.size():
+		_contact_shadow_transforms[idx] = xf
+	mm.set_instance_transform(idx, xf)
+	mm.set_instance_custom_data(
+		idx,
+		ProceduralMaterialFactory.pack_contact_shadow_custom_data(shape, opacity)
+	)
+
+
+func _sync_lectern_contact_shadow() -> void:
+	if _desk_lectern_root == null or not is_instance_valid(_desk_lectern_root):
+		return
+	_set_contact_shadow_instance(
+		CONTACT_SHADOW_IDX_LECTERN,
+		_desk_lectern_root.position + Vector3(0.0, 0.0015, 0.0),
+		Vector2(LECTERN_WIDTH + 0.08, LECTERN_DEPTH + 0.08),
+		"rounded_rect",
+		0.50,
+		_desk_lectern_root.rotation.y
+	)
 
 
 func _build_postit_pads(desk_root: StaticBody3D) -> void:
@@ -2995,16 +3083,16 @@ func _build_postit_pads(desk_root: StaticBody3D) -> void:
 		pad_body.set_meta("base_y", base_y)
 		pad_body.set_meta("base_yaw", pad_yaw)
 
-		var shadow_node: MeshInstance3D = _add_contact_shadow(
-			desk_root,
-			"PostitContactShadow_%s" % color_key,
+		var shadow_idx: int = CONTACT_SHADOW_IDX_POSTIT_BASE + idx
+		_set_contact_shadow_instance(
+			shadow_idx,
 			Vector3(pad_position.x, DESK_SURFACE_Y + 0.0015, pad_position.z),
 			Vector2(0.074, 0.074),
 			"rounded_rect",
 			0.48,
 			pad_yaw
 		)
-		_postit_pad_shadows[color_key] = shadow_node
+		_postit_pad_shadow_indices[color_key] = shadow_idx
 
 		var pad_visual: MeshInstance3D = MeshInstance3D.new()
 		pad_visual.name = "PadMesh"
@@ -3949,11 +4037,28 @@ func _refresh_recent_books_stack() -> void:
 			"page_count": maxi(src.item_count, 1),
 			"dominant_color": src.dominant_color,
 		})
-	_recent_books_stack.configure_recent_books(entries)
+	if _recent_books_stack.visible:
+		_recent_books_stack.configure_recent_books(entries)
+	else:
+		if _recent_books_stack._books_holder != null and _recent_books_stack._books_holder.get_child_count() > 0:
+			_recent_books_stack.clear_stack()
+		else:
+			_recent_books_stack._stack_entries.clear()
+		var meta_count: int = mini(entries.size(), DeskRecentBooksStack.MAX_RECENT_BOOKS)
+		for idx: int in range(meta_count):
+			var e: Dictionary = entries[idx]
+			_recent_books_stack._stack_entries.append({
+				"index": idx,
+				"source_id": str(e.get("source_id", "")).strip_edges(),
+				"title": str(e.get("title", "")).strip_edges(),
+				"book_key": str(e.get("book_key", "")).strip_edges(),
+				"center": Vector3.ZERO,
+			})
 	_rebuild_recent_books_craft(entries)
 
 
 func _clear_recent_books_craft() -> void:
+	_last_recent_books_craft_sig = ""
 	for entry: Dictionary in _recent_books_craft_entries:
 		var node_var: Variant = entry.get("node", null)
 		if node_var is MeshInstance3D and is_instance_valid(node_var):
@@ -3972,10 +4077,11 @@ func _clear_recent_books_craft() -> void:
 
 
 func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
-	_clear_recent_books_craft()
 	if _recent_books_craft_root == null or not is_instance_valid(_recent_books_craft_root):
+		_clear_recent_books_craft()
 		return
 	if entries.is_empty():
+		_clear_recent_books_craft()
 		return
 
 	# Ordena do volume inferior (base maior) para o superior (menor com rotação sutil de ~6° relativo)
@@ -3985,6 +4091,20 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 		ordered.append(entries[0])
 	else:
 		ordered.append(entries[0])
+
+	var sig_parts: PackedStringArray = PackedStringArray()
+	for entry_sig: Dictionary in ordered:
+		sig_parts.append("%s|%d|%s" % [
+			str(entry_sig.get("source_id", "")).strip_edges(),
+			maxi(int(entry_sig.get("page_count", 1)), 1),
+			str(entry_sig.get("dominant_color", "")).strip_edges().to_lower(),
+		])
+	var craft_sig: String = ";".join(sig_parts)
+	if craft_sig == _last_recent_books_craft_sig and not _recent_books_craft_entries.is_empty():
+		return
+
+	_clear_recent_books_craft()
+	_last_recent_books_craft_sig = craft_sig
 
 	var edges_mat: StandardMaterial3D = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
 	var ribbon_mat: StandardMaterial3D = _material_factory.get_bookmark_ribbon_material(64)
@@ -5812,7 +5932,8 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 			_open_current_book_in_reader_2d()
 			return true
 
-	var book_hit: Dictionary = _pick_book_at(screen_pos)
+	var book_and_shelf: Dictionary = _pick_book_and_shelf_at(screen_pos)
+	var book_hit: Dictionary = book_and_shelf["book_hit"] as Dictionary
 	if not book_hit.is_empty():
 		var book_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
 		if book_shelf != null and is_instance_valid(book_shelf) and book_shelf.is_distant_or_elevated():
@@ -5832,7 +5953,7 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 		_pickup_book(book_shelf, book_index, group)
 		return true
 
-	var clicked_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
+	var clicked_shelf: ShelfBlock = book_and_shelf["shelf"] as ShelfBlock
 	if clicked_shelf != null:
 		if clicked_shelf.is_distant_or_elevated():
 			var clicked_idx: int = _active_shelves.find(clicked_shelf)
@@ -6721,6 +6842,7 @@ func _apply_lectern_pulled(
 	if _desk_lectern_root != null:
 		if not animated or not is_inside_tree() or DisplayServer.get_name() == "headless":
 			_desk_lectern_root.transform = target_pose
+			_sync_lectern_contact_shadow()
 		else:
 			var tween: Tween = create_tween()
 			_lectern_tween = tween
@@ -6729,6 +6851,7 @@ func _apply_lectern_pulled(
 			tween.set_ease(Tween.EASE_IN_OUT)
 			tween.tween_property(_desk_lectern_root, "position", target_pose.origin, LECTERN_SLIDE_DURATION_SEC)
 			tween.tween_property(_desk_lectern_root, "rotation:y", target_pose.basis.get_euler().y, LECTERN_SLIDE_DURATION_SEC)
+			tween.tween_method(func(_t: float) -> void: _sync_lectern_contact_shadow(), 0.0, 1.0, LECTERN_SLIDE_DURATION_SEC)
 			tween.chain().tween_callback(_on_lectern_tween_finished)
 
 	_sync_desk_book_mount(animated)
@@ -6753,6 +6876,7 @@ func _on_lectern_tween_finished() -> void:
 	_lectern_tween = null
 	if _desk_lectern_root != null:
 		_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
+		_sync_lectern_contact_shadow()
 
 
 func toggle_lectern() -> void:
@@ -6908,22 +7032,29 @@ func _pick_lamp_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
 	var lx: float = LAMP_POS_XZ.x
 	var lz: float = LAMP_POS_XZ.y
 	var y0: float = DESK_SURFACE_Y
-	var boxes: Array[Dictionary] = [
-		{"min": Vector3(lx - 0.14, y0, lz - 0.14), "max": Vector3(lx + 0.14, y0 + 0.06, lz + 0.14)},
-		{"min": Vector3(lx - 0.04, y0 + 0.04, lz - 0.04), "max": Vector3(lx + 0.04, y0 + 0.49, lz + 0.04)},
-		{"min": Vector3(lx - 0.20, y0 + 0.42, lz - 0.20), "max": Vector3(lx + 0.20, y0 + 0.62, lz + 0.20)},
-	]
-	for entry: Dictionary in boxes:
-		var t: float = ShelfPicking.intersect_ray_aabb(
-			ray_origin,
-			ray_dir,
-			entry["min"] as Vector3,
-			entry["max"] as Vector3,
-			RAYCAST_MAX_DISTANCE
-		)
-		if t >= 0.0:
-			return true
-	return false
+	if ShelfPicking.intersect_ray_aabb(
+		ray_origin,
+		ray_dir,
+		Vector3(lx - 0.14, y0, lz - 0.14),
+		Vector3(lx + 0.14, y0 + 0.06, lz + 0.14),
+		RAYCAST_MAX_DISTANCE
+	) >= 0.0:
+		return true
+	if ShelfPicking.intersect_ray_aabb(
+		ray_origin,
+		ray_dir,
+		Vector3(lx - 0.04, y0 + 0.04, lz - 0.04),
+		Vector3(lx + 0.04, y0 + 0.49, lz + 0.04),
+		RAYCAST_MAX_DISTANCE
+	) >= 0.0:
+		return true
+	return ShelfPicking.intersect_ray_aabb(
+		ray_origin,
+		ray_dir,
+		Vector3(lx - 0.20, y0 + 0.42, lz - 0.20),
+		Vector3(lx + 0.20, y0 + 0.62, lz + 0.20),
+		RAYCAST_MAX_DISTANCE
+	) >= 0.0
 
 
 func _pick_lamp_at(screen_pos: Vector2) -> bool:
@@ -7035,11 +7166,15 @@ func _apply_postit_pad_position_internal(color: String, local_xz: Vector2, persi
 	)
 	pad.position.x = resolved_xz.x
 	pad.position.z = resolved_xz.y
-	var shadow_var: Variant = _postit_pad_shadows.get(clean_color, null)
-	if shadow_var is MeshInstance3D and is_instance_valid(shadow_var):
-		var shadow_node: MeshInstance3D = shadow_var as MeshInstance3D
-		shadow_node.position.x = resolved_xz.x
-		shadow_node.position.z = resolved_xz.y
+	if _postit_pad_shadow_indices.has(clean_color):
+		_set_contact_shadow_instance(
+			int(_postit_pad_shadow_indices[clean_color]),
+			Vector3(resolved_xz.x, DESK_SURFACE_Y + 0.0015, resolved_xz.y),
+			Vector2(0.074, 0.074),
+			"rounded_rect",
+			0.48,
+			float(pad.get_meta("base_yaw", 0.0))
+		)
 	if persist and _reading_state != null:
 		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
 	return true
@@ -7346,12 +7481,37 @@ func _refresh_desk_postits(update_nodes: bool = true) -> Array[Dictionary]:
 	return current_page_postits
 
 
-func _pick_book_at(screen_pos: Vector2) -> Dictionary:
-	if _camera == null or _active_shelves.is_empty():
-		return {}
+func _raycast_active_shelf(ray_origin: Vector3, ray_dir: Vector3) -> ShelfBlock:
+	_last_shelf_ray_hit_dist = RAYCAST_MAX_DISTANCE + 1.0
 	var world_3d: World3D = get_world_3d()
 	if world_3d == null:
-		return {}
+		return null
+
+	var ray_end: Vector3 = ray_origin + ray_dir * RAYCAST_MAX_DISTANCE
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	query.collision_mask = ShelfBlock.COLLISION_LAYER_SHELF
+
+	var shelf_hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
+	if shelf_hit.is_empty():
+		return null
+	var collider_variant: Variant = shelf_hit.get("collider", null)
+	if not (collider_variant is Node):
+		return null
+	var parent_node: Node = (collider_variant as Node).get_parent()
+	if parent_node is ShelfBlock:
+		var candidate_shelf: ShelfBlock = parent_node as ShelfBlock
+		if is_instance_valid(candidate_shelf) and _active_shelves.has(candidate_shelf):
+			var hit_pos: Vector3 = shelf_hit.get("position", ray_end) as Vector3
+			_last_shelf_ray_hit_dist = ray_origin.distance_to(hit_pos)
+			return candidate_shelf
+	return null
+
+
+func _pick_book_and_shelf_at(screen_pos: Vector2) -> Dictionary:
+	if _camera == null or _active_shelves.is_empty():
+		return {"book_hit": {}, "shelf": null}
 
 	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
 	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
@@ -7375,40 +7535,26 @@ func _pick_book_at(screen_pos: Vector2) -> Dictionary:
 				best_fallen_shelf = shelf
 				best_fallen_index = int(fallen_hit.get("item_index", -1))
 
-	# 2. Raycast de física apenas em COLLISION_LAYER_SHELF (oclusão correta entre estantes).
-	var ray_end: Vector3 = ray_origin + ray_dir * RAYCAST_MAX_DISTANCE
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
-	query.collision_mask = ShelfBlock.COLLISION_LAYER_SHELF
-
-	var shelf_hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
-	var hit_shelf: ShelfBlock = null
-	var shelf_hit_dist: float = RAYCAST_MAX_DISTANCE + 1.0
-	if not shelf_hit.is_empty():
-		var collider_variant: Variant = shelf_hit.get("collider", null)
-		if collider_variant is Node:
-			var parent_node: Node = (collider_variant as Node).get_parent()
-			if parent_node is ShelfBlock:
-				var candidate_shelf: ShelfBlock = parent_node as ShelfBlock
-				if is_instance_valid(candidate_shelf) and _active_shelves.has(candidate_shelf):
-					hit_shelf = candidate_shelf
-					var hit_pos: Vector3 = shelf_hit.get("position", ray_end) as Vector3
-					shelf_hit_dist = ray_origin.distance_to(hit_pos)
+	# 2. Raycast de física único em COLLISION_LAYER_SHELF (compartilhado entre livro e estante).
+	var hit_shelf: ShelfBlock = _raycast_active_shelf(ray_origin, ray_dir)
+	var shelf_hit_dist: float = _last_shelf_ray_hit_dist
 
 	if best_fallen_shelf != null and best_fallen_dist <= shelf_hit_dist:
 		var fallen_group: ShelfBookGroup = best_fallen_shelf.get_book_group(best_fallen_index)
 		var fallen_item: ShelfItem = best_fallen_shelf.get_book_item(best_fallen_index)
 		if fallen_group != null and fallen_item != null:
 			return {
-				"shelf": best_fallen_shelf,
-				"item_index": best_fallen_index,
-				"item": fallen_item,
-				"group": fallen_group,
+				"book_hit": {
+					"shelf": best_fallen_shelf,
+					"item_index": best_fallen_index,
+					"item": fallen_item,
+					"group": fallen_group,
+				},
+				"shelf": hit_shelf,
 			}
 
 	if hit_shelf == null:
-		return {}
+		return {"book_hit": {}, "shelf": null}
 
 	var book_pick: Dictionary = hit_shelf.pick_book_world(
 		ray_origin,
@@ -7416,49 +7562,36 @@ func _pick_book_at(screen_pos: Vector2) -> Dictionary:
 		RAYCAST_MAX_DISTANCE
 	)
 	if not bool(book_pick.get("hit", false)):
-		return {}
+		return {"book_hit": {}, "shelf": hit_shelf}
 
 	var book_index: int = int(book_pick.get("item_index", -1))
 	var group: ShelfBookGroup = hit_shelf.get_book_group(book_index)
 	var preview_item: ShelfItem = hit_shelf.get_book_item(book_index)
 	if group == null or preview_item == null:
-		return {}
+		return {"book_hit": {}, "shelf": hit_shelf}
 
 	return {
+		"book_hit": {
+			"shelf": hit_shelf,
+			"item_index": book_index,
+			"item": preview_item,
+			"group": group,
+		},
 		"shelf": hit_shelf,
-		"item_index": book_index,
-		"item": preview_item,
-		"group": group,
 	}
 
 
+func _pick_book_at(screen_pos: Vector2) -> Dictionary:
+	return _pick_book_and_shelf_at(screen_pos)["book_hit"] as Dictionary
+
+
 func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
-	if _camera == null:
+	if _camera == null or _active_shelves.is_empty():
 		return null
-	var world_3d: World3D = get_world_3d()
-	if world_3d == null:
-		return null
-
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
-	query.collision_mask = ShelfBlock.COLLISION_LAYER_SHELF
-
-	var hit: Dictionary = world_3d.direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return null
-
-	var collider_variant: Variant = hit.get("collider", null)
-	if not (collider_variant is Node):
-		return null
-	var parent_node: Node = (collider_variant as Node).get_parent()
-	if parent_node is ShelfBlock:
-		var shelf: ShelfBlock = parent_node as ShelfBlock
-		if _active_shelves.has(shelf):
-			return shelf
-	return null
+	return _raycast_active_shelf(
+		_camera.project_ray_origin(screen_pos),
+		_camera.project_ray_normal(screen_pos)
+	)
 
 
 func _update_hover_at(screen_pos: Vector2) -> void:
@@ -7510,9 +7643,11 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
 		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
 		if bool(rec_hit.get("hit", false)):
-			_clear_hover_highlight(false)
-			if _hud != null:
-				_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
+			if not _hovered_recent_book:
+				_clear_hover_highlight(false)
+				_hovered_recent_book = true
+				if _hud != null:
+					_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
 			return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
@@ -7563,7 +7698,8 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_hud.set_interaction_hint("")
 		return
 
-	var book_hit: Dictionary = _pick_book_at(screen_pos)
+	var book_and_shelf: Dictionary = _pick_book_and_shelf_at(screen_pos)
+	var book_hit: Dictionary = book_and_shelf["book_hit"] as Dictionary
 	if not book_hit.is_empty():
 		var hit_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
 		if hit_shelf != null and is_instance_valid(hit_shelf) and hit_shelf.is_distant_or_elevated():
@@ -7591,8 +7727,18 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_preview_panel.show_preview(hit_item, hit_index, hit_shelf.get_book_count())
 		return
 
-	var shelf_hit: ShelfBlock = _pick_shelf_at(screen_pos)
-	if shelf_hit == _hovered_shelf and _hovered_book_shelf == null and not _hovered_desk:
+	var shelf_hit: ShelfBlock = book_and_shelf["shelf"] as ShelfBlock
+	if (
+		shelf_hit == _hovered_shelf
+		and _hovered_book_shelf == null
+		and not _hovered_desk
+		and not _hovered_recent_book
+		and not _hovered_lamp
+		and not _hovered_lectern
+		and not _hovered_mode_switch
+		and not _hovered_apocrypha_drop
+		and _hovered_postit_color.is_empty()
+	):
 		return
 
 	_clear_hover_highlight(false)
@@ -7625,6 +7771,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	_hovered_lamp = false
 	_hovered_lectern = false
 	_hovered_mode_switch = false
+	_hovered_recent_book = false
 	_hovered_apocrypha_drop = false
 
 	if not _hovered_postit_color.is_empty():

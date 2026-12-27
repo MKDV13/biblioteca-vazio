@@ -87,7 +87,7 @@ void vertex() {
 void fragment() {
 	vec2 p = UV * 2.0 - vec2(1.0);
 	float mode = v_custom.y > 0.5 ? v_custom.z : shape_mode;
-	float eff_opacity = v_custom.x > 0.001 ? v_custom.x : opacity;
+	float eff_opacity = v_custom.y > 0.5 ? v_custom.x : (v_custom.x > 0.001 ? v_custom.x : opacity);
 	float alpha = 0.0;
 	if (mode >= 0.5) {
 		vec2 q = abs(p) - vec2(0.38);
@@ -270,10 +270,7 @@ void vertex() {
 void fragment() {
 	vec2 p = UV * 2.0 - vec2(1.0);
 	float r2 = dot(p, p);
-	if (r2 > 1.0) {
-		discard;
-	}
-	float soft_disk = pow(1.0 - r2, 2.0);
+	float soft_disk = pow(max(1.0 - r2, 0.0), 2.0);
 	ALBEDO = dust_color.rgb;
 	ALPHA = clamp(soft_disk * dust_color.a * v_alpha, 0.0, 1.0);
 }
@@ -1056,6 +1053,12 @@ func get_contact_shadow_sdf_material(
 
 	_material_cache[cache_key] = mat
 	return mat
+
+
+static func pack_contact_shadow_custom_data(shape: String, opacity: float) -> Color:
+	var resolved: String = ProceduralTextureBakery.normalize_contact_shadow_shape(shape)
+	var shape_val: float = 1.0 if resolved == ProceduralTextureBakery.CONTACT_SHADOW_SHAPE_ROUNDED_RECT else 0.0
+	return Color(clampf(opacity, 0.0, 0.95), 1.0, shape_val, 0.0)
 
 
 static func pack_shelf_book_custom_data(

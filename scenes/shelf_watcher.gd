@@ -10,6 +10,12 @@ const MAX_LIFETIME_SEC: float = 12.0
 const STARE_HOLD_SEC: float = 0.40
 const EYE_COLOR: Color = Color(0.84, 0.82, 0.76, 1.0)
 
+static var _shared_shadow_mat: StandardMaterial3D = null
+static var _shared_eye_mat: StandardMaterial3D = null
+static var _shared_head_mesh: SphereMesh = null
+static var _shared_shoulder_mesh: BoxMesh = null
+static var _shared_eye_mesh: BoxMesh = null
+
 var _side_sign: float = 1.0
 var _hidden_x: float = 0.0
 var _peek_x: float = 0.0
@@ -133,7 +139,39 @@ func _kill_tween() -> void:
 	_active_tween = null
 
 
+static func _ensure_shared_resources() -> void:
+	if _shared_shadow_mat == null:
+		_shared_shadow_mat = StandardMaterial3D.new()
+		_shared_shadow_mat.albedo_color = Color(0.025, 0.025, 0.03, 1.0)
+		_shared_shadow_mat.roughness = 0.98
+	if _shared_eye_mat == null:
+		_shared_eye_mat = StandardMaterial3D.new()
+		_shared_eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_eye_mat.albedo_color = EYE_COLOR
+	if _shared_head_mesh == null:
+		_shared_head_mesh = SphereMesh.new()
+		_shared_head_mesh.radius = 0.13
+		_shared_head_mesh.height = 0.30
+		_shared_head_mesh.radial_segments = 14
+		_shared_head_mesh.rings = 8
+	if _shared_shoulder_mesh == null:
+		_shared_shoulder_mesh = BoxMesh.new()
+		_shared_shoulder_mesh.size = Vector3(0.24, 0.34, 0.08)
+	if _shared_eye_mesh == null:
+		_shared_eye_mesh = BoxMesh.new()
+		_shared_eye_mesh.size = Vector3(0.028, 0.012, 0.01)
+
+
 func _build_silhouette() -> void:
+	if _head_pivot != null and is_instance_valid(_head_pivot):
+		var prev_parent: Node = _head_pivot.get_parent()
+		if prev_parent != null:
+			prev_parent.remove_child(_head_pivot)
+		_head_pivot.free()
+		_head_pivot = null
+
+	_ensure_shared_resources()
+
 	_head_pivot = Node3D.new()
 	_head_pivot.name = "SilhouetteHead"
 	_head_pivot.position = Vector3(_pivot_hidden_x, 0.0, 0.0)
@@ -141,34 +179,21 @@ func _build_silhouette() -> void:
 	_head_pivot.rotation = Vector3(0.0, 0.0, -_side_sign * deg_to_rad(10.0))
 	add_child(_head_pivot)
 
-	var shadow_mat: StandardMaterial3D = StandardMaterial3D.new()
-	shadow_mat.albedo_color = Color(0.025, 0.025, 0.03, 1.0)
-	shadow_mat.roughness = 0.98
-
-	var eye_mat: StandardMaterial3D = StandardMaterial3D.new()
-	eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	eye_mat.albedo_color = EYE_COLOR
-
 	# Cabeça oval discreta (sem luz dinâmica)
 	var head_node: MeshInstance3D = MeshInstance3D.new()
 	head_node.name = "HeadMesh"
-	var head_mesh: SphereMesh = SphereMesh.new()
-	head_mesh.radius = 0.13
-	head_mesh.height = 0.30
-	head_mesh.radial_segments = 14
-	head_mesh.rings = 8
-	head_node.mesh = head_mesh
-	head_node.material_override = shadow_mat
+	head_node.mesh = _shared_head_mesh
+	head_node.material_override = _shared_shadow_mat
+	head_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	head_node.scale = Vector3(0.86, 1.08, 0.55)
 	_head_pivot.add_child(head_node)
 
 	# Pescoço/ombro sombrio fino
 	var shoulder_node: MeshInstance3D = MeshInstance3D.new()
 	shoulder_node.name = "ShoulderMesh"
-	var shoulder_mesh: BoxMesh = BoxMesh.new()
-	shoulder_mesh.size = Vector3(0.24, 0.34, 0.08)
-	shoulder_node.mesh = shoulder_mesh
-	shoulder_node.material_override = shadow_mat
+	shoulder_node.mesh = _shared_shoulder_mesh
+	shoulder_node.material_override = _shared_shadow_mat
+	shoulder_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shoulder_node.position = Vector3(-_side_sign * 0.04, -0.26, 0.01)
 	_head_pivot.add_child(shoulder_node)
 
@@ -176,9 +201,8 @@ func _build_silhouette() -> void:
 	for eye_side: float in [-1.0, 1.0]:
 		var eye_node: MeshInstance3D = MeshInstance3D.new()
 		eye_node.name = "Eye_%s" % ("L" if eye_side < 0.0 else "R")
-		var eye_mesh: BoxMesh = BoxMesh.new()
-		eye_mesh.size = Vector3(0.028, 0.012, 0.01)
-		eye_node.mesh = eye_mesh
-		eye_node.material_override = eye_mat
+		eye_node.mesh = _shared_eye_mesh
+		eye_node.material_override = _shared_eye_mat
+		eye_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		eye_node.position = Vector3(eye_side * 0.042, 0.018, -0.072)
 		_head_pivot.add_child(eye_node)

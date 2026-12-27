@@ -428,6 +428,11 @@ func _configure_reading_page_material(mat: StandardMaterial3D) -> void:
 	mat.metallic = 0.0
 	mat.metallic_specular = ProceduralMaterialFactory.LIVE_PAGE_METALLIC_SPECULAR
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.emission_enabled = true
+	mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	if mat.emission_texture != mat.albedo_texture:
+		mat.emission_texture = mat.albedo_texture
+	mat.emission = PAGE_LAMP_BOUNCE_COLOR
 
 
 func get_left_live_page_material() -> StandardMaterial3D:
@@ -441,15 +446,12 @@ func get_right_live_page_material() -> StandardMaterial3D:
 func _apply_page_lamp_bounce_to_material(mat: StandardMaterial3D) -> void:
 	if mat == null:
 		return
-	var active: bool = _page_lamp_bounce > 0.001
-	mat.emission_enabled = active
-	if active:
-		mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	mat.emission_enabled = true
+	mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	if mat.emission_texture != mat.albedo_texture:
 		mat.emission_texture = mat.albedo_texture
-		mat.emission = PAGE_LAMP_BOUNCE_COLOR
-		mat.emission_energy_multiplier = _page_lamp_bounce
-	else:
-		mat.emission_energy_multiplier = 0.0
+	mat.emission = PAGE_LAMP_BOUNCE_COLOR
+	mat.emission_energy_multiplier = _page_lamp_bounce if _page_lamp_bounce > 0.001 else 0.0
 
 
 func _apply_page_lamp_bounce_to_active_materials() -> void:
@@ -457,13 +459,9 @@ func _apply_page_lamp_bounce_to_active_materials() -> void:
 	_apply_page_lamp_bounce_to_material(_left_live_page_material)
 	_apply_page_lamp_bounce_to_material(_right_live_page_material)
 	if _center_gutter_material != null:
-		var active: bool = _page_lamp_bounce > 0.001
-		_center_gutter_material.emission_enabled = active
-		if active:
-			_center_gutter_material.emission = Color(0.30, 0.25, 0.19, 1.0)
-			_center_gutter_material.emission_energy_multiplier = _page_lamp_bounce * 0.40
-		else:
-			_center_gutter_material.emission_energy_multiplier = 0.0
+		_center_gutter_material.emission_enabled = true
+		_center_gutter_material.emission = Color(0.30, 0.25, 0.19, 1.0)
+		_center_gutter_material.emission_energy_multiplier = (_page_lamp_bounce * 0.40) if _page_lamp_bounce > 0.001 else 0.0
 
 
 func set_live_page_materials(
@@ -921,38 +919,43 @@ func pick_open_book_local(
 	var right_y_max: float = y_min + _right_pages_thickness + PAGE_ARCH_HEIGHT
 	var center_y_max: float = maxf(left_y_max, right_y_max)
 
-	var zones: Array[Dictionary] = [
-		{
-			"zone": "left_page",
-			"min": Vector3(root_off.x - (half_gap + _book_page_width), y_min, root_off.z - half_z),
-			"max": Vector3(root_off.x - center_half_x, left_y_max, root_off.z + half_z),
-		},
-		{
-			"zone": "center",
-			"min": Vector3(root_off.x - center_half_x, y_min, root_off.z - half_z),
-			"max": Vector3(root_off.x + center_half_x, center_y_max, root_off.z + half_z),
-		},
-		{
-			"zone": "right_page",
-			"min": Vector3(root_off.x + center_half_x, y_min, root_off.z - half_z),
-			"max": Vector3(root_off.x + (half_gap + _book_page_width), right_y_max, root_off.z + half_z),
-		},
-	]
-
 	var best_zone: String = ""
 	var best_zone_dist: float = max_dist + 1.0
-	for z_entry: Dictionary in zones:
-		var search_limit: float = best_zone_dist if not best_zone.is_empty() else max_dist
-		var t_zone: float = ShelfPicking.intersect_ray_aabb(
-			local_origin,
-			local_dir,
-			z_entry["min"] as Vector3,
-			z_entry["max"] as Vector3,
-			search_limit
-		)
-		if t_zone >= 0.0 and t_zone < best_zone_dist:
-			best_zone_dist = t_zone
-			best_zone = str(z_entry["zone"])
+
+	var t_left: float = ShelfPicking.intersect_ray_aabb(
+		local_origin,
+		local_dir,
+		Vector3(root_off.x - (half_gap + _book_page_width), y_min, root_off.z - half_z),
+		Vector3(root_off.x - center_half_x, left_y_max, root_off.z + half_z),
+		max_dist
+	)
+	if t_left >= 0.0 and t_left < best_zone_dist:
+		best_zone_dist = t_left
+		best_zone = "left_page"
+
+	var center_limit: float = best_zone_dist if not best_zone.is_empty() else max_dist
+	var t_center: float = ShelfPicking.intersect_ray_aabb(
+		local_origin,
+		local_dir,
+		Vector3(root_off.x - center_half_x, y_min, root_off.z - half_z),
+		Vector3(root_off.x + center_half_x, center_y_max, root_off.z + half_z),
+		center_limit
+	)
+	if t_center >= 0.0 and t_center < best_zone_dist:
+		best_zone_dist = t_center
+		best_zone = "center"
+
+	var right_limit: float = best_zone_dist if not best_zone.is_empty() else max_dist
+	var t_right: float = ShelfPicking.intersect_ray_aabb(
+		local_origin,
+		local_dir,
+		Vector3(root_off.x + center_half_x, y_min, root_off.z - half_z),
+		Vector3(root_off.x + (half_gap + _book_page_width), right_y_max, root_off.z + half_z),
+		right_limit
+	)
+	if t_right >= 0.0 and t_right < best_zone_dist:
+		best_zone_dist = t_right
+		best_zone = "right_page"
 
 	if best_zone.is_empty():
 		return {"hit": false}
@@ -1533,6 +1536,9 @@ func _build_rig() -> void:
 	_center_gutter_material.roughness = ProceduralMaterialFactory.LIVE_PAGE_ROUGHNESS
 	_center_gutter_material.metallic = 0.0
 	_center_gutter_material.metallic_specular = ProceduralMaterialFactory.LIVE_PAGE_METALLIC_SPECULAR
+	_center_gutter_material.emission_enabled = true
+	_center_gutter_material.emission = Color(0.30, 0.25, 0.19, 1.0)
+	_center_gutter_material.emission_energy_multiplier = (_page_lamp_bounce * 0.40) if _page_lamp_bounce > 0.001 else 0.0
 	_turning_leaf_material = _material_factory.get_turning_leaf_material().duplicate() as ShaderMaterial
 
 	_ribbon_material = StandardMaterial3D.new()

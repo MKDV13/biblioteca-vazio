@@ -84,6 +84,7 @@ var _horror_intensity: int = DEFAULT_HORROR_INTENSITY
 var _enabled_phobias: Dictionary = {}
 var _tension: float = 0.0
 var _psych_event_cooldowns: Dictionary = {}
+var _expired_ids_scratch: Array[String] = []
 var _recent_event_ids: Array[String] = []
 var _last_psychological_event: Dictionary = {}
 
@@ -197,6 +198,7 @@ func reset_pacing_state() -> void:
 	for ev_type: String in ALL_EVENT_TYPES:
 		_type_cooldown_remaining[ev_type] = 0.0
 	_psych_event_cooldowns.clear()
+	_expired_ids_scratch.clear()
 	_recent_event_ids.clear()
 	_tension = 0.0
 	_last_psychological_event = {}
@@ -289,16 +291,17 @@ func step_psychological(delta: float, context: Dictionary) -> Dictionary:
 	if not _enabled or _profile == PROFILE_OFF or not events_enabled or modal_open or delta <= 0.0:
 		return {}
 
-	var expired_ids: Array[String] = []
-	for raw_id: Variant in _psych_event_cooldowns.keys():
-		var ev_id: String = str(raw_id)
-		var rem: float = float(_psych_event_cooldowns[ev_id]) - delta
-		if rem <= 0.0:
-			expired_ids.append(ev_id)
-		else:
-			_psych_event_cooldowns[ev_id] = rem
-	for exp_id: String in expired_ids:
-		_psych_event_cooldowns.erase(exp_id)
+	if not _psych_event_cooldowns.is_empty():
+		_expired_ids_scratch.clear()
+		for raw_id: Variant in _psych_event_cooldowns:
+			var ev_id: String = str(raw_id)
+			var rem: float = float(_psych_event_cooldowns[ev_id]) - delta
+			if rem <= 0.0:
+				_expired_ids_scratch.append(ev_id)
+			else:
+				_psych_event_cooldowns[ev_id] = rem
+		for exp_id: String in _expired_ids_scratch:
+			_psych_event_cooldowns.erase(exp_id)
 
 	_advance_tension(delta, context)
 

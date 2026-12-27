@@ -32,6 +32,13 @@ var _step_parity: int = 0
 var _step_fired_in_half: bool = false
 var _step_index: int = 0
 var _breath_phase: float = 0.0
+var _step_result: Dictionary = {
+	"camera_offset": Vector3.ZERO,
+	"camera_roll_rad": 0.0,
+	"hand_sway_offset": Vector3.ZERO,
+	"footstep_triggered": false,
+	"step_index": 0,
+}
 
 
 func set_enabled(value: bool) -> void:
@@ -61,6 +68,11 @@ func reset() -> void:
 	_step_fired_in_half = false
 	_step_index = 0
 	_breath_phase = 0.0
+	_step_result["camera_offset"] = Vector3.ZERO
+	_step_result["camera_roll_rad"] = 0.0
+	_step_result["hand_sway_offset"] = Vector3.ZERO
+	_step_result["footstep_triggered"] = false
+	_step_result["step_index"] = 0
 
 
 func step(
@@ -72,13 +84,12 @@ func step(
 	zoom_level: float = 0.0
 ) -> Dictionary:
 	if is_nan(delta) or is_inf(delta) or delta <= 0.0:
-		return {
-			"camera_offset": _camera_offset,
-			"camera_roll_rad": _camera_roll_rad,
-			"hand_sway_offset": _hand_sway_offset,
-			"footstep_triggered": false,
-			"step_index": _step_index,
-		}
+		_step_result["camera_offset"] = _camera_offset
+		_step_result["camera_roll_rad"] = _camera_roll_rad
+		_step_result["hand_sway_offset"] = _hand_sway_offset
+		_step_result["footstep_triggered"] = false
+		_step_result["step_index"] = _step_index
+		return _step_result
 
 	var safe_delta: float = delta
 	var safe_speed: float = 0.0
@@ -168,10 +179,9 @@ func step(
 		if _hand_sway_offset.length() < 0.00005:
 			_hand_sway_offset = Vector3.ZERO
 
-	return {
-		"camera_offset": _camera_offset,
-		"camera_roll_rad": _camera_roll_rad,
-		"hand_sway_offset": _hand_sway_offset,
-		"footstep_triggered": footstep_triggered,
-		"step_index": _step_index,
-	}
+	_step_result["camera_offset"] = _camera_offset
+	_step_result["camera_roll_rad"] = _camera_roll_rad
+	_step_result["hand_sway_offset"] = _hand_sway_offset
+	_step_result["footstep_triggered"] = footstep_triggered
+	_step_result["step_index"] = _step_index
+	return _step_result
