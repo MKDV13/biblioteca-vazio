@@ -145,6 +145,9 @@ func _initialize() -> void:
 	var lote29d_suite: TestLote29dProceduralAudioOverhaul = TestLote29dProceduralAudioOverhaul.new()
 	_run_suite("TestLote29dProceduralAudioOverhaul", lote29d_suite.get_tests())
 
+	var lote29e_suite: TestLote29eRemainingDspPolish = TestLote29eRemainingDspPolish.new()
+	_run_suite("TestLote29eRemainingDspPolish", lote29e_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

@@ -277,7 +277,7 @@ static func _ensure_catalog() -> void:
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.6, "magnitude": 0.32,
 	}))
 	_register(_make_event("nycto_outer_dark_creep", PHOBIA_NYCTOPHOBIA, 1, "environment", 60.0, 0.45, {"lamp_off": true}, {
-		"sfx_cue": "eerie_exhale", "overlay_effect": "vignette_pulse", "duration_sec": 2.2, "magnitude": 0.40,
+		"sfx_cue": "", "overlay_effect": "vignette_pulse", "duration_sec": 2.2, "magnitude": 0.40,
 	}))
 	_register(_make_event("nycto_lamp_stutter_crackle", PHOBIA_NYCTOPHOBIA, 2, "lamp", 75.0, 1.30, {"lamp_on": true}, {
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.4, "magnitude": 0.58, "legacy_type": "lamp_flicker",
@@ -303,7 +303,7 @@ static func _ensure_catalog() -> void:
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.5, "magnitude": 0.35, "legacy_type": "shelf_watcher",
 	}))
 	_register(_make_event("scopo_silent_neck_chill", PHOBIA_SCOPOPHOBIA, 1, "camera", 65.0, 0.90, {"min_idle_sec": 5.0}, {
-		"sfx_cue": "eerie_exhale", "overlay_effect": "", "duration_sec": 1.8, "magnitude": 0.34,
+		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.8, "magnitude": 0.34,
 	}))
 	_register(_make_event("scopo_gallery_silhouette", PHOBIA_SCOPOPHOBIA, 1, "taygeta", 80.0, 1.45, {"taygeta_active": true}, {
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 2.0, "magnitude": 0.38,
@@ -321,7 +321,7 @@ static func _ensure_catalog() -> void:
 		"sfx_cue": "", "overlay_effect": "tunnel_squeeze", "duration_sec": 2.8, "magnitude": 0.80, "legacy_type": "shelf_watcher",
 	}))
 	_register(_make_event("scopo_desk_shoulder_shadow", PHOBIA_SCOPOPHOBIA, 3, "desk", 140.0, 0.76, {"desk_book_open": true}, {
-		"sfx_cue": "eerie_exhale", "overlay_effect": "vignette_pulse", "duration_sec": 2.4, "magnitude": 0.78,
+		"sfx_cue": "", "overlay_effect": "vignette_pulse", "duration_sec": 2.4, "magnitude": 0.78,
 	}))
 	_register(_make_event("scopo_mirror_stare_freeze", PHOBIA_SCOPOPHOBIA, 3, "camera", 165.0, 0.68, {"has_shelves": true, "lamp_off": true}, {
 		"sfx_cue": "", "overlay_effect": "peripheral_tremor", "duration_sec": 2.9, "magnitude": 0.84,
@@ -419,7 +419,7 @@ static func _ensure_catalog() -> void:
 		"sfx_cue": "", "overlay_effect": "vignette_pulse", "duration_sec": 2.1, "magnitude": 0.36,
 	}))
 	_register(_make_event("claustro_fog_breath_in", PHOBIA_CLAUSTROPHOBIA, 1, "environment", 68.0, 0.45, {}, {
-		"sfx_cue": "eerie_exhale", "overlay_effect": "", "duration_sec": 2.4, "magnitude": 0.34,
+		"sfx_cue": "", "overlay_effect": "", "duration_sec": 2.4, "magnitude": 0.34,
 	}))
 	_register(_make_event("claustro_aisle_hush", PHOBIA_CLAUSTROPHOBIA, 1, "audio", 72.0, 0.88, {"has_shelves": true}, {
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.8, "magnitude": 0.32,
