@@ -126,7 +126,10 @@ const DESK_TOP_MIN_XZ: Vector2 = Vector2(-1.06, -0.49)
 const DESK_TOP_MAX_XZ: Vector2 = Vector2(1.06, 0.49)
 
 const ZOOM_SMOOTH_SPEED: float = 10.0
+const ZOOM_MAX_MAGNIFICATION: float = DeskTactileMath.DEFAULT_MAX_ZOOM_MAGNIFICATION
 const ZOOM_MIN_FOV_DEG: float = DeskTactileMath.DEFAULT_MIN_FOV_DEG
+const ZOOM_SAFE_MIN_FOV_DEG: float = DeskTactileMath.MIN_SAFE_ZOOM_FOV_DEG
+const ZOOM_EFFECTIVE_MIN_FOV_DEG: float = 13.0
 const ZOOM_SCROLL_STEP: float = DeskTactileMath.DEFAULT_SCROLL_STEP
 const ZOOM_HOLD_TARGET: float = DeskTactileMath.DEFAULT_HOLD_TARGET
 
@@ -1165,9 +1168,18 @@ func _get_base_fov_deg() -> float:
 
 func _apply_camera_zoom_fov() -> void:
 	var base_fov: float = _get_base_fov_deg()
-	var zoom_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, ZOOM_MIN_FOV_DEG)
+	var target_min_fov: float = DeskTactileMath.compute_target_min_fov_deg(
+		base_fov,
+		ZOOM_MAX_MAGNIFICATION,
+		ZOOM_SAFE_MIN_FOV_DEG
+	)
+	var zoom_fov: float = DeskTactileMath.compute_zoom_fov(base_fov, _current_zoom_level, target_min_fov)
 	if _camera != null:
-		_camera.fov = clampf(zoom_fov + _psych_camera_fov_offset + _apoc_read_fov_offset, 18.0, 90.0)
+		_camera.fov = clampf(
+			zoom_fov + _psych_camera_fov_offset + _apoc_read_fov_offset,
+			ZOOM_EFFECTIVE_MIN_FOV_DEG,
+			90.0
+		)
 	var mag: float = DeskTactileMath.compute_zoom_magnification(base_fov, zoom_fov)
 	if absf(mag - _last_hud_zoom_mag) > 0.02 or (mag <= 1.05 and _last_hud_zoom_mag > 1.05):
 		_last_hud_zoom_mag = mag
@@ -3010,7 +3022,7 @@ func _build_player_and_camera() -> void:
 	_camera = Camera3D.new()
 	_camera.name = "DeskCamera"
 	_camera.fov = 58.0
-	_camera.near = 0.05
+	_camera.near = 0.03
 	_camera.far = 90.0
 	_camera.current = true
 	_camera_pivot.add_child(_camera)

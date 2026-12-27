@@ -6,6 +6,8 @@ const AMBIENT_VOLUME_DB: float = -23.0
 const SFX_VOLUME_DB: float = -10.0
 const DISTANT_VOLUME_DB: float = -5.0
 const DEFAULT_MASTER_VOLUME: float = 0.85
+const MASTER_GAIN_BOOST_DB: float = 6.0
+const MAX_EFFECTIVE_VOLUME_DB: float = -1.0
 const SILENT_MASTER_VOLUME_DB: float = -80.0
 const RUSTLE_DURATION_SEC: float = 0.82
 const STEP_DURATION_SEC: float = 0.34
@@ -43,6 +45,7 @@ const PSYCHOLOGICAL_CUE_TYPES: Array[String] = [
 var _muted: bool = false
 var _master_volume: float = DEFAULT_MASTER_VOLUME
 var _is_headless: bool = false
+var _master_limiter: AudioEffectLimiter = null
 var _ambient_player: AudioStreamPlayer = null
 var _rain_player: AudioStreamPlayer = null
 var _distant_player: AudioStreamPlayer = null
@@ -133,10 +136,24 @@ func _ready() -> void:
 		_variation_rng.seed = 29041
 	else:
 		_variation_rng.randomize()
+		if AudioServer.get_bus_count() > 0:
+			var has_limiter: bool = false
+			var effect_count: int = AudioServer.get_bus_effect_count(0)
+			for eff_idx: int in range(effect_count):
+				if AudioServer.get_bus_effect(0, eff_idx) is AudioEffectLimiter:
+					has_limiter = true
+					break
+			if not has_limiter:
+				var limiter: AudioEffectLimiter = AudioEffectLimiter.new()
+				limiter.ceiling_db = -0.6
+				limiter.threshold_db = -2.0
+				limiter.soft_clip_db = 2.0
+				AudioServer.add_bus_effect(0, limiter)
+				_master_limiter = limiter
 
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientDronePlayer"
-	_ambient_player.volume_db = AMBIENT_VOLUME_DB + _get_master_volume_db()
+	_ambient_player.volume_db = _compute_effective_volume_db(AMBIENT_VOLUME_DB)
 	add_child(_ambient_player)
 
 	_rain_player = AudioStreamPlayer.new()
@@ -154,7 +171,7 @@ func _ready() -> void:
 	for idx: int in range(SFX_2D_POOL_SIZE):
 		var p2d: AudioStreamPlayer = AudioStreamPlayer.new()
 		p2d.name = "Sfx2DPool_%d" % idx
-		p2d.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
+		p2d.volume_db = _compute_effective_volume_db(SFX_VOLUME_DB)
 		add_child(p2d)
 		_sfx_2d_pool.append(p2d)
 		_sfx_2d_base_volumes.append(SFX_VOLUME_DB)
@@ -168,7 +185,7 @@ func _ready() -> void:
 		p3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 		p3d.unit_size = SFX_3D_UNIT_SIZE
 		p3d.max_distance = SFX_3D_MAX_DISTANCE
-		p3d.volume_db = SFX_VOLUME_DB + _get_master_volume_db()
+		p3d.volume_db = _compute_effective_volume_db(SFX_VOLUME_DB)
 		p3d.finished.connect(_on_sfx_3d_finished.bind(idx))
 		add_child(p3d)
 		_sfx_3d_pool.append(p3d)
@@ -222,6 +239,13 @@ func _process(delta: float) -> void:
 
 func _exit_tree() -> void:
 	_shutdown_prewarm()
+	if _master_limiter != null and AudioServer.get_bus_count() > 0:
+		var eff_idx: int = AudioServer.get_bus_effect_count(0) - 1
+		while eff_idx >= 0:
+			if AudioServer.get_bus_effect(0, eff_idx) == _master_limiter:
+				AudioServer.remove_bus_effect(0, eff_idx)
+			eff_idx -= 1
+	_master_limiter = null
 	if _ambient_player != null:
 		_ambient_player.stop()
 		_ambient_player.stream = null
@@ -312,27 +336,34 @@ func set_master_volume(value: float) -> void:
 	if is_nan(value) or is_inf(value):
 		return
 	_master_volume = clampf(value, 0.0, 1.0)
-	var master_db: float = _get_master_volume_db()
 	if _ambient_player != null:
 		_apply_ambient_player_state()
 	if _rain_player != null:
 		_apply_rain_player_state()
 	if _distant_player != null and _distant_player.stream != null:
-		_distant_player.volume_db = _distant_base_volume_db + master_db
+		_distant_player.volume_db = _compute_effective_volume_db(_distant_base_volume_db)
 	for idx: int in range(_sfx_2d_pool.size()):
 		var p2d: AudioStreamPlayer = _sfx_2d_pool[idx]
 		if is_instance_valid(p2d):
 			var base_db: float = _sfx_2d_base_volumes[idx] if idx < _sfx_2d_base_volumes.size() else SFX_VOLUME_DB
-			p2d.volume_db = base_db + master_db
+			p2d.volume_db = _compute_effective_volume_db(base_db)
 	for idx: int in range(_sfx_3d_pool.size()):
 		var p3d: AudioStreamPlayer3D = _sfx_3d_pool[idx]
 		if is_instance_valid(p3d):
 			var base_db: float = _sfx_3d_base_volumes[idx] if idx < _sfx_3d_base_volumes.size() else SFX_VOLUME_DB
-			p3d.volume_db = base_db + master_db
+			p3d.volume_db = _compute_effective_volume_db(base_db)
 
 
 func get_master_volume() -> float:
 	return _master_volume
+
+
+func get_effective_master_gain_db() -> float:
+	return _get_master_volume_db()
+
+
+func get_effective_channel_volume_db(base_db: float) -> float:
+	return _compute_effective_volume_db(base_db)
 
 
 func set_rain_intensity(intensity: float) -> void:
@@ -599,7 +630,7 @@ func play_distant_sound_cue(cue: Dictionary) -> void:
 	_distant_player.stream = null
 	_distant_player.stream = stream
 	_distant_base_volume_db = linear_to_db(volume_scale) + DISTANT_VOLUME_DB
-	_distant_player.volume_db = _distant_base_volume_db + _get_master_volume_db()
+	_distant_player.volume_db = _compute_effective_volume_db(_distant_base_volume_db)
 	_distant_player.play()
 
 
@@ -877,22 +908,22 @@ func _apply_ambient_player_state() -> void:
 	if _ambient_player == null:
 		return
 	var duck: float = clampf(_ambient_duck_factor, 0.0, 1.0)
-	if _muted or duck <= 0.001:
+	if _muted or duck <= 0.001 or _master_volume <= 0.001:
 		_ambient_player.volume_db = SILENT_MASTER_VOLUME_DB
 		return
-	_ambient_player.volume_db = AMBIENT_VOLUME_DB + linear_to_db(duck) + _get_master_volume_db()
+	_ambient_player.volume_db = _compute_effective_volume_db(AMBIENT_VOLUME_DB + linear_to_db(duck))
 
 
 func _apply_rain_player_state() -> void:
 	if _rain_player == null:
 		return
 	var active_intensity: float = clampf(_current_rain_intensity * _ambient_duck_factor, 0.0, 1.0)
-	if _muted or active_intensity <= 0.002:
+	if _muted or active_intensity <= 0.002 or _master_volume <= 0.001:
 		_rain_player.volume_db = SILENT_MASTER_VOLUME_DB
 		if _rain_player.playing and (_muted or _target_rain_intensity <= 0.002):
 			_rain_player.stop()
 		return
-	_rain_player.volume_db = RAIN_VOLUME_DB + linear_to_db(active_intensity) + _get_master_volume_db()
+	_rain_player.volume_db = _compute_effective_volume_db(RAIN_VOLUME_DB + linear_to_db(active_intensity))
 	if not _is_headless and _rain_player.stream != null and not _rain_player.playing:
 		_rain_player.play()
 
@@ -924,7 +955,14 @@ func _on_sfx_3d_finished(slot_idx: int) -> void:
 func _get_master_volume_db() -> float:
 	if _master_volume <= 0.001:
 		return SILENT_MASTER_VOLUME_DB
-	return linear_to_db(_master_volume)
+	return linear_to_db(_master_volume) + MASTER_GAIN_BOOST_DB
+
+
+func _compute_effective_volume_db(base_db: float) -> float:
+	if _master_volume <= 0.001:
+		return SILENT_MASTER_VOLUME_DB
+	var safe_base: float = base_db if (not is_nan(base_db) and not is_inf(base_db)) else SILENT_MASTER_VOLUME_DB
+	return clampf(safe_base + _get_master_volume_db(), SILENT_MASTER_VOLUME_DB, MAX_EFFECTIVE_VOLUME_DB)
 
 
 func _acquire_2d_slot() -> int:
@@ -979,7 +1017,7 @@ func _play_sfx(stream: AudioStreamWAV, volume_db: float, pitch_scale: float = 1.
 	player.stream = stream
 	player.pitch_scale = safe_pitch
 	_sfx_2d_base_volumes[slot] = volume_db
-	player.volume_db = volume_db + _get_master_volume_db()
+	player.volume_db = _compute_effective_volume_db(volume_db)
 	if not _is_headless:
 		player.play()
 
@@ -1013,7 +1051,7 @@ func _play_sfx_3d(
 	player.pitch_scale = safe_pitch
 	_sfx_3d_base_volumes[slot] = volume_db
 	_sfx_3d_transient[slot] = is_transient
-	player.volume_db = volume_db + _get_master_volume_db()
+	player.volume_db = _compute_effective_volume_db(volume_db)
 	if not _is_headless:
 		player.play()
 

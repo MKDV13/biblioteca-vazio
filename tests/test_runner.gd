@@ -166,6 +166,9 @@ func _initialize() -> void:
 	var lote31c_suite: TestLote31cContextHintAnchor = TestLote31cContextHintAnchor.new()
 	_run_suite("TestLote31cContextHintAnchor", lote31c_suite.get_tests())
 
+	var lote31d_suite: TestLote31dZoomAndMasterVolume = TestLote31dZoomAndMasterVolume.new()
+	_run_suite("TestLote31dZoomAndMasterVolume", lote31d_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

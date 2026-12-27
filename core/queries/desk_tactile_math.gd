@@ -3,9 +3,11 @@ extends RefCounted
 
 const MIN_ZOOM_LEVEL: float = 0.0
 const MAX_ZOOM_LEVEL: float = 1.0
-const DEFAULT_SCROLL_STEP: float = 0.16
+const DEFAULT_SCROLL_STEP: float = 0.14
 const DEFAULT_HOLD_TARGET: float = 0.78
-const DEFAULT_MIN_FOV_DEG: float = 24.0
+const DEFAULT_MAX_ZOOM_MAGNIFICATION: float = 4.5
+const DEFAULT_MIN_FOV_DEG: float = 15.2
+const MIN_SAFE_ZOOM_FOV_DEG: float = 14.0
 const MIN_SENSITIVITY_SCALE: float = 0.25
 const RAY_PLANE_EPSILON: float = 0.00001
 const DEFAULT_LECTERN_TILT_DEG: float = 26.0
@@ -34,6 +36,19 @@ static func resolve_target_zoom(
 		return safe_scroll
 	var safe_hold: float = clampf(_sanitize_float(hold_target, DEFAULT_HOLD_TARGET), MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL)
 	return maxf(safe_scroll, safe_hold)
+
+
+static func compute_target_min_fov_deg(
+	base_fov_deg: float,
+	max_magnification: float = DEFAULT_MAX_ZOOM_MAGNIFICATION,
+	min_safe_fov_deg: float = MIN_SAFE_ZOOM_FOV_DEG
+) -> float:
+	var safe_base: float = clampf(_sanitize_float(base_fov_deg, 58.0), 15.0, 120.0)
+	var safe_mag: float = maxf(_sanitize_float(max_magnification, DEFAULT_MAX_ZOOM_MAGNIFICATION), 1.0)
+	var safe_floor: float = minf(clampf(_sanitize_float(min_safe_fov_deg, MIN_SAFE_ZOOM_FOV_DEG), 10.0, 120.0), safe_base)
+	var half_tan: float = tan(deg_to_rad(safe_base * 0.5)) / safe_mag
+	var target_fov: float = rad_to_deg(2.0 * atan(half_tan))
+	return clampf(target_fov, safe_floor, safe_base)
 
 
 static func compute_zoom_fov(
