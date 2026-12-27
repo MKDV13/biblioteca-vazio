@@ -180,23 +180,24 @@ func test_desk_tactile_math_zoom_ray_plane_and_keepout() -> bool:
 		printerr("  resolve_target_zoom com hold=false deveria retornar scroll 0.32.")
 		ok = false
 
-	# FOV, magnificação e escala de sensibilidade
+	# FOV, magnificação exponencial e escala de sensibilidade por tangente
 	var fov_rest: float = DeskTactileMath.compute_zoom_fov(60.0, 0.0, 24.0)
 	var fov_full: float = DeskTactileMath.compute_zoom_fov(60.0, 1.0, 24.0)
 	var fov_mid: float = DeskTactileMath.compute_zoom_fov(60.0, 0.5, 24.0)
-	if not is_equal_approx(fov_rest, 60.0) or not is_equal_approx(fov_full, 24.0) or not is_equal_approx(fov_mid, 42.0):
-		printerr("  compute_zoom_fov divergente: rest=%.2f mid=%.2f full=%.2f" % [fov_rest, fov_mid, fov_full])
+	var mag_rest: float = DeskTactileMath.compute_zoom_magnification(60.0, fov_rest)
+	var mag_mid: float = DeskTactileMath.compute_zoom_magnification(60.0, fov_mid)
+	var mag_full: float = DeskTactileMath.compute_zoom_magnification(60.0, fov_full)
+	if not is_equal_approx(fov_rest, 60.0) or not is_equal_approx(fov_full, 24.0) or absf(mag_mid - sqrt(mag_full)) > 0.02:
+		printerr("  compute_zoom_fov exponencial divergente: rest=%.2f mid=%.2f (mag=%.3f vs sqrt=%.3f) full=%.2f" % [fov_rest, fov_mid, mag_mid, sqrt(mag_full), fov_full])
 		ok = false
-	var mag_rest: float = DeskTactileMath.compute_zoom_magnification(60.0, 60.0)
-	var mag_full: float = DeskTactileMath.compute_zoom_magnification(60.0, 24.0)
 	if not is_equal_approx(mag_rest, 1.0) or mag_full < 2.5 or mag_full > 3.0:
 		printerr("  compute_zoom_magnification inesperado: rest=%.2f full=%.2f" % [mag_rest, mag_full])
 		ok = false
 	if not is_equal_approx(DeskTactileMath.compute_zoom_sensitivity_scale(60.0, 60.0), 1.0):
 		printerr("  sensibilidade em 1.0x deveria ser 1.0.")
 		ok = false
-	if not is_equal_approx(DeskTactileMath.compute_zoom_sensitivity_scale(60.0, 5.0), 0.25):
-		printerr("  sensibilidade deveria clampar em 0.25.")
+	if not is_equal_approx(DeskTactileMath.compute_zoom_sensitivity_scale(60.0, 5.0), DeskTactileMath.MIN_SENSITIVITY_SCALE):
+		printerr("  sensibilidade deveria clampar em %.2f." % DeskTactileMath.MIN_SENSITIVITY_SCALE)
 		ok = false
 
 	# Interseção raio-plano horizontal

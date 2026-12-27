@@ -38,6 +38,10 @@ const COLOR_WHISPER: Color = Color(0.90, 0.84, 0.74, 0.78)
 const COLOR_RETICLE_GLITCH: Color = Color(0.92, 0.34, 0.24, 0.88)
 const TOAST_HOLD_SEC: float = 3.2
 const TOAST_FADE_SEC: float = 0.45
+const RETICLE_HOVER_RING_SCALE: float = 1.18
+const RETICLE_CLICK_PULSE_SCALE: float = 1.32
+const RETICLE_HOVER_SMOOTH_SPEED: float = 18.0
+const RETICLE_PULSE_DECAY_SPEED: float = 16.0
 
 var _ui_built: bool = false
 var _gameplay_root: Control = null
@@ -61,6 +65,9 @@ var _page_flicker_active: bool = false
 var _page_flicker_elapsed: float = 0.0
 var _page_flicker_duration: float = 0.65
 var _page_flicker_original_text: String = ""
+var _reticle_hover_active: bool = false
+var _reticle_hover_blend: float = 0.0
+var _reticle_click_pulse: float = 0.0
 
 var _interaction_hint_banner: PanelContainer = null
 var _interaction_hint_label: Label = null
@@ -133,10 +140,16 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	step_psychological_glitches(delta)
+	_step_reticle_feedback(delta)
+
+
+func _is_reticle_animating() -> bool:
+	var target_hover: float = 1.0 if (_mouse_captured and _reticle_hover_active) else 0.0
+	return absf(_reticle_hover_blend - target_hover) > 0.002 or _reticle_click_pulse > 0.002
 
 
 func _sync_psych_process_state() -> void:
-	set_process(_whisper_active or _reticle_glitch_active or _page_flicker_active)
+	set_process(_whisper_active or _reticle_glitch_active or _page_flicker_active or _is_reticle_animating())
 
 
 func _ensure_ui_built() -> void:
@@ -255,6 +268,9 @@ func set_gameplay_hud_visible(visible_flag: bool) -> void:
 	if _gameplay_root != null:
 		_gameplay_root.visible = visible_flag
 	if not visible_flag:
+		_reticle_hover_blend = 0.0
+		_reticle_click_pulse = 0.0
+		_apply_reticle_tactile_scale()
 		clear_psychological_glitches()
 
 
@@ -356,6 +372,11 @@ func set_walk_mode_captured(captured: bool) -> void:
 	_mouse_captured = captured
 	if _crosshair_container != null:
 		_crosshair_container.visible = captured
+	if not captured:
+		_reticle_hover_blend = 0.0
+		_reticle_click_pulse = 0.0
+		_apply_reticle_tactile_scale()
+	_sync_psych_process_state()
 	_refresh_key_guide()
 	_refresh_hint_layout()
 
@@ -533,11 +554,13 @@ func set_interaction_hint(text: String) -> void:
 	_ensure_ui_built()
 	_interaction_hint_text = text.strip_edges()
 	var has_hint: bool = not _interaction_hint_text.is_empty()
+	_reticle_hover_active = has_hint
 	if _interaction_hint_banner != null and _interaction_hint_label != null:
 		_interaction_hint_label.text = _interaction_hint_text
 		_interaction_hint_banner.visible = has_hint
 	if _crosshair_ring != null:
 		_crosshair_ring.visible = has_hint
+	_sync_psych_process_state()
 	_refresh_hint_layout()
 
 
@@ -681,6 +704,7 @@ func _build_ui() -> void:
 	_crosshair_container.offset_right = 8.0
 	_crosshair_container.offset_top = -8.0
 	_crosshair_container.offset_bottom = 8.0
+	_crosshair_container.pivot_offset = Vector2(8.0, 8.0)
 	_gameplay_root.add_child(_crosshair_container)
 
 	_crosshair_ring = Panel.new()
@@ -695,6 +719,7 @@ func _build_ui() -> void:
 	_crosshair_ring.offset_right = 7.0
 	_crosshair_ring.offset_top = -7.0
 	_crosshair_ring.offset_bottom = 7.0
+	_crosshair_ring.pivot_offset = Vector2(7.0, 7.0)
 	var ring_style: StyleBoxFlat = StyleBoxFlat.new()
 	ring_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
 	ring_style.border_color = COLOR_CROSSHAIR_RING
@@ -715,6 +740,7 @@ func _build_ui() -> void:
 	_crosshair_dot.offset_right = 2.0
 	_crosshair_dot.offset_top = -2.0
 	_crosshair_dot.offset_bottom = 2.0
+	_crosshair_dot.pivot_offset = Vector2(2.0, 2.0)
 	var dot_style: StyleBoxFlat = StyleBoxFlat.new()
 	dot_style.bg_color = COLOR_CROSSHAIR_DOT
 	dot_style.set_corner_radius_all(2)
@@ -1285,9 +1311,53 @@ func clear_psychological_glitches() -> void:
 		_subliminal_whisper_label.text = ""
 	_reticle_glitch_active = false
 	_reticle_glitch_elapsed = 0.0
+	_reticle_hover_blend = 0.0
+	_reticle_click_pulse = 0.0
+	_apply_reticle_tactile_scale()
 	_restore_reticle_visuals()
 	_restore_page_label_visuals()
 	set_process(false)
+
+
+func pulse_reticle_interact() -> void:
+	_ensure_ui_built()
+	if not _gameplay_hud_visible or not _mouse_captured:
+		return
+	_reticle_click_pulse = 1.0
+	_apply_reticle_tactile_scale()
+	_sync_psych_process_state()
+
+
+func get_reticle_scale() -> Vector2:
+	if _crosshair_container != null:
+		return _crosshair_container.scale
+	return Vector2.ONE
+
+
+func _step_reticle_feedback(delta: float) -> void:
+	var safe_delta: float = maxf(delta, 0.0)
+	var target_hover: float = 1.0 if (_mouse_captured and _reticle_hover_active) else 0.0
+	if absf(_reticle_hover_blend - target_hover) > 0.002:
+		var hover_alpha: float = DeskTactileMath.compute_exp_damp_alpha(RETICLE_HOVER_SMOOTH_SPEED, safe_delta)
+		_reticle_hover_blend = lerpf(_reticle_hover_blend, target_hover, hover_alpha)
+		if absf(_reticle_hover_blend - target_hover) <= 0.002:
+			_reticle_hover_blend = target_hover
+	if _reticle_click_pulse > 0.002:
+		var pulse_alpha: float = DeskTactileMath.compute_exp_damp_alpha(RETICLE_PULSE_DECAY_SPEED, safe_delta)
+		_reticle_click_pulse = lerpf(_reticle_click_pulse, 0.0, pulse_alpha)
+		if _reticle_click_pulse <= 0.002:
+			_reticle_click_pulse = 0.0
+	_apply_reticle_tactile_scale()
+	_sync_psych_process_state()
+
+
+func _apply_reticle_tactile_scale() -> void:
+	if _crosshair_container == null:
+		return
+	var hover_scale: float = lerpf(1.0, RETICLE_HOVER_RING_SCALE, _reticle_hover_blend)
+	var pulse_scale: float = lerpf(1.0, RETICLE_CLICK_PULSE_SCALE, _reticle_click_pulse)
+	var final_scale: float = maxf(hover_scale, pulse_scale)
+	_crosshair_container.scale = Vector2(final_scale, final_scale)
 
 
 func _restore_reticle_visuals() -> void:

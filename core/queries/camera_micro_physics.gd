@@ -20,6 +20,7 @@ const BOB_AMP_Z: float = 0.004
 const CAM_DAMP_SPEED: float = 11.0
 const ROLL_DAMP_SPEED: float = 10.0
 const HAND_DAMP_SPEED: float = 9.0
+const ZOOM_ATTENUATION_AT_MAX: float = 0.18
 
 var _enabled: bool = true
 var _intensity: float = DEFAULT_INTENSITY
@@ -67,7 +68,8 @@ func step(
 	planar_speed: float,
 	max_speed: float,
 	grounded: bool = true,
-	yaw_delta: float = 0.0
+	yaw_delta: float = 0.0,
+	zoom_level: float = 0.0
 ) -> Dictionary:
 	if is_nan(delta) or is_inf(delta) or delta <= 0.0:
 		return {
@@ -122,15 +124,21 @@ func step(
 	var target_roll: float = 0.0
 	var target_hand_sway: Vector3 = Vector3.ZERO
 
+	var safe_zoom: float = 0.0
+	if not is_nan(zoom_level) and not is_inf(zoom_level):
+		safe_zoom = clampf(zoom_level, 0.0, 1.0)
+	var zoom_attenuation: float = lerpf(1.0, ZOOM_ATTENUATION_AT_MAX, safe_zoom)
+	var cam_intensity: float = _intensity * zoom_attenuation
+
 	if _enabled and _intensity > 0.0:
 		_breath_phase = fposmod(_breath_phase + safe_delta * TAU * BREATH_FREQ_HZ, TAU)
 		target_cam_offset = Vector3(
-			(cos(stride_phase) * BOB_AMP_X * walk_weight + sin(_breath_phase * 0.5) * BREATH_AMP_X) * _intensity,
-			(cos(2.0 * stride_phase) * 0.5 * BOB_AMP_Y * walk_weight + sin(_breath_phase) * BREATH_AMP_Y) * _intensity,
-			(-absf(sin(stride_phase)) * BOB_AMP_Z * walk_weight) * _intensity
+			(cos(stride_phase) * BOB_AMP_X * walk_weight + sin(_breath_phase * 0.5) * BREATH_AMP_X) * cam_intensity,
+			(cos(2.0 * stride_phase) * 0.5 * BOB_AMP_Y * walk_weight + sin(_breath_phase) * BREATH_AMP_Y) * cam_intensity,
+			(-absf(sin(stride_phase)) * BOB_AMP_Z * walk_weight) * cam_intensity
 		)
 		target_roll = clampf(
-			(-yaw_vel * 0.0022 - cos(stride_phase) * 0.0035 * walk_weight) * _intensity,
+			(-yaw_vel * 0.0022 - cos(stride_phase) * 0.0035 * walk_weight) * cam_intensity,
 			-MAX_CAMERA_ROLL_RAD,
 			MAX_CAMERA_ROLL_RAD
 		)

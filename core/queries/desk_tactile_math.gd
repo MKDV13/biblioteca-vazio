@@ -8,7 +8,7 @@ const DEFAULT_HOLD_TARGET: float = 0.78
 const DEFAULT_MAX_ZOOM_MAGNIFICATION: float = 4.5
 const DEFAULT_MIN_FOV_DEG: float = 15.2
 const MIN_SAFE_ZOOM_FOV_DEG: float = 14.0
-const MIN_SENSITIVITY_SCALE: float = 0.25
+const MIN_SENSITIVITY_SCALE: float = 0.16
 const RAY_PLANE_EPSILON: float = 0.00001
 const DEFAULT_LECTERN_TILT_DEG: float = 26.0
 const LECTERN_REST_XZ: Vector2 = Vector2(0.04, -0.34)
@@ -51,6 +51,14 @@ static func compute_target_min_fov_deg(
 	return clampf(target_fov, safe_floor, safe_base)
 
 
+static func compute_exp_damp_alpha(speed: float, delta: float) -> float:
+	var safe_speed: float = maxf(_sanitize_float(speed, 0.0), 0.0)
+	var safe_delta: float = maxf(_sanitize_float(delta, 0.0), 0.0)
+	if safe_speed <= 0.0 or safe_delta <= 0.0:
+		return 0.0
+	return clampf(1.0 - exp(-safe_speed * safe_delta), 0.0, 1.0)
+
+
 static func compute_zoom_fov(
 	base_fov_deg: float,
 	zoom_level: float,
@@ -59,7 +67,18 @@ static func compute_zoom_fov(
 	var safe_base: float = clampf(_sanitize_float(base_fov_deg, 58.0), 15.0, 120.0)
 	var eff_min: float = minf(clampf(_sanitize_float(min_fov_deg, DEFAULT_MIN_FOV_DEG), 10.0, 120.0), safe_base)
 	var safe_zoom: float = clampf(_sanitize_float(zoom_level, 0.0), MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL)
-	return lerpf(safe_base, eff_min, safe_zoom)
+	if safe_zoom <= 0.0 or eff_min >= safe_base - 0.0001:
+		return safe_base
+	if safe_zoom >= 1.0:
+		return eff_min
+	var base_tan: float = tan(deg_to_rad(safe_base * 0.5))
+	var min_tan: float = tan(deg_to_rad(eff_min * 0.5))
+	if absf(min_tan) <= RAY_PLANE_EPSILON:
+		return eff_min
+	var max_mag: float = maxf(base_tan / min_tan, 1.0)
+	var mag_z: float = pow(max_mag, safe_zoom)
+	var fov_z: float = rad_to_deg(2.0 * atan(base_tan / mag_z))
+	return clampf(fov_z, eff_min, safe_base)
 
 
 static func compute_zoom_magnification(
@@ -83,9 +102,15 @@ static func compute_zoom_sensitivity_scale(
 ) -> float:
 	if is_nan(base_fov_deg) or is_inf(base_fov_deg) or base_fov_deg <= 0.001:
 		return 1.0
-	if is_nan(current_fov_deg) or is_inf(current_fov_deg):
+	if is_nan(current_fov_deg) or is_inf(current_fov_deg) or current_fov_deg <= 0.001:
 		return 1.0
-	return clampf(current_fov_deg / base_fov_deg, MIN_SENSITIVITY_SCALE, 1.0)
+	var safe_base: float = clampf(base_fov_deg, 15.0, 120.0)
+	var safe_cur: float = clampf(current_fov_deg, 1.0, 120.0)
+	var base_tan: float = tan(deg_to_rad(safe_base * 0.5))
+	if absf(base_tan) <= RAY_PLANE_EPSILON:
+		return 1.0
+	var cur_tan: float = tan(deg_to_rad(safe_cur * 0.5))
+	return clampf(cur_tan / base_tan, MIN_SENSITIVITY_SCALE, 1.0)
 
 
 static func intersect_ray_horizontal_plane(

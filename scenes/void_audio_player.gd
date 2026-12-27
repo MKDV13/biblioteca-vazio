@@ -67,6 +67,8 @@ var _page_turn_streams: Dictionary = {}
 var _lamp_switch_streams: Dictionary = {}
 var _lamp_power_cut_streams: Dictionary = {}
 var _lectern_slide_streams: Dictionary = {}
+var _book_pickup_stream: AudioStreamWAV = null
+var _book_cover_open_stream: AudioStreamWAV = null
 var _psych_sfx_cache: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
@@ -278,6 +280,8 @@ func _exit_tree() -> void:
 	_lamp_switch_streams.clear()
 	_lamp_power_cut_streams.clear()
 	_lectern_slide_streams.clear()
+	_book_pickup_stream = null
+	_book_cover_open_stream = null
 	_psych_sfx_cache.clear()
 	_click_stream = null
 	_retreat_stream = null
@@ -471,6 +475,26 @@ func play_lamp_switch_3d(world_pos: Vector3, turning_on: bool = true) -> void:
 
 func play_lectern_slide_3d(world_pos: Vector3, pulling_forward: bool = true) -> void:
 	_play_sfx_3d(get_lectern_slide_stream(pulling_forward), world_pos, SFX_VOLUME_DB - 3.0)
+
+
+func play_book_pickup_3d(world_pos: Vector3) -> void:
+	_play_sfx_3d(
+		get_book_pickup_stream(),
+		world_pos,
+		SFX_VOLUME_DB - 3.5,
+		false,
+		_next_pitch_variation(0.95, 1.05)
+	)
+
+
+func play_book_cover_open_3d(world_pos: Vector3) -> void:
+	_play_sfx_3d(
+		get_book_cover_open_stream(),
+		world_pos,
+		SFX_VOLUME_DB - 3.0,
+		false,
+		_next_pitch_variation(0.96, 1.04)
+	)
 
 
 static func get_psychological_cue_types() -> Array[String]:
@@ -725,6 +749,18 @@ func get_lectern_slide_stream(pulling_forward: bool = true) -> AudioStreamWAV:
 	return _lectern_slide_streams[key] as AudioStreamWAV
 
 
+func get_book_pickup_stream() -> AudioStreamWAV:
+	if _book_pickup_stream == null:
+		_book_pickup_stream = _finalize_oneshot_wav(_synthesize_book_pickup_pcm())
+	return _book_pickup_stream
+
+
+func get_book_cover_open_stream() -> AudioStreamWAV:
+	if _book_cover_open_stream == null:
+		_book_cover_open_stream = _finalize_oneshot_wav(_synthesize_book_cover_open_pcm())
+	return _book_cover_open_stream
+
+
 func _start_prewarm_task() -> void:
 	if _prewarm_ready or _prewarm_task_id >= 0:
 		return
@@ -791,6 +827,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "lamp_cut_soft", "kind": "lamp_power_cut", "heavy": false},
 		{"key": "lectern_slide_in", "kind": "lectern_slide", "pulling_forward": true},
 		{"key": "lectern_slide_out", "kind": "lectern_slide", "pulling_forward": false},
+		{"key": "book_pickup", "kind": "book_pickup"},
+		{"key": "book_cover_open", "kind": "book_cover_open"},
 	]
 
 	for entry: Dictionary in jobs:
@@ -825,6 +863,10 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 			pcm = _synthesize_lamp_power_cut_pcm(bool(entry["heavy"]))
 		elif kind == "lectern_slide":
 			pcm = _synthesize_lectern_slide_pcm(bool(entry["pulling_forward"]))
+		elif kind == "book_pickup":
+			pcm = _synthesize_book_pickup_pcm()
+		elif kind == "book_cover_open":
+			pcm = _synthesize_book_cover_open_pcm()
 		buffers[key] = pcm
 
 	if _is_prewarm_cancelled(job):
@@ -890,6 +932,10 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 		_lectern_slide_streams["in"] = _finalize_oneshot_wav(buffers["lectern_slide_in"] as PackedByteArray)
 	if not _lectern_slide_streams.has("out") and buffers.has("lectern_slide_out"):
 		_lectern_slide_streams["out"] = _finalize_oneshot_wav(buffers["lectern_slide_out"] as PackedByteArray)
+	if _book_pickup_stream == null and buffers.has("book_pickup"):
+		_book_pickup_stream = _finalize_oneshot_wav(buffers["book_pickup"] as PackedByteArray)
+	if _book_cover_open_stream == null and buffers.has("book_cover_open"):
+		_book_cover_open_stream = _finalize_oneshot_wav(buffers["book_cover_open"] as PackedByteArray)
 
 	if _ambient_player != null and _ambient_player.stream == null and _ambient_stream != null:
 		_ambient_player.stream = _ambient_stream
@@ -2537,6 +2583,173 @@ static func _synthesize_lectern_slide_pcm(pulling_forward: bool) -> PackedByteAr
 
 	_apply_two_pole_lowpass(samples, 1650.0, MIX_RATE)
 	return _finalize_safe_psych_pcm(samples, 0.55, 0.006)
+
+
+static func _synthesize_book_pickup_pcm() -> PackedByteArray:
+	var duration_sec: float = 0.19
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7621
+
+	var alpha_p0: float = compute_one_pole_alpha(160.0, MIX_RATE)
+	var alpha_p1: float = compute_one_pole_alpha(720.0, MIX_RATE)
+	var alpha_p2: float = compute_one_pole_alpha(1750.0, MIX_RATE)
+	var p0: float = 0.0
+	var p1: float = 0.0
+	var p2: float = 0.0
+
+	var bp_body: PackedFloat32Array = _compute_biquad_bp_coeffs(170.0, 2.4, MIX_RATE)
+	var bd_x1: float = 0.0
+	var bd_x2: float = 0.0
+	var bd_y1: float = 0.0
+	var bd_y2: float = 0.0
+
+	var bp_cloth: PackedFloat32Array = _compute_biquad_bp_coeffs(340.0, 1.8, MIX_RATE)
+	var cl_x1: float = 0.0
+	var cl_x2: float = 0.0
+	var cl_y1: float = 0.0
+	var cl_y2: float = 0.0
+
+	var bp_brush: PackedFloat32Array = _compute_biquad_bp_coeffs(820.0, 1.4, MIX_RATE)
+	var br_x1: float = 0.0
+	var br_x2: float = 0.0
+	var br_y1: float = 0.0
+	var br_y2: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) * inv_rate
+		var progress: float = t / duration_sec
+		var white: float = rng.randf_range(-1.0, 1.0)
+		p0 = lerpf(p0, white, alpha_p0)
+		p1 = lerpf(p1, white, alpha_p1)
+		p2 = lerpf(p2, white, alpha_p2)
+		var tilted: float = p0 * 0.58 + p1 * 0.62 + p2 * 0.42
+
+		var body_env: float = smoothstep(0.0, 0.005, t) * exp(-t / 0.022)
+		var slide_env: float = exp(-pow((t - 0.075) / 0.048, 2.0)) * smoothstep(0.0, 0.14, progress) * (1.0 - smoothstep(0.84, 1.0, progress))
+
+		var body_in: float = tilted * body_env
+		var bd_y: float = bp_body[0] * body_in + bp_body[2] * bd_x2 - bp_body[3] * bd_y1 - bp_body[4] * bd_y2
+		bd_x2 = bd_x1
+		bd_x1 = body_in
+		bd_y2 = bd_y1
+		bd_y1 = bd_y
+
+		var slide_in: float = tilted * slide_env
+		var cl_y: float = bp_cloth[0] * slide_in + bp_cloth[2] * cl_x2 - bp_cloth[3] * cl_y1 - bp_cloth[4] * cl_y2
+		cl_x2 = cl_x1
+		cl_x1 = slide_in
+		cl_y2 = cl_y1
+		cl_y1 = cl_y
+
+		var br_y: float = bp_brush[0] * slide_in + bp_brush[2] * br_x2 - bp_brush[3] * br_y1 - bp_brush[4] * br_y2
+		br_x2 = br_x1
+		br_x1 = slide_in
+		br_y2 = br_y1
+		br_y1 = br_y
+
+		var out_s: float = bd_y * 1.15 + cl_y * 0.85 + br_y * 0.48
+		if is_nan(out_s) or is_inf(out_s):
+			out_s = 0.0
+		samples[idx] = out_s
+
+	_apply_two_pole_lowpass(samples, 1750.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.50, 0.008)
+
+
+static func _synthesize_book_cover_open_pcm() -> PackedByteArray:
+	var duration_sec: float = 0.26
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 7687
+
+	var alpha_p0: float = compute_one_pole_alpha(150.0, MIX_RATE)
+	var alpha_p1: float = compute_one_pole_alpha(760.0, MIX_RATE)
+	var alpha_p2: float = compute_one_pole_alpha(1850.0, MIX_RATE)
+	var p0: float = 0.0
+	var p1: float = 0.0
+	var p2: float = 0.0
+
+	var bp_hinge_lo: PackedFloat32Array = _compute_biquad_bp_coeffs(260.0, 2.6, MIX_RATE)
+	var hl_x1: float = 0.0
+	var hl_x2: float = 0.0
+	var hl_y1: float = 0.0
+	var hl_y2: float = 0.0
+
+	var bp_hinge_hi: PackedFloat32Array = _compute_biquad_bp_coeffs(620.0, 1.8, MIX_RATE)
+	var hh_x1: float = 0.0
+	var hh_x2: float = 0.0
+	var hh_y1: float = 0.0
+	var hh_y2: float = 0.0
+
+	var bp_pages: PackedFloat32Array = _compute_biquad_bp_coeffs(980.0, 1.1, MIX_RATE)
+	var pg_x1: float = 0.0
+	var pg_x2: float = 0.0
+	var pg_y1: float = 0.0
+	var pg_y2: float = 0.0
+
+	var bp_settle: PackedFloat32Array = _compute_biquad_bp_coeffs(145.0, 2.0, MIX_RATE)
+	var st_x1: float = 0.0
+	var st_x2: float = 0.0
+	var st_y1: float = 0.0
+	var st_y2: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) * inv_rate
+		var progress: float = t / duration_sec
+		var white: float = rng.randf_range(-1.0, 1.0)
+		p0 = lerpf(p0, white, alpha_p0)
+		p1 = lerpf(p1, white, alpha_p1)
+		p2 = lerpf(p2, white, alpha_p2)
+		var tilted: float = p0 * 0.56 + p1 * 0.64 + p2 * 0.44
+
+		var edge_fade: float = smoothstep(0.0, 0.08, progress) * (1.0 - smoothstep(0.88, 1.0, progress))
+		var hinge_env: float = exp(-pow((t - 0.070) / 0.044, 2.0)) * edge_fade
+		var pages_env: float = exp(-pow((t - 0.160) / 0.052, 2.0)) * edge_fade
+		var settle_env: float = exp(-pow((t - 0.205) / 0.028, 2.0)) * edge_fade
+
+		var hinge_in: float = tilted * hinge_env
+		var hl_y: float = bp_hinge_lo[0] * hinge_in + bp_hinge_lo[2] * hl_x2 - bp_hinge_lo[3] * hl_y1 - bp_hinge_lo[4] * hl_y2
+		hl_x2 = hl_x1
+		hl_x1 = hinge_in
+		hl_y2 = hl_y1
+		hl_y1 = hl_y
+
+		var hh_y: float = bp_hinge_hi[0] * hinge_in + bp_hinge_hi[2] * hh_x2 - bp_hinge_hi[3] * hh_y1 - bp_hinge_hi[4] * hh_y2
+		hh_x2 = hh_x1
+		hh_x1 = hinge_in
+		hh_y2 = hh_y1
+		hh_y1 = hh_y
+
+		var pages_in: float = tilted * pages_env
+		var pg_y: float = bp_pages[0] * pages_in + bp_pages[2] * pg_x2 - bp_pages[3] * pg_y1 - bp_pages[4] * pg_y2
+		pg_x2 = pg_x1
+		pg_x1 = pages_in
+		pg_y2 = pg_y1
+		pg_y1 = pg_y
+
+		var settle_in: float = tilted * settle_env
+		var st_y: float = bp_settle[0] * settle_in + bp_settle[2] * st_x2 - bp_settle[3] * st_y1 - bp_settle[4] * st_y2
+		st_x2 = st_x1
+		st_x1 = settle_in
+		st_y2 = st_y1
+		st_y1 = st_y
+
+		var out_s: float = hl_y * 1.05 + hh_y * 0.56 + pg_y * 0.72 + st_y * 0.90
+		if is_nan(out_s) or is_inf(out_s):
+			out_s = 0.0
+		samples[idx] = out_s
+
+	_apply_two_pole_lowpass(samples, 1850.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.52, 0.010)
 
 
 static func _synthesize_postit_foley_pcm(action: String) -> PackedByteArray:

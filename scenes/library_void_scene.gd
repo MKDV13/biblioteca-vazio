@@ -382,6 +382,9 @@ var _player_body: CharacterBody3D = null
 var _camera_pivot: Node3D = null
 var _camera: Camera3D = null
 var _mouse_captured: bool = false
+var _preferred_aim_locked: bool = false
+var _window_focused: bool = true
+var _preparing_modal: bool = false
 var _is_looking: bool = false
 var _walk_latched: bool = false
 var _left_pressing: bool = false
@@ -393,7 +396,8 @@ var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _prev_camera_yaw: float = 0.0
 var _last_planar_speed: float = 0.0
 var _camera_micro_physics: CameraMicroPhysics = CameraMicroPhysics.new()
-const DESK_PREVIEW_HIDE_ZOOM_THRESHOLD: float = 0.15
+const DESK_PREVIEW_HIDE_ZOOM_THRESHOLD: float = 0.18
+const DESK_PREVIEW_SHOW_ZOOM_THRESHOLD: float = 0.10
 
 var _scroll_zoom_level: float = 0.0
 var _hold_zoom_key_active: bool = false
@@ -759,7 +763,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_mark_input_handled()
 				return
 			if key_event.keycode == KEY_TAB:
-				_set_mouse_captured(not _mouse_captured)
+				_set_mouse_captured(not _preferred_aim_locked)
 				_mark_input_handled()
 				return
 			if key_event.keycode == KEY_R:
@@ -873,7 +877,7 @@ func _process(delta: float) -> void:
 	_update_postit_pad_hold_drag(delta)
 
 	if _camera_pivot != null:
-		var weight: float = clampf(delta * CAMERA_SMOOTH_SPEED, 0.0, 1.0)
+		var weight: float = DeskTactileMath.compute_exp_damp_alpha(CAMERA_SMOOTH_SPEED, delta)
 		_current_yaw = lerpf(_current_yaw, _target_yaw, weight)
 		_current_pitch = lerpf(_current_pitch, _target_pitch, weight)
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
@@ -886,7 +890,12 @@ func _process(delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_window_focused = false
 		_reset_walk_state()
+		_sync_mouse_capture()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_window_focused = true
+		_sync_mouse_capture()
 	elif what == NOTIFICATION_PREDELETE:
 		if _async_import_worker != null:
 			_async_import_worker.wait_and_cleanup()
@@ -1199,18 +1208,17 @@ func _update_optical_zoom(delta: float) -> void:
 		ZOOM_HOLD_TARGET
 	)
 	if not is_equal_approx(_current_zoom_level, target_zoom):
-		var weight: float = clampf(maxf(delta, 0.0) * ZOOM_SMOOTH_SPEED, 0.0, 1.0)
+		var weight: float = DeskTactileMath.compute_exp_damp_alpha(ZOOM_SMOOTH_SPEED, delta)
 		_current_zoom_level = lerpf(_current_zoom_level, target_zoom, weight)
 		if absf(_current_zoom_level - target_zoom) < 0.001:
 			_current_zoom_level = target_zoom
 	_apply_camera_zoom_fov()
 	if _book_anim_state.is_open_on_desk() and _active_apocryphal_book_id.is_empty() and not _is_modal_open():
-		if _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
-			if not _desk_preview_hidden_by_zoom:
-				_desk_preview_hidden_by_zoom = true
-				if _preview_panel != null:
-					_preview_panel.hide_preview(true)
-		elif _desk_preview_hidden_by_zoom:
+		if not _desk_preview_hidden_by_zoom and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
+			_desk_preview_hidden_by_zoom = true
+			if _preview_panel != null:
+				_preview_panel.hide_preview(true)
+		elif _desk_preview_hidden_by_zoom and _current_zoom_level < DESK_PREVIEW_SHOW_ZOOM_THRESHOLD:
 			_desk_preview_hidden_by_zoom = false
 			_show_desk_book_preview(_refresh_desk_postits(false))
 
@@ -1241,7 +1249,8 @@ func _update_camera_micro_physics(delta: float) -> void:
 		effective_speed,
 		WALK_SPEED,
 		true,
-		0.0 if modal_open else yaw_delta
+		0.0 if modal_open else yaw_delta,
+		_current_zoom_level
 	)
 	if _camera != null:
 		_camera.position = mp.get("camera_offset", Vector3.ZERO) as Vector3
@@ -2328,6 +2337,7 @@ func _sync_modal_ui_state() -> void:
 	if _hud != null:
 		_hud.set_gameplay_hud_visible(not modal_open)
 	_sync_atmosphere_overlay_intensity()
+	_sync_mouse_capture()
 
 
 func _close_topmost_modal() -> bool:
@@ -2362,6 +2372,8 @@ func _close_topmost_modal() -> bool:
 
 
 func _prepare_for_modal(target_modal: Control = null) -> void:
+	var prev_preparing: bool = _preparing_modal
+	_preparing_modal = (target_modal != null)
 	if _reader_panel != null and _reader_panel != target_modal and _reader_panel.visible:
 		_reader_panel.close_reader()
 	if _import_panel != null and _import_panel != target_modal and _import_panel.visible:
@@ -2381,7 +2393,7 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	var is_admin_target: bool = (_admin_panel != null and target_modal == _admin_panel)
 	if not is_admin_target:
 		_clear_active_watcher()
-	_set_mouse_captured(false)
+	_sync_mouse_capture(target_modal != null)
 	_is_looking = false
 	_left_pressing = false
 	_hold_zoom_key_active = false
@@ -2395,6 +2407,7 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	if _hud != null and target_modal != null:
 		_hud.set_gameplay_hud_visible(false)
 	_sync_atmosphere_overlay_intensity()
+	_preparing_modal = prev_preparing
 
 
 func _get_viewport_center() -> Vector2:
@@ -2404,21 +2417,46 @@ func _get_viewport_center() -> Vector2:
 	return viewport.get_visible_rect().size * 0.5
 
 
+func is_preferred_aim_locked() -> bool:
+	return _preferred_aim_locked
+
+
+func is_mouse_captured() -> bool:
+	return _mouse_captured
+
+
+func is_window_focused() -> bool:
+	return _window_focused
+
+
+func _sync_mouse_capture(force_suspend: bool = false) -> void:
+	var effective_captured: bool = (
+		_preferred_aim_locked
+		and (not force_suspend)
+		and (not _preparing_modal)
+		and (not _is_modal_open())
+		and _window_focused
+	)
+	var changed: bool = effective_captured != _mouse_captured
+	_mouse_captured = effective_captured
+	if changed:
+		_is_looking = false
+		_left_pressing = false
+		_hold_zoom_key_active = false
+		_hold_zoom_rmb_active = false
+		_cancel_postit_pad_drag(true)
+		if not effective_captured:
+			_clear_hover_highlight()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if effective_captured else Input.MOUSE_MODE_VISIBLE
+	if _hud != null:
+		_hud.set_walk_mode_captured(effective_captured)
+
+
 func _set_mouse_captured(captured: bool) -> void:
-	_reset_walk_state()
 	if captured and _is_modal_open():
 		return
-	_mouse_captured = captured
-	_is_looking = false
-	_left_pressing = false
-	_hold_zoom_key_active = false
-	_hold_zoom_rmb_active = false
-	_cancel_postit_pad_drag(true)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
-	if _hud != null:
-		_hud.set_walk_mode_captured(captured)
-	if not captured:
-		_clear_hover_highlight()
+	_preferred_aim_locked = captured
+	_sync_mouse_capture()
 
 
 func _return_to_desk() -> void:
@@ -2449,8 +2487,6 @@ func _return_to_desk() -> void:
 	_current_pitch = CAMERA_INITIAL_PITCH_RAD
 	if _camera_pivot != null:
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
-	if _mouse_captured:
-		_set_mouse_captured(false)
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	if _hud != null:
@@ -3281,6 +3317,7 @@ func _close_pause_menu() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 
 
 func _on_pause_menu_resume_requested() -> void:
@@ -3508,6 +3545,7 @@ func _on_admin_panel_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 
 
 func _on_admin_trigger_event_requested(event_id: String) -> void:
@@ -4111,7 +4149,7 @@ func _on_desk_favorite_toggle_requested() -> void:
 
 
 func _on_walk_mode_toggle_requested() -> void:
-	_set_mouse_captured(not _mouse_captured)
+	_set_mouse_captured(not _preferred_aim_locked)
 
 
 func _on_events_toggle_requested() -> void:
@@ -4826,12 +4864,14 @@ func _on_import_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 
 
 func _on_generic_modal_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 
 
 func _on_import_cancel_requested() -> void:
@@ -5302,23 +5342,30 @@ func _on_manager_remove_source_requested(source_id: String) -> void:
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
+	var handled: bool = _try_primary_interact(screen_pos)
+	if handled and _hud != null and _mouse_captured:
+		_hud.pulse_reticle_interact()
+
+
+func _try_primary_interact(screen_pos: Vector2) -> bool:
 	if _in_menger_noclip:
 		if _is_player_targeting_menger_beacon(screen_pos):
 			exit_menger_noclip()
-		return
+			return true
+		return false
 
 	if _book_anim_state.is_animating():
-		return
+		return false
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING:
 		var pad_color: String = _pick_postit_pad_at(screen_pos)
 		if not pad_color.is_empty():
 			_activate_postit_pad(pad_color)
-			return
+			return true
 
 	if _pick_lamp_at(screen_pos):
 		toggle_lamp(true)
-		return
+		return true
 
 	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
 		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
@@ -5328,16 +5375,16 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			var zone: String = str(open_hit.get("zone", ""))
 			if zone == "postit_tab":
 				_jump_desk_book_to_page(int(open_hit.get("page_index", -1)))
-				return
+				return true
 			if zone == "left_page":
 				_on_desk_page_turn_requested(-1)
-				return
+				return true
 			if zone == "right_page":
 				_on_desk_page_turn_requested(1)
-				return
+				return true
 			if zone == "center":
 				_open_current_book_in_reader_2d()
-				return
+				return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty() and _camera != null:
 		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
@@ -5347,27 +5394,27 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			var rec_source_id: String = str(rec_hit.get("source_id", ""))
 			if not rec_source_id.is_empty():
 				_open_source_on_desk(rec_source_id, -1, false)
-				return
+				return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
 		collect_active_apocryphal_drop()
-		return
+		return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
 		toggle_desk_3d_page_mode()
-		return
+		return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
 		toggle_lectern()
-		return
+		return true
 
 	if _pick_desk_at(screen_pos):
 		if _book_anim_state.state == BookAnimationState.State.CARRYING:
 			_begin_deposit_carried_book()
-			return
+			return true
 		if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
 			_open_current_book_in_reader_2d()
-			return
+			return true
 
 	var book_hit: Dictionary = _pick_book_at(screen_pos)
 	if not book_hit.is_empty():
@@ -5376,7 +5423,7 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			var book_shelf_idx: int = _active_shelves.find(book_shelf)
 			if book_shelf_idx >= 0:
 				summon_shelf_to_front(book_shelf_idx, true)
-			return
+			return true
 		var book_index: int = int(book_hit["item_index"])
 		var group: ShelfBookGroup = book_hit["group"] as ShelfBookGroup
 		if group != null and ApocryphaCatalog.is_apocryphal_source_id(group.source_id):
@@ -5385,9 +5432,9 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 				book_shelf,
 				book_index
 			)
-			return
+			return true
 		_pickup_book(book_shelf, book_index, group)
-		return
+		return true
 
 	var clicked_shelf: ShelfBlock = _pick_shelf_at(screen_pos)
 	if clicked_shelf != null:
@@ -5395,7 +5442,7 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 			var clicked_idx: int = _active_shelves.find(clicked_shelf)
 			if clicked_idx >= 0:
 				summon_shelf_to_front(clicked_idx, true)
-			return
+			return true
 		if clicked_shelf.projection != null and clicked_shelf.projection.query_kind == "apocrypha":
 			var first_group: ShelfBookGroup = clicked_shelf.get_book_group(0)
 			if first_group != null and ApocryphaCatalog.is_apocryphal_source_id(first_group.source_id):
@@ -5404,8 +5451,11 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 					clicked_shelf,
 					0
 				)
-			return
+			return true
 		_open_shelf_in_reader(clicked_shelf, 0)
+		return true
+
+	return false
 
 
 func _pickup_book(
@@ -5461,7 +5511,7 @@ func _pickup_book(
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _audio_player != null:
-		_audio_player.play_ui_click()
+		_audio_player.play_book_pickup_3d(start_global.origin)
 
 	if _desk_book_rig != null and _hand_book_mesh_node != null:
 		_desk_book_rig.play_pickup_arc(
@@ -5628,9 +5678,12 @@ func _on_desk_cover_opened() -> void:
 	if not _book_anim_state.finish_opening():
 		return
 	if _audio_player != null:
-		_audio_player.play_ui_click()
-	if _mouse_captured:
-		_set_mouse_captured(false)
+		var open_pos: Vector3 = (
+			_desk_book_rig.global_position
+			if (_desk_book_rig != null and _desk_book_rig.is_inside_tree())
+			else DESK_BOOK_FLAT_POS
+		)
+		_audio_player.play_book_cover_open_3d(open_pos)
 	if _carried_projection != null and not _carried_projection.items.is_empty():
 		var idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
 		var item: ShelfItem = _carried_projection.items[idx]
@@ -5666,8 +5719,10 @@ func _resolve_next_spread_target_index(current_idx: int, total_pages: int, delta
 func _should_hide_desk_book_preview() -> bool:
 	if not _active_apocryphal_book_id.is_empty():
 		return true
-	if _book_anim_state.is_open_on_desk() and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
-		return true
+	if _book_anim_state.is_open_on_desk():
+		if _desk_preview_hidden_by_zoom:
+			return _current_zoom_level >= DESK_PREVIEW_SHOW_ZOOM_THRESHOLD
+		return _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD
 	return false
 
 
@@ -5821,7 +5876,11 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			_desk_preview_hidden_by_zoom = (
 				_active_apocryphal_book_id.is_empty()
 				and not _is_modal_open()
-				and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD
+				and (
+					_current_zoom_level >= DESK_PREVIEW_SHOW_ZOOM_THRESHOLD
+					if _desk_preview_hidden_by_zoom
+					else _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD
+				)
 			)
 			_preview_panel.hide_preview(true)
 		else:
@@ -5869,7 +5928,7 @@ func _open_current_book_in_reader_2d() -> void:
 		_audio_player.play_ui_click()
 
 	_clear_active_watcher()
-	_set_mouse_captured(false)
+	_sync_mouse_capture(true)
 	_is_looking = false
 	_left_pressing = false
 	_hold_zoom_key_active = false
@@ -5888,6 +5947,7 @@ func _open_current_book_in_reader_2d() -> void:
 	)
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 	_refresh_desk_book_live_pages()
 
 
@@ -5970,7 +6030,7 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 	if _book_anim_state.has_active_book():
 		_cancel_book_interaction(true)
 	_clear_active_watcher()
-	_set_mouse_captured(false)
+	_sync_mouse_capture(true)
 	_is_looking = false
 	_left_pressing = false
 	_hold_zoom_key_active = false
@@ -5989,6 +6049,7 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 			_record_reading_open(open_item.source_id, clamped_idx, projection.items.size(), open_item.locator)
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 
 
 func _on_reader_closed() -> void:
@@ -5997,6 +6058,7 @@ func _on_reader_closed() -> void:
 	_is_looking = false
 	_left_pressing = false
 	_sync_modal_ui_state()
+	_sync_mouse_capture()
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
 		_close_desk_book_animated()
 	else:
@@ -8458,7 +8520,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 	if _menger_rig == null:
 		return false
 
-	_pre_menger_walking = _mouse_captured
+	_pre_menger_walking = _preferred_aim_locked
 	_pre_menger_lamp_on = _lamp_on
 
 	_clear_active_watcher()
@@ -8527,6 +8589,8 @@ func exit_menger_noclip() -> bool:
 	_apply_effective_lamp_lighting()
 
 	_return_to_desk()
+	_preferred_aim_locked = _pre_menger_walking
+	_sync_mouse_capture()
 
 	if _atmosphere_overlay != null:
 		_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.50, 0.60)

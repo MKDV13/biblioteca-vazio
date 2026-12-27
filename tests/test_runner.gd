@@ -169,6 +169,9 @@ func _initialize() -> void:
 	var lote31d_suite: TestLote31dZoomAndMasterVolume = TestLote31dZoomAndMasterVolume.new()
 	_run_suite("TestLote31dZoomAndMasterVolume", lote31d_suite.get_tests())
 
+	var lote32a_suite: TestLote32aInputCaptureAndTactile = TestLote32aInputCaptureAndTactile.new()
+	_run_suite("TestLote32aInputCaptureAndTactile", lote32a_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed
