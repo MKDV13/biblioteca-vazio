@@ -91,6 +91,11 @@ const LAMP_STEM_HEIGHT: float = 0.442
 const LAMP_SHADE_HEIGHT: float = 0.15
 const LAMP_SHADE_BOTTOM_RADIUS: float = 0.19
 const LAMP_SWITCH_DURATION_SEC: float = 0.12
+const LAMP_LEAN_MAX_PITCH_RAD: float = deg_to_rad(3.2)
+const LAMP_LEAN_MAX_ROLL_RAD: float = deg_to_rad(2.2)
+const RECENT_BOOK_POS_XZ: Vector2 = Vector2(-0.70, -0.02)
+const RECENT_BOOK_MAX_VISIBLE_VOLUMES: int = 2
+const RECENT_BOOK_STACK_GAP_Y: float = 0.001
 const PAGE_LAMP_BOUNCE_FLAT: float = 0.18
 const PAGE_LAMP_BOUNCE_LECTERN: float = 0.42
 
@@ -324,12 +329,27 @@ var _desk_mode_switch_lever_pivot: Node3D = null
 var _desk_mode_switch_lever_mesh: MeshInstance3D = null
 var _desk_mode_switch_tween: Tween = null
 var _recent_books_stack: DeskRecentBooksStack = null
+var _recent_books_craft_root: Node3D = null
+var _recent_books_craft_shadow: MeshInstance3D = null
+var _recent_books_craft_entries: Array[Dictionary] = []
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_bounce_material: ShaderMaterial = null
 var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
+var _lamp_root: Node3D = null
+var _lamp_lean_pivot: Node3D = null
+var _lamp_brass_node: MeshInstance3D = null
+var _lamp_shade_outer_node: MeshInstance3D = null
+var _lamp_shade_outer_material: StandardMaterial3D = null
+var _lamp_shade_outer_base_emission_energy: float = 0.22
+var _lamp_shade_inner_node: MeshInstance3D = null
+var _lamp_shade_inner_material: StandardMaterial3D = null
+var _lamp_shade_inner_base_albedo: Color = Color.WHITE
+var _lamp_shade_inner_base_emission_energy: float = 1.05
+var _lamp_lean_current_rot: Vector3 = Vector3.ZERO
+var _lamp_lean_target_rot: Vector3 = Vector3.ZERO
 var _lamp_inner_glow_node: MeshInstance3D = null
 var _lamp_inner_glow_material: StandardMaterial3D = null
 var _lamp_inner_glow_base_albedo: Color = Color.WHITE
@@ -650,6 +670,7 @@ func _exit_tree() -> void:
 		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
 			_user_settings.save_to_path(_settings_path)
 			_user_settings_dirty = false
+	_clear_recent_books_craft()
 	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 		_recent_books_stack.clear_stack()
 	_shutdown_live_page_workers()
@@ -1056,6 +1077,18 @@ func _apply_effective_lamp_lighting() -> void:
 		_desk_bounce_material.set_shader_parameter("lamp_flicker", eff)
 	if _dust_material != null:
 		_dust_material.set_shader_parameter("flicker_multiplier", eff)
+	if _lamp_shade_outer_material != null:
+		_lamp_shade_outer_material.emission_energy_multiplier = _lamp_shade_outer_base_emission_energy * eff
+	if _lamp_shade_inner_material != null:
+		var shade_lit_t: float = clampf(eff, 0.0, 1.0)
+		var dim_scale: float = lerpf(0.22, 1.0, shade_lit_t)
+		_lamp_shade_inner_material.albedo_color = Color(
+			_lamp_shade_inner_base_albedo.r * dim_scale,
+			_lamp_shade_inner_base_albedo.g * dim_scale,
+			_lamp_shade_inner_base_albedo.b * dim_scale,
+			_lamp_shade_inner_base_albedo.a
+		)
+		_lamp_shade_inner_material.emission_energy_multiplier = _lamp_shade_inner_base_emission_energy * eff
 	if _lamp_inner_glow_node != null:
 		_lamp_inner_glow_node.visible = lit
 	if _lamp_inner_glow_material != null:
@@ -1375,6 +1408,14 @@ func _start_psych_lamp_override(mode: String, duration_sec: float, magnitude: fl
 		_psych_lamp_override_factor = 0.02
 	elif mode == "lean_dim":
 		_psych_lamp_override_factor = clampf(1.0 - _psych_lamp_magnitude * 0.45, 0.42, 1.0)
+		_lamp_lean_target_rot = Vector3(
+			LAMP_LEAN_MAX_PITCH_RAD * _psych_lamp_magnitude,
+			0.0,
+			LAMP_LEAN_MAX_ROLL_RAD * _psych_lamp_magnitude
+		)
+		_lamp_lean_current_rot = _lamp_lean_target_rot * 0.35
+		if _lamp_lean_pivot != null and is_instance_valid(_lamp_lean_pivot):
+			_lamp_lean_pivot.rotation = _lamp_lean_current_rot
 	else:
 		_psych_lamp_override_factor = clampf(1.0 - _psych_lamp_magnitude * 0.28, 0.55, 1.0)
 	_apply_effective_lamp_lighting()
@@ -1429,6 +1470,10 @@ func _reset_psychological_transients() -> void:
 	_psych_lamp_elapsed = 0.0
 	_psych_lamp_duration = 0.0
 	_psych_lamp_magnitude = 0.0
+	_lamp_lean_target_rot = Vector3.ZERO
+	_lamp_lean_current_rot = Vector3.ZERO
+	if _lamp_lean_pivot != null and is_instance_valid(_lamp_lean_pivot):
+		_lamp_lean_pivot.rotation = Vector3.ZERO
 	_psych_taygeta_dim_factor = 1.0
 	_psych_taygeta_dim_target = 1.0
 	_psych_taygeta_dim_remaining = 0.0
@@ -1524,12 +1569,22 @@ func _step_psychological_transients(delta: float) -> void:
 		elif _psych_lamp_mode == "lean_dim":
 			var p_lean: float = clampf(_psych_lamp_elapsed / maxf(_psych_lamp_duration, 0.05), 0.0, 1.0)
 			_psych_lamp_override_factor = lerpf(1.0 - _psych_lamp_magnitude * 0.45, 1.0, p_lean)
+			var lean_wave: float = sin(p_lean * PI)
+			_lamp_lean_current_rot = _lamp_lean_target_rot * lean_wave
+			if _lamp_lean_pivot != null and is_instance_valid(_lamp_lean_pivot):
+				_lamp_lean_pivot.rotation = _lamp_lean_current_rot
 			needs_lamp_refresh = true
 		else:
 			var p_br: float = clampf(_psych_lamp_elapsed / maxf(_psych_lamp_duration, 0.05), 0.0, 1.0)
 			var wave: float = sin(p_br * PI)
 			_psych_lamp_override_factor = clampf(1.0 - wave * _psych_lamp_magnitude * 0.30, 0.50, 1.0)
 			needs_lamp_refresh = true
+
+	if _psych_lamp_mode != "lean_dim" and (not _lamp_lean_current_rot.is_zero_approx() or not _lamp_lean_target_rot.is_zero_approx()):
+		_lamp_lean_target_rot = Vector3.ZERO
+		_lamp_lean_current_rot = _lamp_lean_current_rot.move_toward(Vector3.ZERO, safe_delta * deg_to_rad(8.0))
+		if _lamp_lean_pivot != null and is_instance_valid(_lamp_lean_pivot):
+			_lamp_lean_pivot.rotation = _lamp_lean_current_rot
 
 	# 2. Dimming transitório das galerias de Taygeta
 	if _psych_taygeta_dim_remaining > 0.0:
@@ -2542,8 +2597,28 @@ func _build_desk_and_warm_light() -> void:
 	_recent_books_stack = DeskRecentBooksStack.new()
 	_recent_books_stack.name = "DeskRecentBooksStack"
 	_recent_books_stack.set_material_factory(_material_factory)
-	_recent_books_stack.position = Vector3(-0.66, DESK_SURFACE_Y, -0.04)
+	_recent_books_stack.position = Vector3(RECENT_BOOK_POS_XZ.x, DESK_SURFACE_Y, RECENT_BOOK_POS_XZ.y)
+	_recent_books_stack.visible = false
 	desk_root.add_child(_recent_books_stack)
+
+	_recent_books_craft_root = Node3D.new()
+	_recent_books_craft_root.name = "DeskRecentBooksCraftRoot"
+	_recent_books_craft_root.position = Vector3(RECENT_BOOK_POS_XZ.x, DESK_SURFACE_Y, RECENT_BOOK_POS_XZ.y)
+	desk_root.add_child(_recent_books_craft_root)
+
+	_recent_books_craft_shadow = MeshInstance3D.new()
+	_recent_books_craft_shadow.name = "RecentBooksCraftContactShadow"
+	var rec_shadow_plane: PlaneMesh = PlaneMesh.new()
+	rec_shadow_plane.size = Vector2(0.29, 0.36)
+	_recent_books_craft_shadow.mesh = rec_shadow_plane
+	_recent_books_craft_shadow.material_override = _material_factory.get_contact_shadow_sdf_material(
+		"rounded_rect",
+		0.50
+	)
+	_recent_books_craft_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_recent_books_craft_shadow.position = Vector3(0.0, 0.0012, 0.0)
+	_recent_books_craft_shadow.visible = false
+	_recent_books_craft_root.add_child(_recent_books_craft_shadow)
 
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
 
@@ -2636,24 +2711,60 @@ func _build_desk_and_warm_light() -> void:
 	)
 	desk_root.add_child(_desk_mode_switch_root)
 
-	var lamp_metal_node: MeshInstance3D = MeshInstance3D.new()
-	lamp_metal_node.name = "LampMetalMesh"
-	lamp_metal_node.mesh = ProceduralMeshBakery.build_lamp_metal_mesh(
-		0.14,
+	var lamp_parts: Dictionary = ProceduralMeshBakery.build_desk_lamp_parts(
+		0.135,
 		lamp_base_height,
 		lamp_stem_height,
 		lamp_shade_height,
 		lamp_shade_bottom_radius,
-		0.08,
-		16
+		0.082,
+		18
 	)
-	lamp_metal_node.material_override = lamp_metal_mat
-	lamp_metal_node.position = Vector3(lamp_x, DESK_SURFACE_Y, lamp_z)
-	desk_root.add_child(lamp_metal_node)
+	var crafted_shade_bottom_y: float = float(lamp_parts.get("shade_bottom_y", lamp_shade_bottom_y))
+	var crafted_bulb_y: float = float(lamp_parts.get("bulb_y", crafted_shade_bottom_y + lamp_shade_height * 0.42))
+
+	_lamp_root = Node3D.new()
+	_lamp_root.name = "DeskLampRoot"
+	_lamp_root.position = Vector3(lamp_x, DESK_SURFACE_Y, lamp_z)
+	desk_root.add_child(_lamp_root)
+
+	_lamp_lean_pivot = Node3D.new()
+	_lamp_lean_pivot.name = "LampLeanPivot"
+	_lamp_lean_pivot.position = Vector3.ZERO
+	_lamp_root.add_child(_lamp_lean_pivot)
+
+	var lamp_brass_mat: StandardMaterial3D = _material_factory.get_lamp_brass_material(MATERIAL_TEX_SIZE)
+	_lamp_brass_node = MeshInstance3D.new()
+	_lamp_brass_node.name = "LampBrassMesh"
+	_lamp_brass_node.mesh = lamp_parts.get("brass_mesh", null) as ArrayMesh
+	_lamp_brass_node.material_override = lamp_brass_mat
+	_lamp_lean_pivot.add_child(_lamp_brass_node)
+
+	_lamp_shade_outer_node = MeshInstance3D.new()
+	_lamp_shade_outer_node.name = "LampShadeOuterMesh"
+	_lamp_shade_outer_node.mesh = lamp_parts.get("shade_outer_mesh", null) as ArrayMesh
+	_lamp_shade_outer_material = (
+		_material_factory.get_lamp_shade_outer_material(MATERIAL_TEX_SIZE).duplicate() as StandardMaterial3D
+	)
+	_lamp_shade_outer_base_emission_energy = _lamp_shade_outer_material.emission_energy_multiplier
+	_lamp_shade_outer_node.material_override = _lamp_shade_outer_material
+	_lamp_lean_pivot.add_child(_lamp_shade_outer_node)
+
+	_lamp_shade_inner_node = MeshInstance3D.new()
+	_lamp_shade_inner_node.name = "LampShadeInnerMesh"
+	_lamp_shade_inner_node.mesh = lamp_parts.get("shade_inner_mesh", null) as ArrayMesh
+	_lamp_shade_inner_material = (
+		_material_factory.get_lamp_shade_inner_material(MATERIAL_TEX_SIZE).duplicate() as StandardMaterial3D
+	)
+	_lamp_shade_inner_base_albedo = _lamp_shade_inner_material.albedo_color
+	_lamp_shade_inner_base_emission_energy = _lamp_shade_inner_material.emission_energy_multiplier
+	_lamp_shade_inner_node.material_override = _lamp_shade_inner_material
+	_lamp_shade_inner_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_lamp_lean_pivot.add_child(_lamp_shade_inner_node)
 
 	_lamp_inner_glow_node = MeshInstance3D.new()
 	_lamp_inner_glow_node.name = "LampInnerGlow"
-	_lamp_inner_glow_node.mesh = ProceduralMeshBakery.build_lamp_inner_glow_mesh()
+	_lamp_inner_glow_node.mesh = ProceduralMeshBakery.build_lamp_inner_glow_mesh(0.064, 0.158, 0.132, 24)
 	_lamp_inner_glow_material = (
 		_material_factory.get_lamp_inner_glow_material().duplicate() as StandardMaterial3D
 	)
@@ -2661,12 +2772,8 @@ func _build_desk_and_warm_light() -> void:
 	_lamp_inner_glow_base_emission_energy = _lamp_inner_glow_material.emission_energy_multiplier
 	_lamp_inner_glow_node.material_override = _lamp_inner_glow_material
 	_lamp_inner_glow_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_lamp_inner_glow_node.position = Vector3(
-		lamp_x,
-		DESK_SURFACE_Y + lamp_shade_bottom_y,
-		lamp_z
-	)
-	desk_root.add_child(_lamp_inner_glow_node)
+	_lamp_inner_glow_node.position = Vector3(0.0, crafted_shade_bottom_y, 0.0)
+	_lamp_lean_pivot.add_child(_lamp_inner_glow_node)
 
 	_lamp_light_cone_node = MeshInstance3D.new()
 	_lamp_light_cone_node.name = "LampLightCone"
@@ -2676,17 +2783,13 @@ func _build_desk_and_warm_light() -> void:
 	)
 	_lamp_light_cone_node.material_override = _lamp_light_cone_material
 	_lamp_light_cone_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_lamp_light_cone_node.position = Vector3(
-		lamp_x,
-		DESK_SURFACE_Y + lamp_shade_bottom_y,
-		lamp_z
-	)
-	desk_root.add_child(_lamp_light_cone_node)
+	_lamp_light_cone_node.position = Vector3(0.0, crafted_shade_bottom_y, 0.0)
+	_lamp_lean_pivot.add_child(_lamp_light_cone_node)
 
 	_add_contact_shadow(
-		desk_root,
+		_lamp_root,
 		"LampBaseContactShadow",
-		Vector3(lamp_x, DESK_SURFACE_Y + 0.0015, lamp_z),
+		Vector3(0.0, 0.0015, 0.0),
 		Vector2(0.36, 0.36),
 		"radial",
 		0.62
@@ -2695,8 +2798,8 @@ func _build_desk_and_warm_light() -> void:
 	var bulb_node: MeshInstance3D = MeshInstance3D.new()
 	bulb_node.name = "LampBulbVisual"
 	var bulb_mesh: SphereMesh = SphereMesh.new()
-	bulb_mesh.radius = 0.052
-	bulb_mesh.height = 0.104
+	bulb_mesh.radius = 0.032
+	bulb_mesh.height = 0.064
 	bulb_mesh.radial_segments = 12
 	bulb_mesh.rings = 8
 	bulb_node.mesh = bulb_mesh
@@ -2708,8 +2811,8 @@ func _build_desk_and_warm_light() -> void:
 	_bulb_base_emission = _bulb_material.emission
 	_bulb_base_emission_energy = _bulb_material.emission_energy_multiplier
 	bulb_node.material_override = _bulb_material
-	bulb_node.position = Vector3(lamp_x - 0.04, DESK_SURFACE_Y + 0.52, lamp_z)
-	desk_root.add_child(bulb_node)
+	bulb_node.position = Vector3(0.0, crafted_bulb_y, 0.0)
+	_lamp_lean_pivot.add_child(bulb_node)
 
 	# Única luz dinâmica ativa na cena
 	_desk_light = OmniLight3D.new()
@@ -3752,9 +3855,11 @@ func _refresh_shelf_badges_for_source(source_id: String) -> void:
 
 func _refresh_recent_books_stack() -> void:
 	if _recent_books_stack == null or not is_instance_valid(_recent_books_stack):
+		_clear_recent_books_craft()
 		return
 	if _snapshot == null or _reading_state == null:
 		_recent_books_stack.clear_stack()
+		_clear_recent_books_craft()
 		return
 	var exclude_id: String = ""
 	if _book_anim_state.has_active_book():
@@ -3776,6 +3881,185 @@ func _refresh_recent_books_stack() -> void:
 			"dominant_color": src.dominant_color,
 		})
 	_recent_books_stack.configure_recent_books(entries)
+	_rebuild_recent_books_craft(entries)
+
+
+func _clear_recent_books_craft() -> void:
+	for entry: Dictionary in _recent_books_craft_entries:
+		var node_var: Variant = entry.get("node", null)
+		if node_var is MeshInstance3D and is_instance_valid(node_var):
+			var mi: MeshInstance3D = node_var as MeshInstance3D
+			if mi.mesh != null:
+				for s_idx: int in range(mi.mesh.get_surface_count()):
+					mi.set_surface_override_material(s_idx, null)
+			mi.material_override = null
+			var parent_ref: Node = mi.get_parent()
+			if parent_ref != null:
+				parent_ref.remove_child(mi)
+			mi.free()
+	_recent_books_craft_entries.clear()
+	if _recent_books_craft_shadow != null and is_instance_valid(_recent_books_craft_shadow):
+		_recent_books_craft_shadow.visible = false
+
+
+func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
+	_clear_recent_books_craft()
+	if _recent_books_craft_root == null or not is_instance_valid(_recent_books_craft_root):
+		return
+	if entries.is_empty():
+		return
+
+	# Ordena do volume inferior (base maior) para o superior (menor com rotação sutil de ~6° relativo)
+	var ordered: Array[Dictionary] = []
+	if entries.size() >= RECENT_BOOK_MAX_VISIBLE_VOLUMES:
+		ordered.append(entries[1])
+		ordered.append(entries[0])
+	else:
+		ordered.append(entries[0])
+
+	var edges_mat: StandardMaterial3D = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
+	var ribbon_mat: StandardMaterial3D = _material_factory.get_bookmark_ribbon_material(64)
+	var y_cursor: float = 0.0
+
+	for idx: int in range(ordered.size()):
+		var entry: Dictionary = ordered[idx]
+		var source_id: String = str(entry.get("source_id", "")).strip_edges()
+		var title: String = str(entry.get("title", source_id)).strip_edges()
+		var book_key: String = str(entry.get("book_key", source_id)).strip_edges()
+		if book_key.is_empty():
+			book_key = "recent_craft_%d" % idx
+		var page_count: int = maxi(int(entry.get("page_count", 1)), 1)
+		var dom_hex: String = str(entry.get("dominant_color", "")).strip_edges()
+
+		var is_top_volume: bool = (idx == 1)
+		var vol_w: float = 0.182 if is_top_volume else 0.206
+		var vol_l: float = 0.244 if is_top_volume else 0.276
+		var t_factor: float = ShelfBookGroup.compute_thickness_factor(page_count)
+		var vol_t: float = (
+			clampf(0.028 * t_factor, 0.024, 0.036)
+			if is_top_volume
+			else clampf(0.034 * t_factor, 0.028, 0.042)
+		)
+		var yaw_deg: float = 2.0 if is_top_volume else -4.0
+		var offset_xz: Vector2 = Vector2(0.004, -0.004) if is_top_volume else Vector2.ZERO
+		var with_ribbon: bool = (idx == 0)
+
+		var book_mesh: ArrayMesh = ProceduralMeshBakery.build_recent_desk_book_mesh(
+			vol_w,
+			vol_l,
+			vol_t,
+			3,
+			with_ribbon,
+			811 + idx * 37
+		)
+		var book_node: MeshInstance3D = MeshInstance3D.new()
+		book_node.name = "RecentBookCraft_%02d" % idx
+		book_node.mesh = book_mesh
+		var vol_basis: Basis = Basis(Vector3.UP, deg_to_rad(yaw_deg))
+		book_node.transform = Transform3D(vol_basis, Vector3(offset_xz.x, y_cursor, offset_xz.y))
+		book_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		var cover_mat: StandardMaterial3D = _material_factory.get_recent_book_cover_material(
+			book_key,
+			dom_hex,
+			MATERIAL_TEX_SIZE
+		)
+		if book_mesh.get_surface_count() > 0:
+			book_node.set_surface_override_material(0, cover_mat)
+		if book_mesh.get_surface_count() > 1:
+			book_node.set_surface_override_material(1, edges_mat)
+		if book_mesh.get_surface_count() > 2:
+			book_node.set_surface_override_material(2, ribbon_mat)
+		_recent_books_craft_root.add_child(book_node)
+
+		var half_extents: Vector3 = Vector3(vol_w * 0.5, vol_t * 0.5, vol_l * 0.5)
+		var center_local: Vector3 = Vector3(offset_xz.x, y_cursor + vol_t * 0.5, offset_xz.y)
+		var local_aabb: AABB = AABB(
+			Vector3(offset_xz.x - vol_w * 0.5, y_cursor, offset_xz.y - vol_l * 0.5),
+			Vector3(vol_w, vol_t, vol_l)
+		)
+		_recent_books_craft_entries.append({
+			"index": idx,
+			"source_id": source_id,
+			"title": title,
+			"center_local": center_local,
+			"basis_local": vol_basis,
+			"half_extents": half_extents,
+			"y_min_local": y_cursor,
+			"y_max_local": y_cursor + vol_t,
+			"local_aabb": local_aabb,
+			"node": book_node,
+		})
+		y_cursor += vol_t + RECENT_BOOK_STACK_GAP_Y
+
+	if _recent_books_craft_shadow != null and is_instance_valid(_recent_books_craft_shadow):
+		_recent_books_craft_shadow.visible = true
+
+
+func _pick_recent_book_world(
+	world_origin: Vector3,
+	world_dir: Vector3,
+	max_dist: float = RAYCAST_MAX_DISTANCE
+) -> Dictionary:
+	if _recent_books_craft_entries.is_empty() or _recent_books_craft_root == null or max_dist <= 0.0:
+		return {"hit": false}
+	if world_dir.length_squared() <= ShelfPicking.EPSILON * ShelfPicking.EPSILON:
+		return {"hit": false}
+
+	var world_xf: Transform3D = (
+		_recent_books_craft_root.global_transform
+		if _recent_books_craft_root.is_inside_tree()
+		else _recent_books_craft_root.transform
+	)
+	var inv_xf: Transform3D = world_xf.affine_inverse()
+	var local_origin: Vector3 = inv_xf * world_origin
+	var local_dir_raw: Vector3 = inv_xf.basis * world_dir.normalized()
+	var local_dir_len: float = local_dir_raw.length()
+	if local_dir_len <= ShelfPicking.EPSILON:
+		return {"hit": false}
+	var local_dir: Vector3 = local_dir_raw / local_dir_len
+	var local_max_dist: float = max_dist * local_dir_len
+
+	var best_dist: float = local_max_dist + 1.0
+	var best_entry: Dictionary = {}
+	for entry: Dictionary in _recent_books_craft_entries:
+		var search_limit: float = best_dist if not best_entry.is_empty() else local_max_dist
+		var t_hit: float = ShelfPicking.intersect_ray_obb(
+			local_origin,
+			local_dir,
+			entry["center_local"] as Vector3,
+			entry["basis_local"] as Basis,
+			entry["half_extents"] as Vector3,
+			search_limit
+		)
+		if t_hit >= 0.0 and t_hit < best_dist:
+			best_dist = t_hit
+			best_entry = entry
+
+	if best_entry.is_empty():
+		return {"hit": false}
+	return {
+		"hit": true,
+		"source_id": str(best_entry.get("source_id", "")),
+		"index": int(best_entry.get("index", -1)),
+		"distance": best_dist / local_dir_len,
+	}
+
+
+func get_lamp_visual_parts() -> Dictionary:
+	return {
+		"root": _lamp_root,
+		"lean_pivot": _lamp_lean_pivot,
+		"brass_node": _lamp_brass_node,
+		"shade_outer_node": _lamp_shade_outer_node,
+		"shade_inner_node": _lamp_shade_inner_node,
+		"shade_outer_material": _lamp_shade_outer_material,
+		"shade_inner_material": _lamp_shade_inner_material,
+	}
+
+
+func get_recent_books_craft_entries() -> Array[Dictionary]:
+	return _recent_books_craft_entries.duplicate(false)
 
 
 func _record_reading_open(source_id: String, page_index: int, total_items: int, locator: String) -> void:
@@ -5043,10 +5327,10 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 				_open_current_book_in_reader_2d()
 				return
 
-	if _book_anim_state.state != BookAnimationState.State.CARRYING and _recent_books_stack != null and _camera != null:
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty() and _camera != null:
 		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
 		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var rec_hit: Dictionary = _recent_books_stack.pick_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
 		if bool(rec_hit.get("hit", false)):
 			var rec_source_id: String = str(rec_hit.get("source_id", ""))
 			if not rec_source_id.is_empty():
@@ -6751,10 +7035,10 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 				_set_desk_top_highlight(true)
 			return
 
-	if _book_anim_state.state != BookAnimationState.State.CARRYING and _recent_books_stack != null and _camera != null:
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty() and _camera != null:
 		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
 		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var rec_hit: Dictionary = _recent_books_stack.pick_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
 		if bool(rec_hit.get("hit", false)):
 			_clear_hover_highlight(false)
 			if _hud != null:

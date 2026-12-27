@@ -21,6 +21,15 @@ const SEED_LAMP_METAL: int = 404
 const SEED_BOOK_COVER_BASE: int = 202
 
 const LAMP_METAL_BASE_COLOR: Color = Color(0.24, 0.20, 0.15, 1.0)
+const LAMP_BRASS_BASE_COLOR: Color = Color(0.56, 0.41, 0.20, 1.0)
+const LAMP_SHADE_OUTER_BASE_COLOR: Color = Color(0.11, 0.31, 0.19, 1.0)
+const LAMP_SHADE_OUTER_EMISSION: Color = Color(0.24, 0.44, 0.22, 1.0)
+const LAMP_SHADE_INNER_ALBEDO: Color = Color(0.98, 0.88, 0.66, 1.0)
+const LAMP_SHADE_INNER_EMISSION: Color = Color(1.0, 0.78, 0.42, 1.0)
+const BOOKMARK_RIBBON_BASE_COLOR: Color = Color(0.48, 0.08, 0.13, 1.0)
+const SEED_LAMP_BRASS: int = 419
+const SEED_LAMP_SHADE_OUTER: int = 433
+const SEED_BOOKMARK_RIBBON: int = 449
 const FLOOR_TRIPLANAR_SCALE: Vector3 = Vector3(0.76, 0.76, 0.76)
 const FLOOR_PLANAR_UV_SCALE: Vector3 = Vector3(140.0 * 0.76, 140.0 * 0.76, 1.0)
 const FLOOR_NORMAL_SCALE: float = 1.05
@@ -710,6 +719,238 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 		safe_size
 	)
 	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.32, 0.78, true)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_lamp_brass_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMaterial3D:
+	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 256)
+	var cache_key: String = "lamp_brass:%d" % safe_size
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var total_pixels: int = safe_size * safe_size
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var rough_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
+	heights.resize(total_pixels)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = SEED_LAMP_BRASS
+	var row_jitter: PackedFloat32Array = PackedFloat32Array()
+	row_jitter.resize(safe_size)
+	for y: int in range(safe_size):
+		row_jitter[y] = rng.randf_range(-1.0, 1.0)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var base_r: float = LAMP_BRASS_BASE_COLOR.r
+	var base_g: float = LAMP_BRASS_BASE_COLOR.g
+	var base_b: float = LAMP_BRASS_BASE_COLOR.b
+
+	for y: int in range(safe_size):
+		var v: float = float(y) * inv_size
+		var row_off: int = y * safe_size
+		var rj: float = row_jitter[y]
+		var band: float = sin(v * 38.0 * TAU) * 0.14 + rj * 0.18
+		for x: int in range(safe_size):
+			var u: float = float(x) * inv_size
+			var idx: int = row_off + x
+			var patina: float = sin(u * 4.0 * TAU + v * 2.0 * TAU) * cos(u * 3.0 * TAU - v * 5.0 * TAU)
+			var grain: float = sin(u * 6.0 * TAU + rj * 1.9) * 0.08
+			var brush: float = clampf(0.56 + band * 0.45 + grain + patina * 0.09, 0.0, 1.0)
+			heights[idx] = brush
+
+			var shade: float = lerpf(0.76, 1.14, brush)
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(clampf(base_r * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(clampf(base_g * shade * (0.97 + 0.04 * patina), 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(clampf(base_b * shade * (0.94 + 0.06 * patina), 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+
+			# Mantém roughness_texture em [0.78..1.0] para que mat.roughness = 0.35 resulte em ~0.27..0.35 efetivo
+			var r_mod: float = clampf(0.78 + (1.0 - brush) * 0.22, 0.78, 1.0)
+			rough_bytes[idx] = clampi(int(r_mod * 255.0 + 0.5), 0, 255)
+
+	var maps: Dictionary = {
+		"albedo": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes),
+		"roughness": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes),
+		"normal": ProceduralTextureBakery.height_to_normal_image(heights, safe_size, safe_size, 1.3, true),
+	}
+	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.36, 0.74, true)
+	mat.roughness = 0.35
+	mat.metallic = 0.74
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_lamp_shade_outer_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMaterial3D:
+	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 256)
+	var cache_key: String = "lamp_shade_outer:%d" % safe_size
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var total_pixels: int = safe_size * safe_size
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var rough_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
+	heights.resize(total_pixels)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var base_r: float = LAMP_SHADE_OUTER_BASE_COLOR.r
+	var base_g: float = LAMP_SHADE_OUTER_BASE_COLOR.g
+	var base_b: float = LAMP_SHADE_OUTER_BASE_COLOR.b
+	var pleats: float = 28.0
+	var warp_freq: float = float(maxi(24, safe_size / 2))
+
+	for y: int in range(safe_size):
+		var v: float = float(y) * inv_size
+		var row_off: int = y * safe_size
+		var weft: float = sin(v * warp_freq * TAU) * 0.5 + 0.5
+		var rim_fade: float = lerpf(0.84, 1.0, sin(clampf(v, 0.0, 1.0) * PI))
+		for x: int in range(safe_size):
+			var u: float = float(x) * inv_size
+			var idx: int = row_off + x
+			var pleat: float = sin(u * pleats * TAU) * 0.5 + 0.5
+			var warp: float = sin(u * warp_freq * 0.85 * TAU) * 0.5 + 0.5
+			var weave: float = (warp * 0.5 + weft * 0.5) * 0.18
+			var h: float = clampf(pleat * 0.72 + weave + 0.08, 0.0, 1.0)
+			heights[idx] = h
+
+			var shade: float = lerpf(0.74, 1.18, h) * rim_fade
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(clampf(base_r * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(clampf(base_g * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(clampf(base_b * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+
+			var r_mod: float = clampf(0.80 + (1.0 - pleat) * 0.14 + (1.0 - weft) * 0.06, 0.80, 1.0)
+			rough_bytes[idx] = clampi(int(r_mod * 255.0 + 0.5), 0, 255)
+
+	var maps: Dictionary = {
+		"albedo": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes),
+		"roughness": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes),
+		"normal": ProceduralTextureBakery.height_to_normal_image(heights, safe_size, safe_size, 1.75, true),
+	}
+	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.42, 0.0, true)
+	mat.roughness = 0.62
+	mat.metallic = 0.0
+	mat.emission_enabled = true
+	mat.emission = LAMP_SHADE_OUTER_EMISSION
+	mat.emission_energy_multiplier = 0.22
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_lamp_shade_inner_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMaterial3D:
+	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 256)
+	var cache_key: String = "lamp_shade_inner:%d" % safe_size
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var maps: Dictionary = ProceduralTextureBakery.bake_paper_maps(
+		ProceduralTextureBakery.PAPER_KIND_OPEN_PAGE,
+		SEED_OPEN_PAGE + 41,
+		safe_size
+	)
+	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.25, 0.0, true)
+	mat.albedo_color = LAMP_SHADE_INNER_ALBEDO
+	mat.metallic = 0.0
+	mat.roughness = 0.72
+	mat.emission_enabled = true
+	mat.emission = LAMP_SHADE_INNER_EMISSION
+	mat.emission_energy_multiplier = 1.05
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_recent_book_cover_material(
+	book_key: String,
+	dominant_color_hex: String = "",
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> StandardMaterial3D:
+	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 256)
+	var base_mat: StandardMaterial3D = get_book_cover_material(book_key, safe_size)
+	var clean_hex: String = dominant_color_hex.strip_edges()
+	if clean_hex.is_empty() or not Color.html_is_valid(clean_hex):
+		return base_mat
+
+	var cache_key: String = "recent_book_cover:%s:%s:%d" % [book_key.strip_edges(), clean_hex.to_lower(), safe_size]
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var tinted: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
+	var dom_col: Color = Color.html(clean_hex)
+	tinted.albedo_color = dom_col.lerp(Color(0.88, 0.84, 0.78, 1.0), 0.28)
+	_material_cache[cache_key] = tinted
+	return tinted
+
+
+func get_bookmark_ribbon_material(tex_size: int = 64) -> StandardMaterial3D:
+	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 128)
+	var cache_key: String = "bookmark_ribbon:%d" % safe_size
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as StandardMaterial3D
+
+	var total_pixels: int = safe_size * safe_size
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var rough_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
+	heights.resize(total_pixels)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var base_r: float = BOOKMARK_RIBBON_BASE_COLOR.r
+	var base_g: float = BOOKMARK_RIBBON_BASE_COLOR.g
+	var base_b: float = BOOKMARK_RIBBON_BASE_COLOR.b
+
+	for y: int in range(safe_size):
+		var v: float = float(y) * inv_size
+		var row_off: int = y * safe_size
+		var rib_v: float = sin(v * 20.0 * TAU) * 0.5 + 0.5
+		for x: int in range(safe_size):
+			var u: float = float(x) * inv_size
+			var idx: int = row_off + x
+			var edge_hem: float = 1.0 if (u < 0.08 or u > 0.92) else 0.0
+			var silk: float = sin(u * 14.0 * TAU) * 0.5 + 0.5
+			var h: float = clampf(0.45 + rib_v * 0.28 + silk * 0.12 + edge_hem * 0.15, 0.0, 1.0)
+			heights[idx] = h
+
+			var shade: float = lerpf(0.84, 1.14, h) * (0.88 if edge_hem > 0.5 else 1.0)
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(clampf(base_r * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(clampf(base_g * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(clampf(base_b * shade, 0.0, 1.0) * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+
+			var r_mod: float = clampf(0.82 + (1.0 - silk) * 0.18, 0.82, 1.0)
+			rough_bytes[idx] = clampi(int(r_mod * 255.0 + 0.5), 0, 255)
+
+	var maps: Dictionary = {
+		"albedo": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes),
+		"roughness": Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes),
+		"normal": ProceduralTextureBakery.height_to_normal_image(heights, safe_size, safe_size, 1.1, true),
+	}
+	var mat: StandardMaterial3D = _build_pbr_material(maps, 0.28, 0.0, true)
+	mat.roughness = 0.56
+	mat.metallic = 0.0
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
