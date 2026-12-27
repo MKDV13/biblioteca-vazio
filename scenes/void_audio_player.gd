@@ -19,6 +19,7 @@ const RAIN_VOLUME_DB: float = -19.0
 const RAIN_FADE_SPEED: float = 0.85
 const RAIN_DURATION_SEC: float = 3.0
 const AMBIENT_DURATION_SEC: float = 2.0
+const LAMP_CRACKLE_DURATION_SEC: float = 0.52
 const MAX_NYQUIST_RATIO: float = 0.45
 const FOOTSTEP_VARIANT_COUNT: int = 4
 
@@ -61,6 +62,7 @@ var _rumble_streams: Dictionary = {}
 var _footstep_streams: Dictionary = {}
 var _page_turn_streams: Dictionary = {}
 var _lamp_switch_streams: Dictionary = {}
+var _lamp_power_cut_streams: Dictionary = {}
 var _lectern_slide_streams: Dictionary = {}
 var _psych_sfx_cache: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
@@ -79,6 +81,7 @@ var _prewarm_mutex: Mutex = Mutex.new()
 var _prewarm_task_id: int = -1
 var _prewarm_job: Dictionary = {}
 var _prewarm_ready: bool = false
+var _variation_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 static func clamp_nyquist_hz(freq_hz: float, sample_rate: int = MIX_RATE) -> float:
@@ -106,6 +109,10 @@ static func _encode_safe_s16(sample: float) -> int:
 
 func _ready() -> void:
 	_is_headless = DisplayServer.get_name() == "headless"
+	if _is_headless:
+		_variation_rng.seed = 29041
+	else:
+		_variation_rng.randomize()
 
 	_ambient_player = AudioStreamPlayer.new()
 	_ambient_player.name = "AmbientDronePlayer"
@@ -225,6 +232,7 @@ func _exit_tree() -> void:
 	_footstep_streams.clear()
 	_page_turn_streams.clear()
 	_lamp_switch_streams.clear()
+	_lamp_power_cut_streams.clear()
 	_lectern_slide_streams.clear()
 	_psych_sfx_cache.clear()
 	_click_stream = null
@@ -401,7 +409,13 @@ func play_page_turn_foley(direction: int = 1) -> void:
 
 
 func play_lamp_switch_3d(world_pos: Vector3, turning_on: bool = true) -> void:
-	_play_sfx_3d(get_lamp_switch_stream(turning_on), world_pos, SFX_VOLUME_DB - 2.5)
+	_play_sfx_3d(
+		get_lamp_switch_stream(turning_on),
+		world_pos,
+		SFX_VOLUME_DB - 2.5,
+		false,
+		_next_pitch_variation(0.97, 1.03)
+	)
 
 
 func play_lectern_slide_3d(world_pos: Vector3, pulling_forward: bool = true) -> void:
@@ -435,7 +449,13 @@ func play_psychological_sfx_3d(
 		return
 	var safe_scale: float = clampf(intensity_scale if (not is_nan(intensity_scale) and not is_inf(intensity_scale)) else 1.0, 0.1, 1.5)
 	var cue_db: float = SFX_VOLUME_DB - 1.5 + linear_to_db(safe_scale)
-	_play_sfx_3d(get_psychological_cue_stream(cue_type), world_pos, cue_db)
+	_play_sfx_3d(
+		get_psychological_cue_stream(cue_type),
+		world_pos,
+		cue_db,
+		false,
+		_next_pitch_variation(0.94, 1.06)
+	)
 
 
 func play_psychological_sfx_2d(
@@ -446,7 +466,11 @@ func play_psychological_sfx_2d(
 		return
 	var safe_scale: float = clampf(intensity_scale if (not is_nan(intensity_scale) and not is_inf(intensity_scale)) else 1.0, 0.1, 1.5)
 	var cue_db: float = SFX_VOLUME_DB - 1.5 + linear_to_db(safe_scale)
-	_play_sfx(get_psychological_cue_stream(cue_type), cue_db)
+	_play_sfx(
+		get_psychological_cue_stream(cue_type),
+		cue_db,
+		_next_pitch_variation(0.94, 1.06)
+	)
 
 
 func duck_ambient(duration_sec: float = 3.0, target_linear: float = 0.0) -> void:
@@ -483,14 +507,56 @@ func play_ui_click() -> void:
 
 func play_watcher_retreat() -> void:
 	if _retreat_stream == null:
-		_retreat_stream = _finalize_oneshot_wav(_synthesize_watcher_retreat_pcm(0.24))
+		_retreat_stream = _finalize_oneshot_wav(_synthesize_watcher_retreat_pcm(0.26))
 	_play_sfx(_retreat_stream, SFX_VOLUME_DB - 5.0)
 
 
 func play_lamp_flicker() -> void:
-	if _lamp_crackle_stream == null:
-		_lamp_crackle_stream = _finalize_oneshot_wav(_synthesize_lamp_crackle_pcm(0.075))
-	_play_sfx(_lamp_crackle_stream, SFX_VOLUME_DB - 9.0)
+	_play_sfx(
+		get_lamp_crackle_stream(),
+		SFX_VOLUME_DB - 9.0,
+		_next_pitch_variation(0.94, 1.06)
+	)
+
+
+func play_lamp_flicker_3d(world_pos: Vector3, intensity_scale: float = 1.0) -> void:
+	if _muted:
+		return
+	var safe_scale: float = clampf(
+		intensity_scale if (not is_nan(intensity_scale) and not is_inf(intensity_scale)) else 1.0,
+		0.1,
+		1.5
+	)
+	var cue_db: float = SFX_VOLUME_DB - 4.0 + linear_to_db(safe_scale)
+	_play_sfx_3d(
+		get_lamp_crackle_stream(),
+		world_pos,
+		cue_db,
+		false,
+		_next_pitch_variation(0.94, 1.06)
+	)
+
+
+func play_lamp_power_cut_3d(
+	world_pos: Vector3,
+	heavy_blackout: bool = true,
+	intensity_scale: float = 1.0
+) -> void:
+	if _muted:
+		return
+	var safe_scale: float = clampf(
+		intensity_scale if (not is_nan(intensity_scale) and not is_inf(intensity_scale)) else 1.0,
+		0.1,
+		1.5
+	)
+	var base_db: float = (SFX_VOLUME_DB - 2.0) if heavy_blackout else (SFX_VOLUME_DB - 4.5)
+	_play_sfx_3d(
+		get_lamp_power_cut_stream(heavy_blackout),
+		world_pos,
+		base_db + linear_to_db(safe_scale),
+		false,
+		_next_pitch_variation(0.94, 1.06)
+	)
 
 
 func play_distant_sound_cue(cue: Dictionary) -> void:
@@ -588,6 +654,19 @@ func get_lamp_switch_stream(turning_on: bool = true) -> AudioStreamWAV:
 	return _lamp_switch_streams[key] as AudioStreamWAV
 
 
+func get_lamp_crackle_stream() -> AudioStreamWAV:
+	if _lamp_crackle_stream == null:
+		_lamp_crackle_stream = _finalize_oneshot_wav(_synthesize_lamp_crackle_pcm(LAMP_CRACKLE_DURATION_SEC))
+	return _lamp_crackle_stream
+
+
+func get_lamp_power_cut_stream(heavy_blackout: bool = true) -> AudioStreamWAV:
+	var key: String = "heavy" if heavy_blackout else "soft"
+	if not _lamp_power_cut_streams.has(key):
+		_lamp_power_cut_streams[key] = _finalize_oneshot_wav(_synthesize_lamp_power_cut_pcm(heavy_blackout))
+	return _lamp_power_cut_streams[key] as AudioStreamWAV
+
+
 func get_lectern_slide_stream(pulling_forward: bool = true) -> AudioStreamWAV:
 	var key: String = "in" if pulling_forward else "out"
 	if not _lectern_slide_streams.has(key):
@@ -657,6 +736,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "postit_detach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH},
 		{"key": "lamp_switch_on", "kind": "lamp_switch", "turning_on": true},
 		{"key": "lamp_switch_off", "kind": "lamp_switch", "turning_on": false},
+		{"key": "lamp_cut_heavy", "kind": "lamp_power_cut", "heavy": true},
+		{"key": "lamp_cut_soft", "kind": "lamp_power_cut", "heavy": false},
 		{"key": "lectern_slide_in", "kind": "lectern_slide", "pulling_forward": true},
 		{"key": "lectern_slide_out", "kind": "lectern_slide", "pulling_forward": false},
 	]
@@ -674,9 +755,9 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		elif kind == "click":
 			pcm = _synthesize_dry_click_pcm(0.036)
 		elif kind == "retreat":
-			pcm = _synthesize_watcher_retreat_pcm(0.24)
+			pcm = _synthesize_watcher_retreat_pcm(0.26)
 		elif kind == "lamp_crackle":
-			pcm = _synthesize_lamp_crackle_pcm(0.075)
+			pcm = _synthesize_lamp_crackle_pcm(LAMP_CRACKLE_DURATION_SEC)
 		elif kind == "thud":
 			pcm = _synthesize_book_thud_pcm(1.0, str(entry["style"]))
 		elif kind == "rumble":
@@ -689,6 +770,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 			pcm = _synthesize_postit_foley_pcm(str(entry["action"]))
 		elif kind == "lamp_switch":
 			pcm = _synthesize_lamp_switch_pcm(bool(entry["turning_on"]))
+		elif kind == "lamp_power_cut":
+			pcm = _synthesize_lamp_power_cut_pcm(bool(entry["heavy"]))
 		elif kind == "lectern_slide":
 			pcm = _synthesize_lectern_slide_pcm(bool(entry["pulling_forward"]))
 		buffers[key] = pcm
@@ -748,6 +831,10 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 		_lamp_switch_streams["on"] = _finalize_oneshot_wav(buffers["lamp_switch_on"] as PackedByteArray)
 	if not _lamp_switch_streams.has("off") and buffers.has("lamp_switch_off"):
 		_lamp_switch_streams["off"] = _finalize_oneshot_wav(buffers["lamp_switch_off"] as PackedByteArray)
+	if not _lamp_power_cut_streams.has("heavy") and buffers.has("lamp_cut_heavy"):
+		_lamp_power_cut_streams["heavy"] = _finalize_oneshot_wav(buffers["lamp_cut_heavy"] as PackedByteArray)
+	if not _lamp_power_cut_streams.has("soft") and buffers.has("lamp_cut_soft"):
+		_lamp_power_cut_streams["soft"] = _finalize_oneshot_wav(buffers["lamp_cut_soft"] as PackedByteArray)
 	if not _lectern_slide_streams.has("in") and buffers.has("lectern_slide_in"):
 		_lectern_slide_streams["in"] = _finalize_oneshot_wav(buffers["lectern_slide_in"] as PackedByteArray)
 	if not _lectern_slide_streams.has("out") and buffers.has("lectern_slide_out"):
@@ -850,7 +937,11 @@ func _acquire_3d_slot() -> int:
 	return chosen
 
 
-func _play_sfx(stream: AudioStreamWAV, volume_db: float) -> void:
+func _next_pitch_variation(min_scale: float, max_scale: float) -> float:
+	return _variation_rng.randf_range(min_scale, max_scale)
+
+
+func _play_sfx(stream: AudioStreamWAV, volume_db: float, pitch_scale: float = 1.0) -> void:
 	if _muted or stream == null or _sfx_2d_pool.is_empty():
 		return
 	var slot: int = _acquire_2d_slot()
@@ -859,8 +950,14 @@ func _play_sfx(stream: AudioStreamWAV, volume_db: float) -> void:
 	var player: AudioStreamPlayer = _sfx_2d_pool[slot]
 	if not is_instance_valid(player):
 		return
+	var safe_pitch: float = clampf(
+		pitch_scale if (not is_nan(pitch_scale) and not is_inf(pitch_scale)) else 1.0,
+		0.5,
+		2.0
+	)
 	player.stop()
 	player.stream = stream
+	player.pitch_scale = safe_pitch
 	_sfx_2d_base_volumes[slot] = volume_db
 	player.volume_db = volume_db + _get_master_volume_db()
 	if not _is_headless:
@@ -871,7 +968,8 @@ func _play_sfx_3d(
 	stream: AudioStreamWAV,
 	world_pos: Vector3,
 	volume_db: float,
-	is_transient: bool = false
+	is_transient: bool = false,
+	pitch_scale: float = 1.0
 ) -> void:
 	if _muted or stream == null or _sfx_3d_pool.is_empty():
 		return
@@ -881,12 +979,18 @@ func _play_sfx_3d(
 	var player: AudioStreamPlayer3D = _sfx_3d_pool[slot]
 	if not is_instance_valid(player):
 		return
+	var safe_pitch: float = clampf(
+		pitch_scale if (not is_nan(pitch_scale) and not is_inf(pitch_scale)) else 1.0,
+		0.5,
+		2.0
+	)
 	player.stop()
 	if player.is_inside_tree():
 		player.global_position = world_pos
 	else:
 		player.position = world_pos
 	player.stream = stream
+	player.pitch_scale = safe_pitch
 	_sfx_3d_base_volumes[slot] = volume_db
 	_sfx_3d_transient[slot] = is_transient
 	player.volume_db = volume_db + _get_master_volume_db()
@@ -936,13 +1040,20 @@ static func _finalize_safe_psych_pcm(
 	if sample_count <= 0:
 		return pcm
 
-	var max_abs: float = 0.0
+	var sum_val: float = 0.0
 	for idx: int in range(sample_count):
 		var v: float = samples[idx]
 		if is_nan(v) or is_inf(v):
 			v = 0.0
 			samples[idx] = 0.0
-		max_abs = maxf(max_abs, absf(v))
+		sum_val += v
+
+	var dc_offset: float = sum_val / float(sample_count)
+	var max_abs: float = 0.0
+	for idx: int in range(sample_count):
+		var centered: float = samples[idx] - dc_offset
+		samples[idx] = centered
+		max_abs = maxf(max_abs, absf(centered))
 
 	var clamped_target: float = clampf(target_peak, 0.1, 0.85)
 	var gain: float = (clamped_target / max_abs) if max_abs > 0.0001 else 0.0
@@ -1001,41 +1112,59 @@ static func _synthesize_psych_heartbeat_pcm() -> PackedByteArray:
 
 
 static func _synthesize_psych_triple_knock_pcm() -> PackedByteArray:
-	var duration_sec: float = 1.05
+	var duration_sec: float = 1.08
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(sample_count)
+	var dry: PackedFloat32Array = PackedFloat32Array()
+	dry.resize(sample_count)
 	var inv_rate: float = 1.0 / float(MIX_RATE)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9203
 
-	var hit_times: Array[float] = [0.04, 0.29, 0.62]
-	var hit_freqs: Array[float] = [210.0, 188.0, 245.0]
-	var hit_gains: Array[float] = [0.95, 0.80, 1.0]
-	var bp: PackedFloat32Array = _compute_biquad_bp_coeffs(310.0, 3.2, MIX_RATE)
-	var x1: float = 0.0
-	var x2: float = 0.0
-	var y1: float = 0.0
-	var y2: float = 0.0
+	var hit_times: Array[float] = [0.04, 0.33, 0.71]
+	var hit_gains: Array[float] = [0.92, 0.78, 1.0]
+	var bp_knuckle: PackedFloat32Array = _compute_biquad_bp_coeffs(1200.0, 1.6, MIX_RATE)
+	var kx1: float = 0.0
+	var kx2: float = 0.0
+	var ky1: float = 0.0
+	var ky2: float = 0.0
+	var m0_hz: float = clamp_nyquist_hz(138.0, MIX_RATE)
+	var m1_hz: float = clamp_nyquist_hz(278.0, MIX_RATE)
+	var m2_hz: float = clamp_nyquist_hz(495.0, MIX_RATE)
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) * inv_rate
 		var white: float = rng.randf_range(-1.0, 1.0)
-		var out_s: float = 0.0
+		var knuckle_in: float = 0.0
+		var modal_sum: float = 0.0
 		for k: int in range(hit_times.size()):
 			var dt: float = t - hit_times[k]
-			if dt >= 0.0 and dt <= 0.16:
-				var f0: float = clamp_nyquist_hz(lerpf(hit_freqs[k] * 1.25, hit_freqs[k] * 0.78, dt / 0.16), MIX_RATE)
-				var env_k: float = smoothstep(0.0, 0.003, dt) * exp(-dt * 28.0) * hit_gains[k]
-				var wood_tone: float = sin(TAU * f0 * dt) * 0.56 + sin(TAU * clamp_nyquist_hz(f0 * 1.62, MIX_RATE) * dt) * 0.24
-				var knock_in: float = white * exp(-dt * 65.0)
-				var bp_y: float = bp[0] * knock_in + bp[2] * x2 - bp[3] * y1 - bp[4] * y2
-				x2 = x1
-				x1 = knock_in
-				y2 = y1
-				y1 = bp_y
-				out_s += (wood_tone * env_k) + bp_y * 0.55 * hit_gains[k]
-		samples[idx] = out_s
+			if dt >= 0.0 and dt <= 0.20:
+				var g: float = hit_gains[k]
+				if dt <= 0.008:
+					knuckle_in += white * exp(-dt / 0.0014) * g
+				var atk: float = smoothstep(0.0, 0.0015, dt)
+				modal_sum += (
+					sin(TAU * m0_hz * dt) * exp(-dt / 0.032) * 0.56
+					+ sin(TAU * m1_hz * dt) * exp(-dt / 0.018) * 0.34
+					+ sin(TAU * m2_hz * dt) * exp(-dt / 0.010) * 0.20
+				) * atk * g
+
+		var ky: float = bp_knuckle[0] * knuckle_in + bp_knuckle[2] * kx2 - bp_knuckle[3] * ky1 - bp_knuckle[4] * ky2
+		kx2 = kx1
+		kx1 = knuckle_in
+		ky2 = ky1
+		ky1 = ky
+		dry[idx] = modal_sum + ky * 0.72
+
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var refl_delay: int = int(round(0.034 * float(MIX_RATE)))
+	var refl_lp: float = 0.0
+	var refl_alpha: float = compute_one_pole_alpha(1800.0, MIX_RATE)
+	for idx: int in range(sample_count):
+		var delayed: float = dry[idx - refl_delay] if idx >= refl_delay else 0.0
+		refl_lp = lerpf(refl_lp, delayed, refl_alpha)
+		samples[idx] = dry[idx] + refl_lp * 0.22
 
 	return _finalize_safe_psych_pcm(samples, 0.78, 0.008)
 
@@ -1114,7 +1243,7 @@ static func _synthesize_psych_abyss_infrasound_pcm() -> PackedByteArray:
 
 
 static func _synthesize_psych_irregular_tick_pcm() -> PackedByteArray:
-	var duration_sec: float = 1.15
+	var duration_sec: float = 1.12
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(sample_count)
@@ -1122,63 +1251,159 @@ static func _synthesize_psych_irregular_tick_pcm() -> PackedByteArray:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9521
 
-	var ticks: Array[float] = [0.05, 0.31, 0.49, 0.86, 1.02]
-	var freqs: Array[float] = [1480.0, 1180.0, 1620.0, 1120.0, 1540.0]
+	var ticks: Array[float] = [0.052, 0.318, 0.487, 0.858, 1.016]
+	var bp_esc_tic: PackedFloat32Array = _compute_biquad_bp_coeffs(2550.0, 2.0, MIX_RATE)
+	var bp_esc_tac: PackedFloat32Array = _compute_biquad_bp_coeffs(2050.0, 2.0, MIX_RATE)
+	var bp_body_tic: PackedFloat32Array = _compute_biquad_bp_coeffs(600.0, 2.4, MIX_RATE)
+	var bp_body_tac: PackedFloat32Array = _compute_biquad_bp_coeffs(495.0, 2.4, MIX_RATE)
+
+	var ex1: float = 0.0
+	var ex2: float = 0.0
+	var ey1: float = 0.0
+	var ey2: float = 0.0
+	var ax1: float = 0.0
+	var ax2: float = 0.0
+	var ay1: float = 0.0
+	var ay2: float = 0.0
+	var bx1: float = 0.0
+	var bx2: float = 0.0
+	var by1: float = 0.0
+	var by2: float = 0.0
+	var cx1: float = 0.0
+	var cx2: float = 0.0
+	var cy1: float = 0.0
+	var cy2: float = 0.0
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) * inv_rate
 		var white: float = rng.randf_range(-1.0, 1.0)
-		var out_s: float = 0.0
+		var tic_esc_in: float = 0.0
+		var tac_esc_in: float = 0.0
+		var tic_body_in: float = 0.0
+		var tac_body_in: float = 0.0
+
 		for k: int in range(ticks.size()):
 			var dt: float = t - ticks[k]
-			if dt >= 0.0 and dt <= 0.045:
-				var f0: float = clamp_nyquist_hz(freqs[k], MIX_RATE)
-				var f1: float = clamp_nyquist_hz(freqs[k] * 2.15, MIX_RATE)
-				var env_k: float = smoothstep(0.0, 0.0012, dt) * exp(-dt * 95.0)
-				var tone: float = sin(TAU * f0 * dt) * 0.55 + sin(TAU * f1 * dt) * 0.25 + white * 0.28 * exp(-dt * 160.0)
-				out_s += tone * env_k
-		samples[idx] = out_s
+			if dt >= 0.0 and dt <= 0.036:
+				var is_tic: bool = (k % 2) == 0
+				var esc_env: float = exp(-dt / 0.0011) if dt <= 0.006 else 0.0
+				var body_env: float = smoothstep(0.0, 0.0008, dt) * exp(-dt / 0.007)
+				if is_tic:
+					tic_esc_in += white * esc_env
+					tic_body_in += white * body_env
+				else:
+					tac_esc_in += white * esc_env
+					tac_body_in += white * body_env
+
+		var ey: float = bp_esc_tic[0] * tic_esc_in + bp_esc_tic[2] * ex2 - bp_esc_tic[3] * ey1 - bp_esc_tic[4] * ey2
+		ex2 = ex1
+		ex1 = tic_esc_in
+		ey2 = ey1
+		ey1 = ey
+
+		var ay: float = bp_esc_tac[0] * tac_esc_in + bp_esc_tac[2] * ax2 - bp_esc_tac[3] * ay1 - bp_esc_tac[4] * ay2
+		ax2 = ax1
+		ax1 = tac_esc_in
+		ay2 = ay1
+		ay1 = ay
+
+		var by: float = bp_body_tic[0] * tic_body_in + bp_body_tic[2] * bx2 - bp_body_tic[3] * by1 - bp_body_tic[4] * by2
+		bx2 = bx1
+		bx1 = tic_body_in
+		by2 = by1
+		by1 = by
+
+		var cy: float = bp_body_tac[0] * tac_body_in + bp_body_tac[2] * cx2 - bp_body_tac[3] * cy1 - bp_body_tac[4] * cy2
+		cx2 = cx1
+		cx1 = tac_body_in
+		cy2 = cy1
+		cy1 = cy
+
+		samples[idx] = (ey + ay) * 0.85 + (by + cy) * 0.62
 
 	return _finalize_safe_psych_pcm(samples, 0.74, 0.005)
 
 
 static func _synthesize_psych_wood_creak_pcm() -> PackedByteArray:
-	var duration_sec: float = 0.92
+	var duration_sec: float = 0.90
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(sample_count)
-	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var exc_buf: PackedFloat32Array = PackedFloat32Array()
+	exc_buf.resize(sample_count)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9613
-	var bp: PackedFloat32Array = _compute_biquad_bp_coeffs(420.0, 4.2, MIX_RATE)
-	var x1: float = 0.0
-	var x2: float = 0.0
-	var y1: float = 0.0
-	var y2: float = 0.0
-	var phase: float = 0.0
-	var pulse_timer: float = 0.0
-	var pulse_env: float = 0.0
 
+	# Stick-slip caótico em 2 pequenos clusters (22 micro-impulsos irregulares)
+	var cursor_t: float = 0.04
+	for cluster_idx: int in range(2):
+		if cluster_idx == 1:
+			cursor_t = maxf(cursor_t + 0.095, 0.48)
+		var count_in_cluster: int = 12 if cluster_idx == 0 else 10
+		for _j: int in range(count_in_cluster):
+			var gap: float = rng.randf_range(0.012, 0.042)
+			if _j == 4 or _j == 8:
+				gap = rng.randf_range(0.045, 0.085)
+			cursor_t += gap
+			if cursor_t >= duration_sec - 0.06:
+				break
+			var start_idx: int = int(round(cursor_t * float(MIX_RATE)))
+			var burst_len: int = clampi(int(round(rng.randf_range(0.0008, 0.0022) * float(MIX_RATE))), 4, 60)
+			var amp: float = rng.randf_range(0.35, 1.0)
+			for k: int in range(burst_len):
+				var pos: int = start_idx + k
+				if pos >= sample_count:
+					break
+				var env: float = exp(-float(k) / maxf(float(burst_len) * 0.45, 1.0))
+				exc_buf[pos] += rng.randf_range(-1.0, 1.0) * amp * env
+
+	var bp_low: PackedFloat32Array = _compute_biquad_bp_coeffs(185.0, 2.2, MIX_RATE)
+	var bp_mid: PackedFloat32Array = _compute_biquad_bp_coeffs(640.0, 2.6, MIX_RATE)
+	var bp_high: PackedFloat32Array = _compute_biquad_bp_coeffs(1480.0, 2.0, MIX_RATE)
+	var lx1: float = 0.0
+	var lx2: float = 0.0
+	var ly1: float = 0.0
+	var ly2: float = 0.0
+	var mx1: float = 0.0
+	var mx2: float = 0.0
+	var my1: float = 0.0
+	var my2: float = 0.0
+	var hx1: float = 0.0
+	var hx2: float = 0.0
+	var hy1: float = 0.0
+	var hy2: float = 0.0
+
+	var dry: PackedFloat32Array = PackedFloat32Array()
+	dry.resize(sample_count)
 	for idx: int in range(sample_count):
-		var t: float = float(idx) * inv_rate
-		var p: float = t / duration_sec
-		var stress: float = smoothstep(0.0, 0.18, p) * (1.0 - smoothstep(0.75, 1.0, p))
-		var rate_hz: float = lerpf(16.0, 44.0, sin(PI * p))
-		pulse_timer -= inv_rate
-		if pulse_timer <= 0.0:
-			pulse_timer = rng.randf_range(0.65, 1.35) / maxf(rate_hz, 8.0)
-			pulse_env = maxf(pulse_env, rng.randf_range(0.55, 1.0))
-		pulse_env *= exp(-inv_rate / 0.014)
+		var exc: float = exc_buf[idx]
+		var ly: float = bp_low[0] * exc + bp_low[2] * lx2 - bp_low[3] * ly1 - bp_low[4] * ly2
+		lx2 = lx1
+		lx1 = exc
+		ly2 = ly1
+		ly1 = ly
 
-		var freq: float = clamp_nyquist_hz(lerpf(260.0, 680.0, p) + 45.0 * sin(TAU * 6.0 * t), MIX_RATE)
-		phase += TAU * freq * inv_rate
-		var exc: float = rng.randf_range(-1.0, 1.0) * pulse_env
-		var bp_y: float = bp[0] * exc + bp[2] * x2 - bp[3] * y1 - bp[4] * y2
-		x2 = x1
-		x1 = exc
-		y2 = y1
-		y1 = bp_y
-		samples[idx] = (bp_y * 0.85 + sin(phase) * 0.22 * pulse_env) * stress
+		var my: float = bp_mid[0] * exc + bp_mid[2] * mx2 - bp_mid[3] * my1 - bp_mid[4] * my2
+		mx2 = mx1
+		mx1 = exc
+		my2 = my1
+		my1 = my
+
+		var hy: float = bp_high[0] * exc + bp_high[2] * hx2 - bp_high[3] * hy1 - bp_high[4] * hy2
+		hx2 = hx1
+		hx1 = exc
+		hy2 = hy1
+		hy1 = hy
+
+		dry[idx] = ly * 0.72 + my * 0.62 + hy * 0.42
+
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var refl_delay: int = int(round(0.028 * float(MIX_RATE)))
+	var refl_lp: float = 0.0
+	var refl_alpha: float = compute_one_pole_alpha(1600.0, MIX_RATE)
+	for idx: int in range(sample_count):
+		var delayed: float = dry[idx - refl_delay] if idx >= refl_delay else 0.0
+		refl_lp = lerpf(refl_lp, delayed, refl_alpha)
+		samples[idx] = dry[idx] + refl_lp * 0.24
 
 	return _finalize_safe_psych_pcm(samples, 0.76, 0.010)
 
@@ -1228,31 +1453,63 @@ static func _synthesize_psych_heavy_scrape_pcm() -> PackedByteArray:
 
 
 static func _synthesize_psych_water_drop_pcm() -> PackedByteArray:
-	var duration_sec: float = 0.68
+	var duration_sec: float = 0.42
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(sample_count)
+	var dry: PackedFloat32Array = PackedFloat32Array()
+	dry.resize(sample_count)
+	var wet_lp_buf: PackedFloat32Array = PackedFloat32Array()
+	wet_lp_buf.resize(sample_count)
 	var inv_rate: float = 1.0 / float(MIX_RATE)
-	var phase: float = 0.0
-	var echo_phase: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 9773
+
+	var bp_impact: PackedFloat32Array = _compute_biquad_bp_coeffs(2600.0, 1.6, MIX_RATE)
+	var ix1: float = 0.0
+	var ix2: float = 0.0
+	var iy1: float = 0.0
+	var iy2: float = 0.0
+	var wet_lp: float = 0.0
+	var wet_alpha: float = compute_one_pole_alpha(1400.0, MIX_RATE)
+	var bubble_phase: float = 0.0
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) * inv_rate
-		var s: float = 0.0
-		if t <= 0.18:
-			var u: float = t / 0.18
-			var freq: float = clamp_nyquist_hz(lerpf(620.0, 1650.0, pow(u, 0.6)), MIX_RATE)
-			phase += TAU * freq * inv_rate
-			s += sin(phase) * smoothstep(0.0, 0.04, u) * exp(-u * 6.8)
-		if t >= 0.19 and t <= 0.48:
-			var dt: float = t - 0.19
-			var u2: float = dt / 0.29
-			var f2: float = clamp_nyquist_hz(lerpf(600.0, 1520.0, pow(u2, 0.65)), MIX_RATE)
-			echo_phase += TAU * f2 * inv_rate
-			s += sin(echo_phase) * smoothstep(0.0, 0.04, u2) * exp(-u2 * 8.2) * 0.34
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var impact_in: float = white * exp(-t / 0.0012) if t <= 0.005 else 0.0
+		var iy: float = bp_impact[0] * impact_in + bp_impact[2] * ix2 - bp_impact[3] * iy1 - bp_impact[4] * iy2
+		ix2 = ix1
+		ix1 = impact_in
+		iy2 = iy1
+		iy1 = iy
+
+		var bubble_s: float = 0.0
+		if t >= 0.003 and t <= 0.026:
+			var u: float = (t - 0.003) / 0.023
+			var freq: float = clamp_nyquist_hz(lerpf(1250.0, 2650.0, pow(u, 0.65)), MIX_RATE)
+			bubble_phase += TAU * freq * inv_rate
+			bubble_s = sin(bubble_phase) * smoothstep(0.0, 0.08, u) * exp(-u * 5.5)
+
+		var dry_s: float = iy * 0.65 + bubble_s * 0.92
+		dry[idx] = dry_s
+		wet_lp = lerpf(wet_lp, dry_s, wet_alpha)
+		wet_lp_buf[idx] = wet_lp
+
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var d1: int = int(round(0.042 * float(MIX_RATE)))
+	var d2: int = int(round(0.088 * float(MIX_RATE)))
+	var d3: int = int(round(0.145 * float(MIX_RATE)))
+	for idx: int in range(sample_count):
+		var s: float = dry[idx]
+		if idx >= d1:
+			s += wet_lp_buf[idx - d1] * 0.22
+		if idx >= d2:
+			s += wet_lp_buf[idx - d2] * 0.11
+		if idx >= d3:
+			s += wet_lp_buf[idx - d3] * 0.05
 		samples[idx] = s
 
-	return _finalize_safe_psych_pcm(samples, 0.72, 0.006)
+	return _finalize_safe_psych_pcm(samples, 0.74, 0.002)
 
 
 static func _synthesize_psych_eerie_exhale_pcm() -> PackedByteArray:
@@ -1298,55 +1555,213 @@ static func _synthesize_psych_eerie_exhale_pcm() -> PackedByteArray:
 
 
 static func _synthesize_psych_pendulum_toll_pcm() -> PackedByteArray:
-	var duration_sec: float = 1.50
+	var duration_sec: float = 1.65
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(sample_count)
 	var inv_rate: float = 1.0 / float(MIX_RATE)
-	var f0: float = clamp_nyquist_hz(112.0, MIX_RATE)
-	var f1: float = clamp_nyquist_hz(224.0 * 1.18, MIX_RATE)
-	var f2: float = clamp_nyquist_hz(336.0 * 0.94, MIX_RATE)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 9851
+
+	var hammer_lp: float = 0.0
+	var hammer_alpha: float = compute_one_pole_alpha(360.0, MIX_RATE)
+	var freqs: Array[float] = [98.0, 196.0, 235.0, 294.0, 412.0]
+	var amps: Array[float] = [0.54, 0.26, 0.22, 0.16, 0.10]
+	var decays: Array[float] = [1.65, 2.55, 3.40, 4.50, 6.20]
 
 	for idx: int in range(sample_count):
 		var t: float = float(idx) * inv_rate
 		var attack: float = smoothstep(0.0, 0.006, t)
-		var env0: float = attack * exp(-t * 2.15)
-		var env1: float = attack * exp(-t * 3.80)
-		var env2: float = attack * exp(-t * 5.60)
-		var shimmer: float = 0.88 + 0.12 * sin(TAU * 2.2 * t)
-		samples[idx] = (
-			sin(TAU * f0 * t) * 0.56 * env0
-			+ sin(TAU * f1 * t) * 0.28 * env1
-			+ sin(TAU * f2 * t) * 0.16 * env2
-		) * shimmer
+		var beat: float = 0.90 + 0.10 * sin(TAU * 1.3 * t)
+		var bronze: float = 0.0
+		for k: int in range(freqs.size()):
+			var fk: float = clamp_nyquist_hz(freqs[k], MIX_RATE)
+			bronze += sin(TAU * fk * t) * amps[k] * exp(-t * decays[k])
+		var hammer: float = 0.0
+		if t <= 0.022:
+			hammer_lp = lerpf(hammer_lp, rng.randf_range(-1.0, 1.0), hammer_alpha)
+			hammer = hammer_lp * smoothstep(0.0, 0.002, t) * exp(-t / 0.0085) * 0.65
+		samples[idx] = bronze * attack * beat + hammer
 
 	return _finalize_safe_psych_pcm(samples, 0.78, 0.010)
 
 
-static func _synthesize_lamp_crackle_pcm(duration_sec: float) -> PackedByteArray:
-	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var pcm: PackedByteArray = PackedByteArray()
-	pcm.resize(sample_count * 2)
-
+static func _synthesize_lamp_crackle_pcm(duration_sec: float = LAMP_CRACKLE_DURATION_SEC) -> PackedByteArray:
+	var safe_dur: float = maxf(duration_sec, 0.05)
+	var sample_count: int = maxi(int(round(safe_dur * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 5713
-	var lowpass: float = 0.0
-	var alpha: float = compute_one_pole_alpha(1800.0, MIX_RATE)
-	var phase: float = 0.0
 
+	var arc_env: PackedFloat32Array = PackedFloat32Array()
+	arc_env.resize(sample_count)
+	var arc_count: int = 14
+	var min_t: float = minf(0.015, safe_dur * 0.08)
+	var max_t: float = maxf(safe_dur - 0.025, min_t + 0.01)
+	var span_t: float = max_t - min_t
+	var ting_times: Array[float] = []
+	var ting_freqs: Array[float] = []
+	var ting_amps: Array[float] = []
+
+	for arc_idx: int in range(arc_count):
+		var base_t: float = min_t + (float(arc_idx) + rng.randf_range(0.12, 0.88)) * (span_t / float(arc_count))
+		var arc_dur: float = rng.randf_range(0.0004, 0.0014)
+		var arc_amp: float = rng.randf_range(0.45, 1.0)
+		if arc_idx == 2 or arc_idx == 6 or arc_idx == 10:
+			arc_amp = rng.randf_range(0.85, 1.0)
+			ting_times.append(base_t)
+			ting_freqs.append(clamp_nyquist_hz(rng.randf_range(3900.0, 5200.0), MIX_RATE))
+			ting_amps.append(rng.randf_range(0.04, 0.065))
+		var start_i: int = int(round(base_t * float(MIX_RATE)))
+		var len_i: int = clampi(int(round(arc_dur * float(MIX_RATE))), 3, 40)
+		for k: int in range(len_i):
+			var pos: int = start_i + k
+			if pos >= sample_count:
+				break
+			var u: float = float(k) / float(maxi(len_i, 1))
+			arc_env[pos] = maxf(arc_env[pos], arc_amp * exp(-u * 1.9))
+
+	# 3 quedas curtas e irregulares de tensão no hum sutil de rede (120 + 240 Hz)
+	var dip_a: float = safe_dur * 0.24
+	var dip_b: float = safe_dur * 0.57
+	var dip_c: float = safe_dur * 0.83
+	var f_hum1: float = clamp_nyquist_hz(120.0, MIX_RATE)
+	var f_hum2: float = clamp_nyquist_hz(240.0, MIX_RATE)
+
+	var hp_lp1: float = 0.0
+	var hp_alpha: float = compute_one_pole_alpha(2600.0, MIX_RATE)
+
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
 	for idx: int in range(sample_count):
-		var t: float = float(idx) / float(MIX_RATE)
-		var progress: float = t / maxf(duration_sec, 0.001)
-		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, alpha)
-		var freq: float = clamp_nyquist_hz(760.0 - 240.0 * progress, MIX_RATE)
-		phase += TAU * freq / float(MIX_RATE)
-		var envelope: float = exp(-progress * 16.0)
-		var tone: float = sin(phase) * 0.25
-		var sample: float = (lowpass * 0.48 + tone) * envelope * 0.20
-		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+		var t: float = float(idx) * inv_rate
+		var p: float = t / safe_dur
+		var white: float = rng.randf_range(-1.0, 1.0)
+		hp_lp1 = lerpf(hp_lp1, white, hp_alpha)
+		var hp1: float = white - hp_lp1
 
-	return pcm
+		var sag: float = (
+			1.0
+			- 0.65 * exp(-pow((t - dip_a) / 0.022, 2.0))
+			- 0.52 * exp(-pow((t - dip_b) / 0.018, 2.0))
+			- 0.58 * exp(-pow((t - dip_c) / 0.026, 2.0))
+		)
+		var hum_env: float = smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.84, 1.0, p)) * maxf(sag, 0.15)
+		var hum: float = (sin(TAU * f_hum1 * t) * 0.72 + sin(TAU * f_hum2 * t) * 0.28) * 0.042 * hum_env
+		var arc: float = hp1 * arc_env[idx] * 0.95
+
+		var glass_ting: float = 0.0
+		for ti: int in range(ting_times.size()):
+			var dt: float = t - ting_times[ti]
+			if dt >= 0.0 and dt <= 0.055:
+				glass_ting += sin(TAU * ting_freqs[ti] * dt) * ting_amps[ti] * exp(-dt / 0.012)
+
+		samples[idx] = hum + arc + glass_ting
+
+	return _finalize_safe_psych_pcm(samples, 0.76, 0.008)
+
+
+static func _synthesize_lamp_power_cut_pcm(heavy_blackout: bool) -> PackedByteArray:
+	var duration_sec: float = 0.28 if heavy_blackout else 0.24
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 5801 if heavy_blackout else 5839
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	if heavy_blackout:
+		var hp_lp: float = 0.0
+		var hp_alpha: float = compute_one_pole_alpha(2400.0, MIX_RATE)
+		var bp_relay: PackedFloat32Array = _compute_biquad_bp_coeffs(220.0, 1.8, MIX_RATE)
+		var bp_glass: PackedFloat32Array = _compute_biquad_bp_coeffs(4600.0, 3.0, MIX_RATE)
+		var rx1: float = 0.0
+		var rx2: float = 0.0
+		var ry1: float = 0.0
+		var ry2: float = 0.0
+		var gx1: float = 0.0
+		var gx2: float = 0.0
+		var gy1: float = 0.0
+		var gy2: float = 0.0
+		var f_hum1: float = clamp_nyquist_hz(120.0, MIX_RATE)
+		var f_hum2: float = clamp_nyquist_hz(240.0, MIX_RATE)
+
+		for idx: int in range(sample_count):
+			var t: float = float(idx) * inv_rate
+			var white: float = rng.randf_range(-1.0, 1.0)
+			hp_lp = lerpf(hp_lp, white, hp_alpha)
+			var hp_n: float = white - hp_lp
+
+			var snap: float = hp_n * exp(-t * 1100.0) * 0.95 if t <= 0.008 else 0.0
+			var relay_in: float = white * exp(-t / 0.018) if t <= 0.09 else 0.0
+			var ry: float = bp_relay[0] * relay_in + bp_relay[2] * rx2 - bp_relay[3] * ry1 - bp_relay[4] * ry2
+			rx2 = rx1
+			rx1 = relay_in
+			ry2 = ry1
+			ry1 = ry
+
+			var hum: float = 0.0
+			if t <= 0.065:
+				hum = (sin(TAU * f_hum1 * t) * 0.72 + sin(TAU * f_hum2 * t) * 0.28) * exp(-t / 0.020) * 0.22
+
+			var glass_in: float = 0.0
+			if t >= 0.19 and t <= 0.202:
+				var dt_g: float = t - 0.19
+				glass_in = white * exp(-dt_g / 0.0018)
+			var gy: float = bp_glass[0] * glass_in + bp_glass[2] * gx2 - bp_glass[3] * gy1 - bp_glass[4] * gy2
+			gx2 = gx1
+			gx1 = glass_in
+			gy2 = gy1
+			gy1 = gy
+
+			samples[idx] = snap + ry * 0.85 + hum + gy * 0.24
+	else:
+		var bp_g1: PackedFloat32Array = _compute_biquad_bp_coeffs(3800.0, 3.0, MIX_RATE)
+		var bp_g2: PackedFloat32Array = _compute_biquad_bp_coeffs(5100.0, 3.0, MIX_RATE)
+		var g1x1: float = 0.0
+		var g1x2: float = 0.0
+		var g1y1: float = 0.0
+		var g1y2: float = 0.0
+		var g2x1: float = 0.0
+		var g2x2: float = 0.0
+		var g2y1: float = 0.0
+		var g2y2: float = 0.0
+		var hp_lp: float = 0.0
+		var hp_alpha: float = compute_one_pole_alpha(2600.0, MIX_RATE)
+		var f_hum: float = clamp_nyquist_hz(120.0, MIX_RATE)
+
+		for idx: int in range(sample_count):
+			var t: float = float(idx) * inv_rate
+			var white: float = rng.randf_range(-1.0, 1.0)
+			hp_lp = lerpf(hp_lp, white, hp_alpha)
+			var hp_n: float = white - hp_lp
+
+			var in1: float = 0.0
+			if t >= 0.014 and t <= 0.022:
+				in1 = white * exp(-(t - 0.014) / 0.0012)
+			var y1: float = bp_g1[0] * in1 + bp_g1[2] * g1x2 - bp_g1[3] * g1y1 - bp_g1[4] * g1y2
+			g1x2 = g1x1
+			g1x1 = in1
+			g1y2 = g1y1
+			g1y1 = y1
+
+			var in2: float = 0.0
+			if t >= 0.098 and t <= 0.106:
+				in2 = white * exp(-(t - 0.098) / 0.0010)
+			var y2: float = bp_g2[0] * in2 + bp_g2[2] * g2x2 - bp_g2[3] * g2y1 - bp_g2[4] * g2y2
+			g2x2 = g2x1
+			g2x1 = in2
+			g2y2 = g2y1
+			g2y1 = y2
+
+			var residue: float = 0.0
+			if t <= 0.18:
+				var p_res: float = t / 0.18
+				residue = (sin(TAU * f_hum * t) * 0.06 + hp_n * 0.05) * (1.0 - smoothstep(0.35, 1.0, p_res))
+
+			samples[idx] = y1 * 0.85 + y2 * 0.68 + residue
+
+	return _finalize_safe_psych_pcm(samples, 0.78 if heavy_blackout else 0.70, 0.0025)
 
 
 static func _synthesize_distant_sound_pcm(
@@ -1670,43 +2085,59 @@ static func _synthesize_page_turn_pcm(direction: int) -> PackedByteArray:
 
 
 static func _synthesize_lamp_switch_pcm(turning_on: bool) -> PackedByteArray:
-	var duration_sec: float = 0.068
+	var duration_sec: float = 0.055
 	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var pcm: PackedByteArray = PackedByteArray()
-	pcm.resize(sample_count * 2)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 7103 if turning_on else 7151
-	var f_body: float = clamp_nyquist_hz(1680.0 if turning_on else 1320.0, MIX_RATE)
-	var f_snap: float = clamp_nyquist_hz(3120.0 if turning_on else 2480.0, MIX_RATE)
-	var hp_prev: float = 0.0
-	var lp_prev: float = 0.0
-	var alpha_hp: float = compute_one_pole_alpha(950.0, MIX_RATE)
-	var alpha_lp: float = compute_one_pole_alpha(4600.0 if turning_on else 3600.0, MIX_RATE)
-	var click_b_time: float = 0.011
+	var lp_pre: float = 0.0
+	var hp_pre: float = 0.0
+	var alpha_pre_lp: float = compute_one_pole_alpha(4500.0, MIX_RATE)
+	var alpha_pre_hp: float = compute_one_pole_alpha(1800.0, MIX_RATE)
+	var lp_main: float = 0.0
+	var alpha_main_hp: float = compute_one_pole_alpha(2800.0, MIX_RATE)
+	var bp_body: PackedFloat32Array = _compute_biquad_bp_coeffs(520.0 if turning_on else 410.0, 1.6, MIX_RATE)
+	var bx1: float = 0.0
+	var bx2: float = 0.0
+	var by1: float = 0.0
+	var by2: float = 0.0
+	var f_ping: float = clamp_nyquist_hz(4200.0 if turning_on else 3850.0, MIX_RATE)
+	var latch_time: float = 0.009
 
 	for idx: int in range(sample_count):
-		var t: float = float(idx) / float(MIX_RATE)
-		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lp_prev = lerpf(lp_prev, noise_raw, alpha_lp)
-		hp_prev = lerpf(hp_prev, lp_prev, alpha_hp)
-		var snap_noise: float = lp_prev - hp_prev
+		var t: float = float(idx) * inv_rate
+		var white: float = rng.randf_range(-1.0, 1.0)
+		lp_pre = lerpf(lp_pre, white, alpha_pre_lp)
+		hp_pre = lerpf(hp_pre, lp_pre, alpha_pre_hp)
+		var pre_band: float = lp_pre - hp_pre
 
-		# Primeiro estalo: pressão na mola de latão/baquelite
-		var env_a: float = exp(-t * 240.0)
-		var pulse_a: float = (sin(TAU * f_body * t) * 0.44 + snap_noise * 0.56) * env_a * 0.72
+		# Tempo 1: pré-tensão seca da mola (0 ms)
+		var pre_s: float = pre_band * exp(-t * 480.0) * 0.62
 
-		# Segundo estalo: trava mecânica (~11 ms depois)
-		var pulse_b: float = 0.0
-		if t >= click_b_time:
-			var tb: float = t - click_b_time
-			var env_b: float = exp(-tb * 210.0)
-			pulse_b = (sin(TAU * f_snap * tb) * 0.36 + sin(TAU * (f_body * 0.62) * tb) * 0.28 + snap_noise * 0.48) * env_b
+		# Tempo 2: trava principal de latão/baquelite (9 ms)
+		var latch_s: float = 0.0
+		var body_in: float = 0.0
+		if t >= latch_time:
+			var tb: float = t - latch_time
+			lp_main = lerpf(lp_main, white, alpha_main_hp)
+			var main_hp: float = white - lp_main
+			var click_imp: float = main_hp * exp(-tb * 950.0) * 1.05
+			body_in = white * exp(-tb * 320.0)
+			var spring_ping: float = sin(TAU * f_ping * tb) * 0.055 * exp(-tb * 420.0)
+			latch_s = click_imp + spring_ping
 
-		var sample: float = clampf((pulse_a + pulse_b) * 0.78, -0.92, 0.92)
-		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+		var by: float = bp_body[0] * body_in + bp_body[2] * bx2 - bp_body[3] * by1 - bp_body[4] * by2
+		bx2 = bx1
+		bx1 = body_in
+		by2 = by1
+		by1 = by
 
-	return pcm
+		samples[idx] = pre_s + latch_s + by * 0.78
+
+	return _finalize_safe_psych_pcm(samples, 0.78, 0.0012)
 
 
 static func _compute_biquad_bp_coeffs(center_hz: float, q: float, sample_rate: int = MIX_RATE) -> PackedFloat32Array:
@@ -1925,30 +2356,30 @@ static func _synthesize_dry_click_pcm(duration_sec: float) -> PackedByteArray:
 	return pcm
 
 
-static func _synthesize_watcher_retreat_pcm(duration_sec: float) -> PackedByteArray:
-	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
-	var pcm: PackedByteArray = PackedByteArray()
-	pcm.resize(sample_count * 2)
+static func _synthesize_watcher_retreat_pcm(duration_sec: float = 0.26) -> PackedByteArray:
+	var safe_dur: float = maxf(duration_sec, 0.05)
+	var sample_count: int = maxi(int(round(safe_dur * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9099
-	var lowpass: float = 0.0
-	var lp_alpha: float = compute_one_pole_alpha(450.0, MIX_RATE)
-	var phase: float = 0.0
+	var svf_low: float = 0.0
+	var svf_band: float = 0.0
+	var q_damp: float = 1.0 / 1.6
 
 	for idx: int in range(sample_count):
-		var t: float = float(idx) / float(MIX_RATE)
-		var progress: float = t / maxf(duration_sec, 0.001)
-		var env: float = sin(PI * progress) * (1.0 - progress * 0.35)
-		var noise_raw: float = rng.randf_range(-1.0, 1.0)
-		lowpass = lerpf(lowpass, noise_raw, lp_alpha)
-		var freq: float = clamp_nyquist_hz(lerpf(92.0, 56.0, progress), MIX_RATE)
-		phase += TAU * freq / float(MIX_RATE)
-		var hum: float = sin(phase) * 0.22
-		var sample: float = (lowpass * 0.45 + hum) * env * 0.55
-		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
+		var progress: float = float(idx) / float(maxi(sample_count - 1, 1))
+		var fc: float = clamp_nyquist_hz(lerpf(950.0, 320.0, progress), MIX_RATE)
+		var f_coeff: float = 2.0 * sin(PI * fc / float(MIX_RATE))
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var svf_high: float = white - svf_low - q_damp * svf_band
+		svf_band += f_coeff * svf_high
+		svf_low += f_coeff * svf_band
+		var env: float = smoothstep(0.0, 0.18, progress) * pow(maxf(1.0 - progress, 0.0), 1.45)
+		samples[idx] = svf_band * env
 
-	return pcm
+	return _finalize_safe_psych_pcm(samples, 0.68, 0.008)
 
 
 func _finalize_loop_wav(pcm: PackedByteArray) -> AudioStreamWAV:

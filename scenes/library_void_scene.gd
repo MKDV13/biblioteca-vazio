@@ -952,6 +952,10 @@ func is_lamp_on() -> bool:
 	return _lamp_on
 
 
+func _get_lamp_audio_world_pos() -> Vector3:
+	return Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y)
+
+
 func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false) -> void:
 	var changed: bool = (_lamp_on != enabled)
 	_lamp_on = enabled
@@ -964,10 +968,7 @@ func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false
 		_menger_edge_push_sec = 0.0
 		_apply_effective_lamp_lighting()
 	if play_sound and changed and _audio_player != null:
-		_audio_player.play_lamp_switch_3d(
-			Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y),
-			enabled
-		)
+		_audio_player.play_lamp_switch_3d(_get_lamp_audio_world_pos(), enabled)
 
 
 func toggle_lamp(play_sound: bool = true) -> void:
@@ -1015,7 +1016,7 @@ func _start_lamp_flicker(sound_enabled: bool) -> void:
 	_lamp_flicker_elapsed = 0.0
 	_lamp_flicker_active = true
 	if sound_enabled and _audio_player != null:
-		_audio_player.play_lamp_flicker()
+		_audio_player.play_lamp_flicker_3d(_get_lamp_audio_world_pos(), 0.95)
 
 
 func _apply_effective_lamp_lighting() -> void:
@@ -1601,7 +1602,7 @@ func _compute_psychological_sfx_position(ev_id: String, channel: String, ev_seed
 	if channel == "desk":
 		return Vector3(side_sign * 0.32, DESK_SURFACE_Y + 0.10, 0.04)
 	if channel == "lamp":
-		return Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.35, LAMP_POS_XZ.y)
+		return _get_lamp_audio_world_pos()
 	if channel == "shelf" or channel == "watcher":
 		return cam_pos + cam_basis.x * (side_sign * 5.2) - cam_basis.z * 4.5
 	if ev_id == "mega_distant_vault_hum" or ev_id == "mega_pendulum_void_echo" or ev_id == "mega_infinite_bell_toll" or ev_id == "chrono_midnight_bell_loop":
@@ -1660,16 +1661,26 @@ func _execute_psychological_event(event_def: Dictionary) -> void:
 	if channel == "lamp":
 		if ev_id == "nycto_blackout_blink":
 			_start_psych_lamp_override("blackout_blink", clampf(duration_sec * 0.16, 0.18, 0.35), magnitude)
+			if sound_enabled:
+				_audio_player.play_lamp_power_cut_3d(_get_lamp_audio_world_pos(), true)
+		elif ev_id == "nycto_cold_halo_flash":
+			_start_psych_lamp_override("breathe", duration_sec, magnitude)
+			if sound_enabled:
+				_audio_player.play_lamp_power_cut_3d(_get_lamp_audio_world_pos(), false)
+		elif ev_id == "nycto_amber_chill_shift":
+			_start_psych_lamp_override("breathe", duration_sec, magnitude)
 		elif ev_id == "nycto_unlit_switch_click":
 			if not _lamp_on and (ev_seed & 1) == 1:
 				set_lamp_on(true, sound_enabled, false)
 			else:
 				if sound_enabled:
-					_audio_player.play_lamp_switch_3d(Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y), true)
+					_audio_player.play_lamp_switch_3d(_get_lamp_audio_world_pos(), true)
 				if _lamp_on:
 					_start_psych_lamp_override("breathe", duration_sec, magnitude * 0.5)
 		elif ev_id == "auto_living_lamp_lean":
 			_start_psych_lamp_override("lean_dim", duration_sec, magnitude)
+			if sound_enabled:
+				_audio_player.play_lamp_flicker_3d(_get_lamp_audio_world_pos(), 0.72)
 			if _lamp_on and intensity >= 3 and posmod(ev_seed, 3) == 0:
 				set_lamp_on(false, sound_enabled, false)
 		else:
