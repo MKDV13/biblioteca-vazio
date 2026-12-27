@@ -228,7 +228,7 @@ static func build_book_projection(
 
 	for page_idx: int in range(pages.size()):
 		var page_dict: Dictionary = pages[page_idx] as Dictionary if pages[page_idx] is Dictionary else {}
-		var heading: String = str(page_dict.get("heading", "Página %d" % (page_idx + 1)))
+		var heading: String = str(page_dict.get("heading", Localization.t("apocrypha.page_heading_fallback", {"num": page_idx + 1})))
 		var body: String = str(page_dict.get("body", ""))
 		var footnote: String = str(page_dict.get("footnote", ""))
 		var diagram: String = str(page_dict.get("diagram", ""))
@@ -356,7 +356,7 @@ func build_apocrypha_shelf_projections() -> Array[ShelfProjection]:
 		for rec: Dictionary in standalone_books:
 			var book_proj: ShelfProjection = build_book_projection(
 				str(rec["book_id"]),
-				STANDALONE_ROW_LABEL,
+				Localization.t("apocrypha.standalone_row"),
 				STANDALONE_ROW_INDEX,
 				int(rec["discovered_order"])
 			)

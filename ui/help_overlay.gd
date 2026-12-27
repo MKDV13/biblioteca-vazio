@@ -6,6 +6,7 @@ signal closed()
 var _title_label: Label = null
 var _footer_label: Label = null
 var _close_button: Button = null
+var _columns_scroll: ScrollContainer = null
 var _localized_labels: Array[Dictionary] = []
 
 
@@ -29,6 +30,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func open_help() -> void:
 	visible = true
+	if _columns_scroll != null:
+		_columns_scroll.scroll_vertical = 0
 
 
 func close_help() -> void:
@@ -95,7 +98,9 @@ func _add_shortcut_section(parent: HBoxContainer, heading_key: String, rows: Arr
 
 		var key_lbl: Label = Label.new()
 		key_lbl.text = Localization.t(k_key)
-		key_lbl.custom_minimum_size = Vector2(118.0, 0.0)
+		key_lbl.custom_minimum_size = Vector2(104.0, 0.0)
+		key_lbl.size_flags_horizontal = Control.SIZE_FILL
+		key_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		key_lbl.add_theme_font_size_override("font_size", 12)
 		key_lbl.add_theme_color_override("font_color", Color(1.0, 0.89, 0.64, 1.0))
 		line.add_child(key_lbl)
@@ -160,11 +165,19 @@ func _build_ui() -> void:
 	_close_button.pressed.connect(close_help)
 	top_bar.add_child(_close_button)
 
+	_columns_scroll = ScrollContainer.new()
+	_columns_scroll.name = "HelpColumnsScroll"
+	_columns_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_columns_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_columns_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_columns_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	root_vbox.add_child(_columns_scroll)
+
 	var columns: HBoxContainer = HBoxContainer.new()
 	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	columns.add_theme_constant_override("separation", 12)
-	root_vbox.add_child(columns)
+	_columns_scroll.add_child(columns)
 
 	_localized_labels.clear()
 	_add_shortcut_section(columns, "help.section_explore", [
@@ -203,6 +216,7 @@ func _build_ui() -> void:
 
 	_footer_label = Label.new()
 	_footer_label.text = Localization.t("help.footer")
+	_footer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_footer_label.add_theme_font_size_override("font_size", 12)
 	_footer_label.add_theme_color_override("font_color", Color(0.75, 0.67, 0.56, 1.0))
 	root_vbox.add_child(_footer_label)

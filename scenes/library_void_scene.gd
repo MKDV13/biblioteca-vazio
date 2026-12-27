@@ -190,9 +190,11 @@ const MENGER_EDGE_MARGIN_METERS: float = 0.15
 const MENGER_BEACON_INTERACT_MAX_DIST: float = 5.5
 const MENGER_BEACON_PROXIMITY_DIST: float = 1.35
 
+const USER_SETTINGS_SAVE_DEBOUNCE_SEC: float = 1.5
+
 var _repository: CatalogRepository = CatalogRepository.new()
 var _snapshot: CatalogSnapshot = null
-var _origin_label: String = "indisponível"
+var _origin_label: String = ""
 var _user_settings: UserSettings = UserSettings.new()
 var _reading_state: ReadingStateStore = ReadingStateStore.new()
 var _apocrypha_store: ApocryphaStateStore = ApocryphaStateStore.new()
@@ -256,6 +258,7 @@ var _apoc_cache_misses: int = 0
 var _apoc_last_spread_was_cache_hit: bool = false
 var _apoc_last_spread_apply_ms: float = 0.0
 var _user_settings_dirty: bool = false
+var _user_settings_save_debounce_sec: float = 0.0
 var _mood_vignette_scale: float = 1.0
 var _search_highlight_source_ids: Dictionary = {}
 var _async_import_worker: AsyncImportWorker = AsyncImportWorker.new()
@@ -502,6 +505,7 @@ var _command_palette: CommandPalettePanel = null
 var _settings_panel: SettingsPanel = null
 var _help_overlay: HelpOverlay = null
 var _pause_menu: PauseMenuPanel = null
+var _admin_layer: CanvasLayer = null
 var _admin_panel: AdminDebugPanel = null
 var _debug_pacing_multiplier: float = 1.0
 
@@ -634,14 +638,31 @@ func get_active_arena_radius() -> float:
 	return _active_arena_radius
 
 
+static func is_admin_panel_allowed(
+	debug_build: bool = OS.is_debug_build(),
+	editor_feature: bool = OS.has_feature("editor"),
+	cmdline_user_args: PackedStringArray = OS.get_cmdline_user_args()
+) -> bool:
+	if debug_build or editor_feature:
+		return true
+	for raw_arg: String in cmdline_user_args:
+		if raw_arg.strip_edges() == "--admin-panel":
+			return true
+	return false
+
+
 func _ready() -> void:
 	_event_rng.randomize()
 	if DisplayServer.get_name() != "headless":
 		_scheduler.randomize_seed()
 	_user_settings = UserSettings.new()
+	var loaded_settings_err: int = ERR_FILE_NOT_FOUND
 	if not _settings_path.is_empty():
-		_user_settings.load_from_path(_settings_path)
+		loaded_settings_err = _user_settings.load_from_path(_settings_path)
+	if loaded_settings_err != OK and _auto_save_enabled:
+		_user_settings.language = UserSettings.resolve_initial_locale_from_os()
 	Localization.set_locale(_user_settings.language)
+	_origin_label = Localization.t("status.origin_unavailable")
 	_reading_state = ReadingStateStore.new()
 	if not _reading_state_path.is_empty():
 		_reading_state.load_from_path(_reading_state_path)
@@ -684,7 +705,6 @@ func _ready() -> void:
 	_build_settings_overlay()
 	_build_help_overlay()
 	_build_pause_menu_overlay()
-	_build_admin_debug_overlay()
 	_apply_user_settings()
 	_restore_desk_tactile_state()
 	_load_initial_catalog()
@@ -714,6 +734,7 @@ func _exit_tree() -> void:
 		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
 			_user_settings.save_to_path(_settings_path)
 			_user_settings_dirty = false
+			_user_settings_save_debounce_sec = 0.0
 	_clear_recent_books_craft()
 	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 		_recent_books_stack.clear_stack()
@@ -746,8 +767,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _is_modal_open():
 				_idle_elapsed_sec = 0.0
 			if key_event.keycode == KEY_F9:
-				toggle_admin_panel()
-				_mark_input_handled()
+				if is_admin_panel_allowed():
+					toggle_admin_panel()
+					_mark_input_handled()
 				return
 			if key_event.keycode == KEY_F1:
 				_on_help_toggle_requested()
@@ -924,6 +946,7 @@ func _process(delta: float) -> void:
 
 	_update_optical_zoom(delta)
 	_update_camera_micro_physics(delta)
+	_step_user_settings_save_debounce(delta)
 	_step_psychological_transients(delta)
 	_update_temporal_events(delta)
 
@@ -2638,11 +2661,11 @@ func _return_to_desk() -> void:
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	if _hud != null:
-		var detail: String = "De volta à mesa"
+		var detail: String = Localization.t("status.returned_to_desk")
 		if _book_anim_state.state == BookAnimationState.State.CARRYING:
-			detail = "De volta à mesa — clique na mesa para depositar e abrir"
+			detail = Localization.t("status.returned_to_desk_carrying")
 		elif _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK:
-			detail = "Livro aberto na mesa — folheie com ◀/▶ ou abra o Leitor 2D"
+			detail = Localization.t("status.returned_to_desk_open")
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
 
 
@@ -3307,6 +3330,22 @@ func _build_audio() -> void:
 	add_child(_audio_player)
 
 
+func _mark_user_settings_dirty() -> void:
+	_user_settings_dirty = true
+	_user_settings_save_debounce_sec = USER_SETTINGS_SAVE_DEBOUNCE_SEC
+
+
+func _step_user_settings_save_debounce(delta: float) -> void:
+	if not _user_settings_dirty or not _auto_save_enabled or _settings_path.is_empty():
+		return
+	if _user_settings_save_debounce_sec <= 0.0:
+		return
+	_user_settings_save_debounce_sec = maxf(0.0, _user_settings_save_debounce_sec - maxf(delta, 0.0))
+	if _user_settings_save_debounce_sec <= 0.0 and _user_settings != null:
+		_user_settings.save_to_path(_settings_path)
+		_user_settings_dirty = false
+
+
 func _on_master_volume_changed(volume: float) -> void:
 	if _audio_player == null:
 		return
@@ -3314,7 +3353,7 @@ func _on_master_volume_changed(volume: float) -> void:
 	_audio_player.set_master_volume(norm_vol)
 	if _user_settings != null:
 		_user_settings.master_volume = norm_vol
-		_user_settings_dirty = true
+		_mark_user_settings_dirty()
 	if _pause_menu != null:
 		_pause_menu.set_master_volume(norm_vol)
 
@@ -3582,24 +3621,45 @@ func _on_quit_requested() -> void:
 	if _auto_save_enabled:
 		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
 			_reading_state.save_to_path(_reading_state_path)
+		if _apocrypha_store != null and _apocrypha_store.is_dirty() and not _apocrypha_state_path.is_empty():
+			_apocrypha_store.save_to_file(_apocrypha_state_path)
 		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
 			_user_settings.save_to_path(_settings_path)
 			_user_settings_dirty = false
+			_user_settings_save_debounce_sec = 0.0
 	if is_inside_tree():
 		get_tree().quit()
 
 
+func has_admin_debug_panel() -> bool:
+	return _admin_panel != null and is_instance_valid(_admin_panel)
+
+
+func _ensure_admin_panel_created() -> AdminDebugPanel:
+	if _admin_panel != null and is_instance_valid(_admin_panel):
+		return _admin_panel
+	if not is_admin_panel_allowed():
+		return null
+	_build_admin_debug_overlay()
+	return _admin_panel
+
+
 func _build_admin_debug_overlay() -> void:
-	var admin_layer: CanvasLayer = CanvasLayer.new()
-	admin_layer.name = "AdminDebugLayer"
-	admin_layer.layer = 17
-	add_child(admin_layer)
+	if _admin_panel != null and is_instance_valid(_admin_panel):
+		return
+	if _admin_layer == null or not is_instance_valid(_admin_layer):
+		_admin_layer = CanvasLayer.new()
+		_admin_layer.name = "AdminDebugLayer"
+		_admin_layer.layer = 17
+		add_child(_admin_layer)
 
 	_admin_panel = AdminDebugPanel.new()
 	_admin_panel.name = "AdminDebugPanel"
 	_admin_panel.visible = false
 	_admin_panel.set_process(false)
-	admin_layer.add_child(_admin_panel)
+	_admin_layer.add_child(_admin_panel)
+	if not _admin_panel.is_inside_tree():
+		_admin_panel._ready()
 	_admin_panel.close_requested.connect(_on_admin_panel_closed)
 	_admin_panel.telemetry_refresh_requested.connect(_refresh_admin_panel_state)
 	_admin_panel.trigger_event_requested.connect(_on_admin_trigger_event_requested)
@@ -3618,21 +3678,24 @@ func _build_admin_debug_overlay() -> void:
 
 
 func get_admin_debug_panel() -> AdminDebugPanel:
-	return _admin_panel
+	return _ensure_admin_panel_created()
 
 
 func is_admin_panel_open() -> bool:
-	return _admin_panel != null and _admin_panel.is_panel_open()
+	return _admin_panel != null and is_instance_valid(_admin_panel) and _admin_panel.is_panel_open()
 
 
 func toggle_admin_panel() -> bool:
-	if _admin_panel == null:
+	if not is_admin_panel_allowed():
 		return false
-	if _admin_panel.is_panel_open():
-		_admin_panel.close_panel()
+	var panel: AdminDebugPanel = _ensure_admin_panel_created()
+	if panel == null:
 		return false
-	_prepare_for_modal(_admin_panel)
-	_admin_panel.open_panel(_build_admin_state_snapshot())
+	if panel.is_panel_open():
+		panel.close_panel()
+		return false
+	_prepare_for_modal(panel)
+	panel.open_panel(_build_admin_state_snapshot())
 	_sync_modal_ui_state()
 	return true
 
@@ -3781,7 +3844,7 @@ func _on_admin_horror_intensity_changed(intensity: int) -> void:
 	_scheduler.set_horror_intensity(clamped)
 	if _user_settings != null:
 		_user_settings.horror_intensity = clamped
-		_user_settings_dirty = true
+		_mark_user_settings_dirty()
 	_refresh_admin_panel_state()
 
 
@@ -3936,6 +3999,9 @@ func refresh_localization() -> void:
 		_help_overlay.refresh_localization()
 	if _pause_menu != null:
 		_pause_menu.refresh_localization()
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf):
+			shelf.refresh_localization()
 	_invalidate_live_page_generation(true, false)
 	_invalidate_apocrypha_page_cache(true)
 	if not _active_apocryphal_book_id.is_empty() and _book_anim_state.has_active_book():
@@ -4401,7 +4467,7 @@ func _on_events_toggle_requested() -> void:
 		_scheduler.set_profile(AtmosphereScheduler.PROFILE_LIMINAL)
 	if _user_settings != null:
 		_user_settings.event_profile = "full_liminal" if next_state else "off"
-		_user_settings_dirty = true
+		_mark_user_settings_dirty()
 	if not next_state:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
@@ -4421,7 +4487,7 @@ func _on_audio_mute_toggle_requested() -> void:
 	_audio_player.set_muted(next_muted)
 	if _user_settings != null:
 		_user_settings.muted = next_muted
-		_user_settings_dirty = true
+		_mark_user_settings_dirty()
 	if _hud != null:
 		_hud.set_audio_muted(next_muted)
 	if _pause_menu != null:
@@ -5652,11 +5718,12 @@ func _on_settings_panel_changed(settings: UserSettings) -> void:
 	var prev_mode: String = _user_settings.architecture_mode
 	var prev_lang: String = _user_settings.language
 	_user_settings.apply_from_dictionary(settings.to_dictionary())
-	_user_settings_dirty = true
+	_mark_user_settings_dirty()
 	_apply_user_settings()
 	if _user_settings.language != prev_lang and _auto_save_enabled and not _settings_path.is_empty():
 		_user_settings.save_to_path(_settings_path)
 		_user_settings_dirty = false
+		_user_settings_save_debounce_sec = 0.0
 	if _user_settings.architecture_mode != prev_mode:
 		_sync_taygeta_architecture(true)
 
@@ -6228,7 +6295,7 @@ func _apply_book_in_hand_visuals(group: ShelfBookGroup) -> void:
 
 	var label_title: String = group.title
 	if group.page_count > 1:
-		label_title += " (%d pág.)" % group.page_count
+		label_title += Localization.t("status.book_pages_suffix", {"count": group.page_count})
 	if _hud != null:
 		_hud.set_desk_book_mode(false)
 		_hud.set_carried_book(label_title)
@@ -6251,11 +6318,11 @@ func _begin_deposit_carried_book() -> void:
 
 	_clear_hand_postit_tabs()
 	_sync_desk_book_mount(false)
-	var start_global: Transform3D = (
-		_hand_book_mesh_node.global_transform
-		if _hand_book_mesh_node != null
-		else (_hand_book_pivot.global_transform if _hand_book_pivot != null else _desk_book_rig.get_desk_closed_global_transform())
-	)
+	var start_global: Transform3D = _desk_book_rig.get_desk_closed_global_transform()
+	if _hand_book_mesh_node != null:
+		start_global = _hand_book_mesh_node.global_transform if _hand_book_mesh_node.is_inside_tree() else _hand_book_mesh_node.transform
+	elif _hand_book_pivot != null:
+		start_global = _hand_book_pivot.global_transform if _hand_book_pivot.is_inside_tree() else _hand_book_pivot.transform
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _hud != null:
@@ -7953,7 +8020,7 @@ func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
 		var rumble_pos: Vector3 = target_new_slot.get("position", target_shelf.position) as Vector3
 		_audio_player.play_shelf_rumble_3d(rumble_pos, true)
 	if _hud != null:
-		var title: String = target_shelf.projection.title if target_shelf.projection != null else "Estante"
+		var title: String = target_shelf.projection.title if target_shelf.projection != null else Localization.t("shelf.default_title")
 		_hud.set_status(
 			_origin_label,
 			_active_shelves.size(),
@@ -8507,6 +8574,8 @@ func _enqueue_live_page_item_job(
 		"tags": tags,
 		"locator": item.locator.strip_edges(),
 		"fallback_body_base": _build_live_page_fallback_body_base(item),
+		"page_labels": ProceduralPageComposer.build_labels_context(),
+		"ref_template": Localization.t("page.ref_line"),
 		"base_paper": _get_live_page_base_paper_snapshot(),
 		"has_prefetched_media": false,
 		"prefetched_ok": false,
@@ -8588,6 +8657,7 @@ func _enqueue_flyleaf_job(
 		"book_title": book_title,
 		"subtitle": subtitle,
 		"total_pages": total_pages,
+		"page_labels": ProceduralPageComposer.build_labels_context(),
 		"base_paper": _get_live_page_base_paper_snapshot(),
 		"done": false,
 		"composed_image": null,
@@ -8665,6 +8735,8 @@ func _live_page_worker_task(job: Dictionary) -> void:
 	var composed: Image = null
 	var loaded_media_result: MediaLoadResult = null
 
+	var page_labels_var: Variant = job.get("page_labels", {})
+	var page_labels: Dictionary = page_labels_var as Dictionary if page_labels_var is Dictionary else {}
 	if bool(job.get("is_endleaf", false)):
 		if base_paper != null and not base_paper.is_empty():
 			composed = base_paper.duplicate() as Image
@@ -8685,7 +8757,8 @@ func _live_page_worker_task(job: Dictionary) -> void:
 			int(job.get("total_pages", 0)),
 			base_paper,
 			LIVE_PAGE_TEX_WIDTH,
-			LIVE_PAGE_TEX_HEIGHT
+			LIVE_PAGE_TEX_HEIGHT,
+			page_labels
 		)
 	else:
 		var page_title: String = str(job.get("page_title", ""))
@@ -8760,7 +8833,8 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				side,
 				base_paper,
 				LIVE_PAGE_IMAGE_TEX_WIDTH,
-				LIVE_PAGE_IMAGE_TEX_HEIGHT
+				LIVE_PAGE_IMAGE_TEX_HEIGHT,
+				page_labels
 			)
 		elif media_ok and media_kind == "text":
 			var body_slice: String = media_text
@@ -8774,14 +8848,16 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				tags,
 				base_paper,
 				LIVE_PAGE_TEX_WIDTH,
-				LIVE_PAGE_TEX_HEIGHT
+				LIVE_PAGE_TEX_HEIGHT,
+				page_labels
 			)
 		else:
 			var fallback_body: String = fallback_body_base
 			if fallback_body.is_empty() and not media_error.strip_edges().is_empty():
 				fallback_body = media_error.strip_edges()
 			if fallback_body.is_empty() and not locator.is_empty():
-				fallback_body = "Ref: %s" % locator
+				var ref_tmpl: String = str(job.get("ref_template", "Ref: {locator}"))
+				fallback_body = ref_tmpl.replace("{locator}", locator)
 			composed = ProceduralPageComposer.compose_text_page(
 				page_title,
 				fallback_body,
@@ -8790,7 +8866,8 @@ func _live_page_worker_task(job: Dictionary) -> void:
 				tags,
 				base_paper,
 				LIVE_PAGE_TEX_WIDTH,
-				LIVE_PAGE_TEX_HEIGHT
+				LIVE_PAGE_TEX_HEIGHT,
+				page_labels
 			)
 
 	if _is_live_page_job_cancelled(job_gen):
@@ -9071,7 +9148,7 @@ func _build_live_page_fallback_body_base(item: ShelfItem) -> String:
 		if not item.anchor.note.strip_edges().is_empty():
 			lines.append(item.anchor.note.strip_edges())
 		if not item.anchor.date.strip_edges().is_empty():
-			lines.append("Data: %s" % item.anchor.date.strip_edges())
+			lines.append(Localization.t("page.date_line", {"date": item.anchor.date.strip_edges()}))
 		if not item.anchor.meta.is_empty():
 			var meta_keys: Array = item.anchor.meta.keys()
 			meta_keys.sort()
@@ -9103,7 +9180,7 @@ func _format_live_page_meta_value(value: Variant) -> String:
 				parts.append(text)
 		return ", ".join(parts)
 	if value is bool:
-		return "sim" if (value as bool) else "nao"
+		return Localization.t("preview.bool_yes" if (value as bool) else "preview.bool_no")
 	return str(value).strip_edges()
 
 

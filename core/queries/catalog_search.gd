@@ -1,19 +1,80 @@
 class_name CatalogSearch
 extends RefCounted
 
+const COLOR_FILTER_PREFIXES: Array[String] = [
+	"cor:", "color:", "farbe:", "couleur:", "colore:", "kolor:", "цвет:", "колір:", "renk:",
+]
+
+const TYPE_FILTER_PREFIXES: Array[String] = [
+	"tipo:", "type:", "typ:", "formato:", "format:", "тип:", "tur:",
+]
+
 const COLOR_ALIASES: Dictionary = {
 	"amarelo": "yellow",
 	"amarela": "yellow",
+	"amarillo": "yellow",
+	"amarilla": "yellow",
 	"yellow": "yellow",
+	"gelb": "yellow",
+	"jaune": "yellow",
+	"giallo": "yellow",
+	"gialla": "yellow",
+	"zolty": "yellow",
+	"zolta": "yellow",
+	"желтый": "yellow",
+	"желтая": "yellow",
+	"жовтий": "yellow",
+	"жовта": "yellow",
+	"sari": "yellow",
 	"rosa": "pink",
 	"pink": "pink",
+	"rose": "pink",
+	"rozowy": "pink",
+	"rozowa": "pink",
+	"розовый": "pink",
+	"розовая": "pink",
+	"рожевий": "pink",
+	"рожева": "pink",
+	"pembe": "pink",
 	"azul": "blue",
 	"blue": "blue",
+	"blau": "blue",
+	"bleu": "blue",
+	"blu": "blue",
+	"azzurro": "blue",
+	"niebieski": "blue",
+	"синий": "blue",
+	"синяя": "blue",
+	"голубой": "blue",
+	"синій": "blue",
+	"синя": "blue",
+	"блакитний": "blue",
+	"mavi": "blue",
 	"verde": "green",
 	"green": "green",
+	"grun": "green",
+	"vert": "green",
+	"zielony": "green",
+	"зеленый": "green",
+	"зелена": "green",
+	"зелений": "green",
+	"yesil": "green",
 	"branco": "white",
 	"branca": "white",
+	"blanco": "white",
+	"blanca": "white",
 	"white": "white",
+	"weiss": "white",
+	"blanc": "white",
+	"bianco": "white",
+	"bianca": "white",
+	"bialy": "white",
+	"biala": "white",
+	"белый": "white",
+	"белая": "white",
+	"білий": "white",
+	"біла": "white",
+	"beyaz": "white",
 }
 
 const TYPE_ALIASES: Dictionary = {
@@ -26,6 +87,16 @@ const TYPE_ALIASES: Dictionary = {
 	"xlsm": "xlsx",
 	"xls": "xlsx",
 	"excel": "xlsx",
+	"planilha": "xlsx",
+	"spreadsheet": "xlsx",
+	"hoja": "xlsx",
+	"tabelle": "xlsx",
+	"feuille": "xlsx",
+	"foglio": "xlsx",
+	"arkusz": "xlsx",
+	"таблица": "xlsx",
+	"таблиця": "xlsx",
+	"tablo": "xlsx",
 	"xlsx_workbook": "xlsx",
 	"pptx": "pptx",
 	"ppt": "pptx",
@@ -34,11 +105,26 @@ const TYPE_ALIASES: Dictionary = {
 	"pptx_deck": "pptx",
 	"imagem": "imagem",
 	"imagens": "imagem",
+	"imagen": "imagem",
 	"image": "imagem",
 	"img": "imagem",
+	"bild": "imagem",
+	"photo": "imagem",
+	"foto": "imagem",
+	"immagine": "imagem",
+	"obraz": "imagem",
+	"изображение": "imagem",
+	"зображення": "imagem",
+	"resim": "imagem",
+	"gorsel": "imagem",
 	"image_file": "imagem",
 	"texto": "texto",
 	"text": "texto",
+	"texte": "texto",
+	"testo": "texto",
+	"tekst": "texto",
+	"текст": "texto",
+	"metin": "texto",
 	"txt": "texto",
 	"md": "texto",
 	"text_doc": "texto",
@@ -47,6 +133,13 @@ const TYPE_ALIASES: Dictionary = {
 	"csv_table": "csv",
 	"pasta": "pasta",
 	"folder": "pasta",
+	"carpeta": "pasta",
+	"ordner": "pasta",
+	"dossier": "pasta",
+	"cartella": "pasta",
+	"katalog": "pasta",
+	"папка": "pasta",
+	"klasor": "pasta",
 	"album": "pasta",
 	"image_folder": "pasta",
 	"notebook_scan": "pasta",
@@ -58,7 +151,7 @@ const TYPE_ALIASES: Dictionary = {
 
 
 static func normalize_text(raw: String) -> String:
-	var value: String = raw.strip_edges().to_lower()
+	var value: String = raw.strip_edges().replace("İ", "i").replace("I\u0307", "i").replace("i\u0307", "i").to_lower()
 	if value.is_empty():
 		return ""
 	var pairs: Array[PackedStringArray] = [
@@ -67,14 +160,17 @@ static func normalize_text(raw: String) -> String:
 		PackedStringArray(["ã", "a"]),
 		PackedStringArray(["â", "a"]),
 		PackedStringArray(["ä", "a"]),
+		PackedStringArray(["ą", "a"]),
 		PackedStringArray(["é", "e"]),
 		PackedStringArray(["è", "e"]),
 		PackedStringArray(["ê", "e"]),
 		PackedStringArray(["ë", "e"]),
+		PackedStringArray(["ę", "e"]),
 		PackedStringArray(["í", "i"]),
 		PackedStringArray(["ì", "i"]),
 		PackedStringArray(["î", "i"]),
 		PackedStringArray(["ï", "i"]),
+		PackedStringArray(["ı", "i"]),
 		PackedStringArray(["ó", "o"]),
 		PackedStringArray(["ò", "o"]),
 		PackedStringArray(["õ", "o"]),
@@ -85,11 +181,28 @@ static func normalize_text(raw: String) -> String:
 		PackedStringArray(["û", "u"]),
 		PackedStringArray(["ü", "u"]),
 		PackedStringArray(["ç", "c"]),
+		PackedStringArray(["ć", "c"]),
 		PackedStringArray(["ñ", "n"]),
+		PackedStringArray(["ń", "n"]),
+		PackedStringArray(["ł", "l"]),
+		PackedStringArray(["ś", "s"]),
+		PackedStringArray(["ş", "s"]),
+		PackedStringArray(["ź", "z"]),
+		PackedStringArray(["ż", "z"]),
+		PackedStringArray(["ğ", "g"]),
+		PackedStringArray(["ß", "ss"]),
+		PackedStringArray(["ё", "е"]),
 	]
 	for pair: PackedStringArray in pairs:
 		value = value.replace(pair[0], pair[1])
 	return value
+
+
+static func _starts_with_any_prefix(text: String, prefixes: Array[String]) -> bool:
+	for prefix: String in prefixes:
+		if text.begins_with(prefix):
+			return true
+	return false
 
 
 static func parse_query(raw_query: String) -> Dictionary:
@@ -116,7 +229,7 @@ static func parse_query(raw_query: String) -> Dictionary:
 			continue
 
 		var lowered: String = normalize_text(tok)
-		if lowered.begins_with("cor:") or lowered.begins_with("color:"):
+		if _starts_with_any_prefix(lowered, COLOR_FILTER_PREFIXES):
 			var c_val: String = lowered.substr(lowered.find(":") + 1).strip_edges()
 			if not c_val.is_empty():
 				var canonical_color: String = str(COLOR_ALIASES.get(c_val, c_val))
@@ -125,7 +238,7 @@ static func parse_query(raw_query: String) -> Dictionary:
 					colors.append(canonical_color)
 			continue
 
-		if lowered.begins_with("tipo:") or lowered.begins_with("type:"):
+		if _starts_with_any_prefix(lowered, TYPE_FILTER_PREFIXES):
 			var t_val: String = lowered.substr(lowered.find(":") + 1).strip_edges()
 			if not t_val.is_empty():
 				var canonical_type: String = str(TYPE_ALIASES.get(t_val, t_val))
@@ -338,11 +451,19 @@ static func search(
 		var score: int = term_score + (tags.size() * 30) + (colors.size() * 25) + (types.size() * 10) + kind_bonus
 		var display_title: String = anchor.title.strip_edges()
 		if display_title.is_empty():
-			display_title = ("Post-it em %s" % anchor.locator) if is_pi else anchor.locator
+			display_title = Localization.t("search.postit_at", {"locator": anchor.locator}) if is_pi else anchor.locator
 
 		var subtitle: String = "%s · %s" % [src_title, anchor.locator]
 		if is_pi:
-			subtitle = "%s · %s · post-it %s" % [src_title, anchor.locator, pi_color]
+			var color_key: String = "preview.color_" + pi_color
+			var localized_color: String = Localization.t(color_key)
+			if localized_color == color_key:
+				localized_color = pi_color
+			subtitle = Localization.t("search.postit_subtitle", {
+				"source": src_title,
+				"locator": anchor.locator,
+				"color": localized_color,
+			})
 
 		results.append({
 			"source_id": anchor.source_id,
@@ -407,7 +528,7 @@ static func search(
 				"item_index": item_idx,
 				"match_kind": "fulltext",
 				"title": hit_title,
-				"subtitle": "%s · %s · texto" % [src_title, loc],
+				"subtitle": Localization.t("search.fulltext_subtitle", {"source": src_title, "locator": loc}),
 				"snippet": hit_snippet,
 				"postit_color": "",
 				"score": ft_score,

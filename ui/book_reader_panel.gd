@@ -603,6 +603,7 @@ func _refresh_projection_view(requested_index: int) -> void:
 	if _projection == null:
 		if _header_title_label != null:
 			_header_title_label.text = Localization.t("reader.title")
+			_header_title_label.tooltip_text = _header_title_label.text
 		_show_empty_shelf_state()
 		return
 
@@ -611,6 +612,7 @@ func _refresh_projection_view(requested_index: int) -> void:
 			"title": _projection.title,
 			"count": _projection.items.size(),
 		})
+		_header_title_label.tooltip_text = _header_title_label.text
 	if _projection.items.is_empty():
 		_show_empty_shelf_state()
 		return
@@ -1365,6 +1367,7 @@ func refresh_localization() -> void:
 				"title": _projection.title,
 				"count": _projection.items.size(),
 			})
+		_header_title_label.tooltip_text = _header_title_label.text
 	if _theme_selector != null:
 		var saved_sel: int = _theme_selector.selected
 		for idx: int in range(THEME_IDS.size()):
@@ -2084,8 +2087,12 @@ func _build_ui() -> void:
 
 	_header_title_label = Label.new()
 	_header_title_label.text = Localization.t("reader.title")
+	_header_title_label.tooltip_text = _header_title_label.text
 	_header_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_header_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_header_title_label.custom_minimum_size = Vector2(100.0, 0.0)
+	_header_title_label.clip_text = true
+	_header_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_header_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_header_title_label.add_theme_font_size_override("font_size", 17)
 	top_bar.add_child(_header_title_label)
 

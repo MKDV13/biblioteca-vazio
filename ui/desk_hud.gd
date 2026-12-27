@@ -832,7 +832,7 @@ func _build_ui() -> void:
 
 	_desk_book_label = Label.new()
 	_desk_book_label.name = "DeskBookTitleLabel"
-	_desk_book_label.custom_minimum_size = Vector2(260.0, 0.0)
+	_desk_book_label.custom_minimum_size = Vector2(180.0, 0.0)
 	_desk_book_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_desk_book_label.clip_text = true
 	_desk_book_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -859,7 +859,7 @@ func _build_ui() -> void:
 	_desk_favorite_button.name = "DeskFavoriteButton"
 	_desk_favorite_button.text = "☆"
 	_desk_favorite_button.custom_minimum_size = Vector2(28.0, 0.0)
-	_desk_favorite_button.tooltip_text = "Marcar como favorito"
+	_desk_favorite_button.tooltip_text = Localization.t("hud.favorite_add_tooltip")
 	_style_pill_button(_desk_favorite_button)
 	_desk_favorite_button.add_theme_font_size_override("font_size", 14)
 	_desk_favorite_button.pressed.connect(_on_desk_favorite_pressed)
@@ -1091,10 +1091,11 @@ func _build_ui() -> void:
 	_key_guide_label.anchor_right = 1.0
 	_key_guide_label.anchor_top = 0.0
 	_key_guide_label.anchor_bottom = 0.0
-	_key_guide_label.offset_left = -320.0
+	_key_guide_label.offset_left = -460.0
 	_key_guide_label.offset_right = -18.0
 	_key_guide_label.offset_top = 14.0
 	_key_guide_label.offset_bottom = 34.0
+	_key_guide_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_key_guide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_key_guide_label.add_theme_font_size_override("font_size", 12)
 	_key_guide_label.add_theme_color_override("font_color", COLOR_KEY_GUIDE)

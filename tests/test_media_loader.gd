@@ -54,7 +54,7 @@ func test_missing_path_returns_explicit_missing() -> bool:
 		"notebook_scan",
 		2017,
 		"2017-08-14",
-		"res://data/sample_sources/caderno_2017",
+		"res://data/sample_sources/_missing_test_caderno",
 		48,
 		"page"
 	)
@@ -76,7 +76,7 @@ func test_csv_returns_missing_or_unsupported() -> bool:
 		"notion_table",
 		2025,
 		"2025-11-03",
-		"res://data/sample_sources/notion_sonhos/sonhos.csv",
+		"res://data/sample_sources/_missing_test_notion/sonhos.csv",
 		124,
 		"row"
 	)

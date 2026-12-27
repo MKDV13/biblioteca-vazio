@@ -48,7 +48,7 @@ func load_item(
 		return MediaLoadResult.failure(
 			"missing",
 			"MISSING_SOURCE_PATH",
-			"A fonte não possui caminho configurado."
+			Localization.t("media.err_missing_source_path")
 		)
 
 	var raw_path: String = source.path.strip_edges()
@@ -104,7 +104,7 @@ func load_item(
 		result = MediaLoadResult.failure(
 			"missing",
 			"FILE_NOT_FOUND",
-			"Arquivo ou diretório não encontrado no disco: %s" % raw_path,
+			Localization.t("media.err_file_not_found", {"path": raw_path}),
 			raw_path
 		)
 
@@ -279,7 +279,7 @@ func _load_file_locator(
 		return MediaLoadResult.failure(
 			"missing",
 			"INVALID_LOCATOR_PATH",
-			"Locator '%s' contém caminho inválido ou bloqueado (path traversal)." % clean_locator,
+			Localization.t("media.err_invalid_locator_path", {"locator": clean_locator}),
 			raw_path
 		)
 
@@ -290,7 +290,7 @@ func _load_file_locator(
 			return MediaLoadResult.failure(
 				"missing",
 				"FILE_NOT_FOUND",
-				"Arquivo '%s' não encontrado em '%s'." % [rel_raw, raw_path],
+				Localization.t("media.err_file_not_found_in_dir", {"rel": rel_raw, "dir": raw_path}),
 				target_path
 			)
 	elif FileAccess.file_exists(raw_path):
@@ -298,7 +298,7 @@ func _load_file_locator(
 			return MediaLoadResult.failure(
 				"missing",
 				"FILE_NOT_FOUND",
-				"Locator '%s' não corresponde ao arquivo '%s'." % [clean_locator, raw_path],
+				Localization.t("media.err_locator_mismatch", {"locator": clean_locator, "path": raw_path}),
 				raw_path
 			)
 		target_path = raw_path
@@ -306,7 +306,7 @@ func _load_file_locator(
 		return MediaLoadResult.failure(
 			"missing",
 			"FILE_NOT_FOUND",
-			"Arquivo ou diretório não encontrado no disco: %s" % raw_path,
+			Localization.t("media.err_file_not_found", {"path": raw_path}),
 			raw_path
 		)
 
@@ -319,7 +319,7 @@ func _load_file_locator(
 		return MediaLoadResult.failure(
 			"unsupported",
 			"UNSUPPORTED_FORMAT",
-			"Locator composto '%s' não é suportado para '%s'." % [sub_locator, target_path],
+			Localization.t("media.err_compound_unsupported", {"sub_locator": sub_locator, "path": target_path}),
 			target_path
 		)
 
@@ -331,7 +331,7 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"EMPTY_ROW_KEY",
-			"Chave de linha CSV vazia para '%s'." % csv_path,
+			Localization.t("media.err_empty_row_key", {"path": csv_path}),
 			csv_path
 		)
 
@@ -346,7 +346,7 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"FILE_OPEN_ERROR",
-			"Falha ao abrir CSV (%s): código %d" % [csv_path, FileAccess.get_open_error()],
+			Localization.t("media.err_csv_open", {"path": csv_path, "code": FileAccess.get_open_error()}),
 			csv_path
 		)
 	if file.get_length() > MAX_READ_BYTES:
@@ -354,7 +354,7 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"unsupported",
 			"FILE_TOO_LARGE",
-			"CSV excede 4 MB para leitura sob demanda: %s" % csv_path,
+			Localization.t("media.err_csv_too_large", {"path": csv_path}),
 			csv_path
 		)
 	var raw_text: String = file.get_as_text()
@@ -367,7 +367,7 @@ func _load_csv_row_from_file(csv_path: String, row_key: String) -> MediaLoadResu
 	return MediaLoadResult.failure(
 		"missing",
 		"CSV_ROW_NOT_FOUND",
-		"CSV sem linhas de dados em '%s'." % csv_path,
+		Localization.t("media.err_csv_no_rows", {"path": csv_path}),
 		csv_path
 	)
 
@@ -396,7 +396,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"FILE_NOT_FOUND",
-			"Arquivo .zip não encontrado no disco: %s" % zip_path,
+			Localization.t("media.err_zip_not_found", {"path": zip_path}),
 			zip_path
 		)
 
@@ -404,7 +404,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"unsupported",
 			"UNSUPPORTED_FORMAT",
-			"Locator ZIP exige origem .zip: %s" % zip_path,
+			Localization.t("media.err_zip_required", {"path": zip_path}),
 			zip_path
 		)
 
@@ -420,7 +420,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 			return MediaLoadResult.failure(
 				"missing",
 				"INVALID_ZIP_LOCATOR",
-				"Locator zip_row malformado: '%s'." % clean_locator,
+				Localization.t("media.err_zip_malformed", {"locator": clean_locator}),
 				zip_path
 			)
 	else:
@@ -430,7 +430,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"INVALID_LOCATOR_PATH",
-			"Entrada ZIP bloqueada ou inválida: '%s'." % entry_path,
+			Localization.t("media.err_zip_entry_blocked", {"entry": entry_path}),
 			zip_path
 		)
 
@@ -447,7 +447,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"ZIP_OPEN_FAILED",
-			"Falha ao abrir .zip (%s): código %d" % [zip_path, int(zip_result.get("error", FAILED))],
+			Localization.t("media.err_zip_open_failed", {"path": zip_path, "code": int(zip_result.get("error", FAILED))}),
 			zip_path
 		)
 
@@ -456,7 +456,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"ZIP_ENTRY_NOT_FOUND",
-			"Entrada '%s' não encontrada em '%s'." % [entry_path, zip_path],
+			Localization.t("media.err_zip_entry_not_found", {"entry": entry_path, "path": zip_path}),
 			zip_path
 		)
 
@@ -465,7 +465,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"unsupported",
 			"ENTRY_TOO_LARGE",
-			"Entrada '%s' excede 4 MB (%d bytes)." % [entry_path, raw_bytes.size()],
+			Localization.t("media.err_entry_too_large", {"entry": entry_path, "bytes": raw_bytes.size()}),
 			zip_path
 		)
 
@@ -479,7 +479,7 @@ func _load_zip_locator(zip_path: String, clean_locator: String) -> MediaLoadResu
 		return MediaLoadResult.failure(
 			"missing",
 			"CSV_ROW_NOT_FOUND",
-			"CSV sem linhas de dados em '%s'." % resolved_display,
+			Localization.t("media.err_csv_no_rows", {"path": resolved_display}),
 			resolved_display
 		)
 
@@ -540,7 +540,7 @@ func _lookup_csv_index(index_data: Dictionary, row_key: String, resolved_display
 	return MediaLoadResult.failure(
 		"missing",
 		"CSV_ROW_NOT_FOUND",
-		"Linha '%s' não encontrada no CSV '%s'." % [row_key, resolved_display],
+		Localization.t("media.err_csv_row_not_found", {"row_key": row_key, "path": resolved_display}),
 		resolved_display
 	)
 
@@ -619,7 +619,7 @@ func _load_from_directory_locator(dir_path: String, clean_locator: String) -> Me
 		return MediaLoadResult.failure(
 			"missing",
 			"UNRESOLVED_DIRECTORY_LOCATOR",
-			"Locator '%s' não aponta para um arquivo direto em '%s'." % [clean_locator, dir_path],
+			Localization.t("media.err_unresolved_dir_locator", {"locator": clean_locator, "dir": dir_path}),
 			dir_path
 		)
 
@@ -628,7 +628,7 @@ func _load_from_directory_locator(dir_path: String, clean_locator: String) -> Me
 		return MediaLoadResult.failure(
 			"missing",
 			"EMPTY_PAGE_TOKEN",
-			"Locator de página sem índice em '%s'." % dir_path,
+			Localization.t("media.err_empty_page_token", {"dir": dir_path}),
 			dir_path
 		)
 
@@ -642,7 +642,7 @@ func _load_from_directory_locator(dir_path: String, clean_locator: String) -> Me
 	return MediaLoadResult.failure(
 		"missing",
 		"PAGE_FILE_NOT_FOUND",
-		"Nenhum arquivo direto encontrado para '%s' em '%s'." % [clean_locator, dir_path],
+		Localization.t("media.err_page_file_not_found", {"locator": clean_locator, "dir": dir_path}),
 		dir_path
 	)
 
@@ -656,7 +656,7 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 			return MediaLoadResult.failure(
 				"unsupported",
 				"IMAGE_DECODE_ERROR",
-				"Falha ao decodificar imagem: %s" % path,
+				Localization.t("media.err_image_decode", {"path": path}),
 				path
 			)
 		return MediaLoadResult.success_image(path, loaded_image)
@@ -667,7 +667,7 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 			return MediaLoadResult.failure(
 				"missing",
 				"FILE_OPEN_ERROR",
-				"Falha ao abrir arquivo de texto (%s): código %d" % [path, FileAccess.get_open_error()],
+				Localization.t("media.err_text_open", {"path": path, "code": FileAccess.get_open_error()}),
 				path
 			)
 		if file.get_length() > MAX_READ_BYTES:
@@ -675,18 +675,18 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 			return MediaLoadResult.failure(
 				"unsupported",
 				"FILE_TOO_LARGE",
-				"Arquivo de texto excede 4 MB para leitura sob demanda: %s" % path,
+				Localization.t("media.err_text_too_large", {"path": path}),
 				path
 			)
 		var content: String = AdapterUtils.strip_bom(file.get_as_text())
 		file.close()
 		return MediaLoadResult.success_text(path, content)
 
-	var ext_label: String = "." + ext if not ext.is_empty() else "(sem extensão)"
+	var ext_label: String = "." + ext if not ext.is_empty() else Localization.t("media.err_no_extension")
 	return MediaLoadResult.failure(
 		"unsupported",
 		"UNSUPPORTED_FORMAT",
-		"Formato '%s' não é suportado pelo leitor 2D neste lote: %s" % [ext_label, path],
+		Localization.t("media.err_unsupported_format", {"ext": ext_label, "path": path}),
 		path
 	)
 
@@ -739,7 +739,10 @@ func _lookup_pdf_cache(
 	if allow_auto_image_fallback:
 		if _cache.has(img_key):
 			var cached_img: MediaLoadResult = _cache[img_key] as MediaLoadResult
-			if cached_img != null and cached_img.text_content == AUTO_SCANNED_IMAGE_NOTE:
+			if cached_img != null and (
+				cached_img.text_content == AUTO_SCANNED_IMAGE_NOTE
+				or cached_img.text_content == Localization.t("media.auto_scanned_note")
+			):
 				if touch_lru:
 					_touch_cache_key(img_key)
 				return cached_img
@@ -759,7 +762,7 @@ func _load_pdf_page_locator(
 		return MediaLoadResult.failure(
 			"missing",
 			"LOCATOR_NOT_FOUND",
-			"Locator de página PDF inválido: '%s'." % clean_locator,
+			Localization.t("media.err_invalid_pdf_locator", {"locator": clean_locator}),
 			raw_path
 		)
 
@@ -781,7 +784,7 @@ func _load_pdf_page_locator(
 			return MediaLoadResult.failure(
 				"unsupported",
 				"IMAGE_DECODE_ERROR",
-				"Falha ao obter imagem renderizada para '%s' (%s)." % [raw_path, clean_locator],
+				Localization.t("media.err_pdf_image_decode", {"path": raw_path, "locator": clean_locator}),
 				raw_path
 			)
 		var img_result: MediaLoadResult = MediaLoadResult.success_image(
@@ -789,7 +792,7 @@ func _load_pdf_page_locator(
 			loaded_image
 		)
 		if bool(data.get("auto_scanned", false)):
-			img_result.text_content = AUTO_SCANNED_IMAGE_NOTE
+			img_result.text_content = Localization.t("media.auto_scanned_note")
 		return img_result
 
 	return _format_sidecar_text_result(data, raw_path, clean_locator)
@@ -804,7 +807,7 @@ func _load_sidecar_locator(raw_path: String, clean_locator: String) -> MediaLoad
 
 func _build_sidecar_failure(data: Dictionary, raw_path: String) -> MediaLoadResult:
 	var err_code: String = str(data.get("error_code", "SIDECAR_ERROR"))
-	var err_msg: String = str(data.get("error_message", "Falha ao ler documento via sidecar."))
+	var err_msg: String = str(data.get("error_message", Localization.t("media.err_sidecar_default")))
 	var fail_kind: String = "missing" if (err_code == "FILE_NOT_FOUND" or err_code == "LOCATOR_NOT_FOUND") else "unsupported"
 	return MediaLoadResult.failure(fail_kind, err_code, err_msg, raw_path)
 
@@ -818,7 +821,7 @@ func _format_sidecar_text_result(data: Dictionary, raw_path: String, clean_locat
 		for item: Variant in (raw_warnings as Array):
 			var w_text: String = str(item).strip_edges()
 			if not w_text.is_empty():
-				warnings_lines.append("[Aviso] %s" % w_text)
+				warnings_lines.append(Localization.t("media.warning_prefix", {"text": w_text}))
 
 	var blocks: PackedStringArray = PackedStringArray()
 	if not warnings_lines.is_empty():
@@ -826,9 +829,9 @@ func _format_sidecar_text_result(data: Dictionary, raw_path: String, clean_locat
 	if not content.is_empty():
 		blocks.append(content)
 	elif warnings_lines.is_empty():
-		blocks.append("(Conteúdo textual vazio para este locator.)")
+		blocks.append(Localization.t("media.empty_text_content"))
 	if is_truncated:
-		blocks.append("\n[Texto truncado pelo limite de leitura sob demanda.]")
+		blocks.append("\n" + Localization.t("media.truncated_notice"))
 
 	return MediaLoadResult.success_text("%s#%s" % [raw_path, clean_locator], "\n\n".join(blocks))
 

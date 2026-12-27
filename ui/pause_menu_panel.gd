@@ -238,9 +238,10 @@ func _build_ui() -> void:
 	panel.anchor_top = 0.0
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 48.0
-	panel.offset_right = 488.0
+	panel.offset_right = 528.0
 	panel.offset_top = 20.0
 	panel.offset_bottom = -20.0
+	panel.custom_minimum_size = Vector2(480.0, 0.0)
 
 	_scroll_container = ScrollContainer.new()
 	_scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -395,7 +396,7 @@ func _build_ui() -> void:
 	_volume_slider.step = 1.0
 	_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_volume_slider.custom_minimum_size = Vector2(96.0, 18.0)
+	_volume_slider.custom_minimum_size = Vector2(72.0, 18.0)
 	_volume_slider.focus_mode = Control.FOCUS_NONE
 	_volume_slider.value = roundf(_master_volume * 100.0)
 	_volume_slider.value_changed.connect(_on_volume_slider_changed)

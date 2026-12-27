@@ -381,6 +381,20 @@ func load_from_file(path: String = DEFAULT_PATH) -> int:
 	return load_from_path(path)
 
 
+static func resolve_initial_locale_from_os(os_locale: String = OS.get_locale()) -> String:
+	var clean: String = os_locale.strip_edges().to_lower().replace("-", "_")
+	if clean.is_empty():
+		return Localization.DEFAULT_LOCALE
+	if Localization.SUPPORTED_LOCALES.has(clean):
+		return clean
+	var primary: String = clean.split("_")[0]
+	if primary == "pt":
+		return "pt_br"
+	if Localization.SUPPORTED_LOCALES.has(primary):
+		return primary
+	return Localization.DEFAULT_LOCALE
+
+
 static func _read_float(value: Variant, fallback: float) -> float:
 	if value is float:
 		return value as float

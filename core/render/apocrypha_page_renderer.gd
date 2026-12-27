@@ -363,6 +363,7 @@ static func build_render_context(book_def: Dictionary) -> Dictionary:
 		"untitled": Localization.t("apocrypha.untitled"),
 		"flyleaf_footer": Localization.t("apocrypha.flyleaf_footer", {"count": page_count}),
 		"endleaf_colophon": Localization.t("apocrypha.endleaf_colophon", {"count": page_count}),
+		"folio_template": Localization.t("apocrypha.folio_fallback"),
 		"captions": captions,
 	}
 
@@ -728,7 +729,12 @@ static func _render_content_page(
 	var glyph_h: int = BitmapTypography.GLYPH_HEIGHT
 
 	# Cabecalho corrente / titulo de capitulo em caixa alta + filete fino
-	var raw_heading: String = str(page_def.get("heading", "FOLIO %d" % page_number))
+	var folio_fallback: String = (
+		str(render_ctx["folio_template"]).replace("{num}", str(page_number))
+		if render_ctx.has("folio_template")
+		else Localization.t("apocrypha.folio_fallback", {"num": page_number})
+	)
+	var raw_heading: String = str(page_def.get("heading", folio_fallback))
 	var heading: String = BitmapTypography.to_display_upper(raw_heading)
 	if not heading.is_empty():
 		var h_trunc: String = BitmapTypography.truncate_text(heading, content_w, 1)

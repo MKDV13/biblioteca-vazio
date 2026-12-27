@@ -184,6 +184,9 @@ func _initialize() -> void:
 	var lote32e_suite: TestLote32eGl33VisualShaders = TestLote32eGl33VisualShaders.new()
 	_run_suite("TestLote32eGl33VisualShaders", lote32e_suite.get_tests())
 
+	var lote32f_suite: TestLote32fReleaseAndI18nHygiene = TestLote32fReleaseAndI18nHygiene.new()
+	_run_suite("TestLote32fReleaseAndI18nHygiene", lote32f_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

@@ -77,6 +77,7 @@ var _headbob_checkbox: CheckBox = null
 var _restore_button: Button = null
 var _close_button: Button = null
 var _scroll_container: ScrollContainer = null
+var _main_panel: PanelContainer = null
 
 
 func _ready() -> void:
@@ -105,9 +106,23 @@ func open_settings(settings: UserSettings) -> void:
 	_working_settings.clamp_all()
 	_sync_controls_from_settings()
 	visible = true
+	_sync_panel_width()
 	_reset_scroll_to_top()
 	if is_inside_tree():
 		call_deferred("_reset_scroll_to_top")
+
+
+func _sync_panel_width() -> void:
+	if _main_panel == null:
+		return
+	var target_w: float = 700.0
+	if is_inside_tree():
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			var vp_w: float = vp.get_visible_rect().size.x
+			if vp_w > 0.0 and vp_w < 740.0:
+				target_w = clampf(vp_w - 40.0, 480.0, 700.0)
+	_main_panel.custom_minimum_size = Vector2(target_w, 540.0)
 
 
 func get_scroll_vertical() -> int:
@@ -649,7 +664,8 @@ func _build_ui() -> void:
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "SettingsMainPanel"
-	main_panel.custom_minimum_size = Vector2(640.0, 540.0)
+	main_panel.custom_minimum_size = Vector2(700.0, 540.0)
+	_main_panel = main_panel
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.120, 0.100, 0.084, 0.98)
 	panel_style.border_color = Color(0.46, 0.37, 0.27, 1.0)
@@ -771,6 +787,8 @@ func _build_ui() -> void:
 		cb.text = label_text
 		cb.tooltip_text = label_text
 		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cb.clip_text = false
 		_style_checkbox(cb)
 		cb.add_theme_font_size_override("font_size", 12)
 		cb.toggled.connect(_on_phobia_toggled.bind(phobia_id))

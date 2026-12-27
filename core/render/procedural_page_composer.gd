@@ -234,6 +234,17 @@ class _PageCanvas extends RefCounted:
 		)
 
 
+static func build_labels_context() -> Dictionary:
+	return {
+		"locale": Localization.get_locale(),
+		"tags_header": Localization.t("page.tags_header"),
+		"ref_template": Localization.t("page.ref_line"),
+		"empty_text": Localization.t("page.empty_text"),
+		"untitled_volume": Localization.t("page.untitled_volume"),
+		"count_template": Localization.t("page.count_short"),
+	}
+
+
 static func clamp_page_dim(dim: int) -> int:
 	return clampi(dim, MIN_PAGE_DIM, MAX_PAGE_DIM)
 
@@ -477,13 +488,14 @@ static func compose_image_page(
 	side: String = "right",
 	base_paper: Image = null,
 	width: int = DEFAULT_PAGE_WIDTH,
-	height: int = DEFAULT_PAGE_HEIGHT
+	height: int = DEFAULT_PAGE_HEIGHT,
+	labels: Dictionary = {}
 ) -> Image:
 	var safe_w: int = clamp_image_page_dim(width)
 	var safe_h: int = clamp_image_page_dim(height)
 
 	if source_image == null or source_image.is_empty() or source_image.get_width() <= 0 or source_image.get_height() <= 0:
-		return compose_text_page(title, "", page_label, side, PackedStringArray(), base_paper, clamp_page_dim(safe_w), clamp_page_dim(safe_h))
+		return compose_text_page(title, "", page_label, side, PackedStringArray(), base_paper, clamp_page_dim(safe_w), clamp_page_dim(safe_h), labels)
 
 	var canvas: _PageCanvas = _create_canvas_from_paper(base_paper, safe_w, safe_h, side)
 	var layout: Dictionary = _compute_layout(safe_w, safe_h, side)
@@ -626,7 +638,8 @@ static func compose_text_page(
 	tags: PackedStringArray = PackedStringArray(),
 	base_paper: Image = null,
 	width: int = DEFAULT_PAGE_WIDTH,
-	height: int = DEFAULT_PAGE_HEIGHT
+	height: int = DEFAULT_PAGE_HEIGHT,
+	labels: Dictionary = {}
 ) -> Image:
 	var safe_w: int = clamp_page_dim(width)
 	var safe_h: int = clamp_page_dim(height)
@@ -663,13 +676,16 @@ static func compose_text_page(
 			summary_lines.append_array(BitmapTypography.wrap_text_lines(clean_title, content_w, 1))
 			summary_lines.append("")
 		if not clean_tags.is_empty():
-			summary_lines.append("TAGS:")
+			var tags_header: String = str(labels["tags_header"]) if labels.has("tags_header") else Localization.t("page.tags_header")
+			summary_lines.append(tags_header)
 			summary_lines.append_array(BitmapTypography.wrap_text_lines(" ".join(clean_tags), content_w, 1))
 		else:
 			var clean_ref: String = page_label.strip_edges()
 			if not clean_ref.is_empty():
-				summary_lines.append("REF: " + clean_ref)
-			summary_lines.append("Página sem texto")
+				var ref_tmpl: String = str(labels["ref_template"]) if labels.has("ref_template") else Localization.t("page.ref_line")
+				summary_lines.append(ref_tmpl.replace("{locator}", clean_ref))
+			var empty_label: String = str(labels["empty_text"]) if labels.has("empty_text") else Localization.t("page.empty_text")
+			summary_lines.append(empty_label)
 
 		for line: String in summary_lines:
 			if cursor_y + glyph_h > body_bottom:
@@ -856,7 +872,8 @@ static func compose_flyleaf_page(
 	page_count: int = 0,
 	base_paper: Image = null,
 	width: int = DEFAULT_PAGE_WIDTH,
-	height: int = DEFAULT_PAGE_HEIGHT
+	height: int = DEFAULT_PAGE_HEIGHT,
+	labels: Dictionary = {}
 ) -> Image:
 	var safe_w: int = clamp_page_dim(width)
 	var safe_h: int = clamp_page_dim(height)
@@ -883,7 +900,8 @@ static func compose_flyleaf_page(
 	var inner_w: int = maxi(16, inner_right_excl - inner_left)
 
 	var raw_title: String = book_title.strip_edges()
-	var clean_title: String = BitmapTypography.to_display_upper(raw_title if not raw_title.is_empty() else "Volume sem título")
+	var untitled_fallback: String = str(labels["untitled_volume"]) if labels.has("untitled_volume") else Localization.t("page.untitled_volume")
+	var clean_title: String = BitmapTypography.to_display_upper(raw_title if not raw_title.is_empty() else untitled_fallback)
 	var title_scale: int = 2 if inner_w >= 160 else 1
 	var title_line_step: int = (BitmapTypography.GLYPH_HEIGHT + 3) * title_scale
 	var title_lines: PackedStringArray = _clamp_lines_px(
@@ -924,7 +942,8 @@ static func compose_flyleaf_page(
 			sub_y += EDITORIAL_LINE_STEP_Y
 
 	if page_count > 0:
-		var count_text: String = "%d pág." % page_count
+		var count_tmpl: String = str(labels["count_template"]) if labels.has("count_template") else Localization.t("page.count_short")
+		var count_text: String = count_tmpl.replace("{count}", str(page_count))
 		var cw: int = BitmapTypography.measure_text_width(count_text, 1)
 		var cx: int = clampi(center_x - (cw >> 1), inner_left, maxi(inner_left, inner_right_excl - cw))
 		var cy: int = frame_y1 - 24

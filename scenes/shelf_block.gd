@@ -1712,10 +1712,16 @@ func _build_header_label() -> void:
 	add_child(_header_label)
 
 
+func refresh_localization() -> void:
+	if projection != null and projection.query_kind == "apocrypha":
+		projection.title = ApocryphaCatalog.get_category_label(projection.query_value)
+	_update_header_label_text()
+
+
 func _update_header_label_text() -> void:
 	if _header_label == null:
 		return
-	var raw_title: String = "Estante"
+	var raw_title: String = Localization.t("shelf.default_title")
 	var item_count: int = 0
 	if projection != null:
 		raw_title = projection.title
@@ -1728,21 +1734,31 @@ func _update_header_label_text() -> void:
 			title_text = "%s · %s" % [roman, title_text]
 
 	var book_count: int = _book_entries.size()
-	var book_word: String = "livro" if book_count == 1 else "livros"
-	var item_word: String = "item" if item_count == 1 else "itens"
+	var book_word: String = Localization.t("shelf.book_singular" if book_count == 1 else "shelf.book_plural")
+	var item_word: String = Localization.t("shelf.item_singular" if item_count == 1 else "shelf.item_plural")
 	if _labeled_row_count > 0:
-		var row_word: String = "prateleira" if _labeled_row_count == 1 else "prateleiras"
-		_header_label.text = "%s\n(%d %s · %d %s)" % [
-			title_text,
-			book_count,
-			book_word,
-			_labeled_row_count,
-			row_word,
-		]
+		var row_word: String = Localization.t("shelf.row_singular" if _labeled_row_count == 1 else "shelf.row_plural")
+		_header_label.text = Localization.t("shelf.header_rows", {
+			"title": title_text,
+			"books": book_count,
+			"book_word": book_word,
+			"rows": _labeled_row_count,
+			"row_word": row_word,
+		})
 	elif book_count == item_count:
-		_header_label.text = "%s\n(%d %s)" % [title_text, book_count, book_word]
+		_header_label.text = Localization.t("shelf.header_books", {
+			"title": title_text,
+			"books": book_count,
+			"book_word": book_word,
+		})
 	else:
-		_header_label.text = "%s\n(%d %s · %d %s)" % [title_text, book_count, book_word, item_count, item_word]
+		_header_label.text = Localization.t("shelf.header_books_items", {
+			"title": title_text,
+			"books": book_count,
+			"book_word": book_word,
+			"items": item_count,
+			"item_word": item_word,
+		})
 
 
 func _build_hitbox() -> void:

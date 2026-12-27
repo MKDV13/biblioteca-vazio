@@ -66,12 +66,12 @@ func load_from_path(path: String, allow_backup_fallback: bool = true) -> Catalog
 		last_recovery_error_code = ""
 
 	if path.strip_edges().is_empty():
-		return CatalogLoadResult.failure("EMPTY_PATH", "Caminho do catálogo vazio.", path)
+		return CatalogLoadResult.failure("EMPTY_PATH", Localization.t("catalog.err_empty_path"), path)
 
 	if not FileAccess.file_exists(path):
 		return CatalogLoadResult.failure(
 			"FILE_NOT_FOUND",
-			"Arquivo de catálogo não encontrado: %s" % path,
+			Localization.t("catalog.err_file_not_found", {"path": path}),
 			path
 		)
 
@@ -79,7 +79,7 @@ func load_from_path(path: String, allow_backup_fallback: bool = true) -> Catalog
 	if file == null:
 		return CatalogLoadResult.failure(
 			"FILE_OPEN_ERROR",
-			"Falha ao abrir catálogo (%s): código %d" % [path, FileAccess.get_open_error()],
+			Localization.t("catalog.err_file_open", {"path": path, "code": FileAccess.get_open_error()}),
 			path
 		)
 
@@ -102,14 +102,14 @@ func load_from_path(path: String, allow_backup_fallback: bool = true) -> Catalog
 
 func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadResult:
 	if raw_text.strip_edges().is_empty():
-		return CatalogLoadResult.failure("EMPTY_CONTENT", "Conteúdo JSON do catálogo está vazio.", origin_path)
+		return CatalogLoadResult.failure("EMPTY_CONTENT", Localization.t("catalog.err_empty_content"), origin_path)
 
 	var json: JSON = JSON.new()
 	var parse_error: Error = json.parse(raw_text)
 	if parse_error != OK:
 		return CatalogLoadResult.failure(
 			"INVALID_JSON",
-			"JSON inválido na linha %d: %s" % [json.get_error_line(), json.get_error_message()],
+			Localization.t("catalog.err_invalid_json", {"line": json.get_error_line(), "message": json.get_error_message()}),
 			origin_path
 		)
 
@@ -117,7 +117,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	if not (root_variant is Dictionary):
 		return CatalogLoadResult.failure(
 			"INVALID_ROOT",
-			"A raiz do catálogo deve ser um objeto JSON.",
+			Localization.t("catalog.err_invalid_root"),
 			origin_path
 		)
 
@@ -126,7 +126,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	if not (schema_variant is String):
 		return CatalogLoadResult.failure(
 			"MISSING_SCHEMA_VERSION",
-			"Campo 'schema_version' ausente ou inválido.",
+			Localization.t("catalog.err_missing_schema"),
 			origin_path
 		)
 
@@ -134,7 +134,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	if schema_version != SUPPORTED_SCHEMA_VERSION:
 		return CatalogLoadResult.failure(
 			"UNSUPPORTED_SCHEMA_VERSION",
-			"Versão de schema incompatível: '%s' (esperada '%s')." % [schema_version, SUPPORTED_SCHEMA_VERSION],
+			Localization.t("catalog.err_unsupported_schema", {"found": schema_version, "expected": SUPPORTED_SCHEMA_VERSION}),
 			origin_path
 		)
 
@@ -145,7 +145,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	if not (raw_sources_variant is Array):
 		return CatalogLoadResult.failure(
 			"INVALID_SOURCES",
-			"Campo 'sources' deve ser uma lista.",
+			Localization.t("catalog.err_invalid_sources"),
 			origin_path
 		)
 
@@ -153,7 +153,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 	if not (raw_anchors_variant is Array):
 		return CatalogLoadResult.failure(
 			"INVALID_ANCHORS",
-			"Campo 'anchors' deve ser uma lista.",
+			Localization.t("catalog.err_invalid_anchors"),
 			origin_path
 		)
 
@@ -165,7 +165,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 		if not (entry is Dictionary):
 			return CatalogLoadResult.failure(
 				"INVALID_SOURCE_ENTRY",
-				"Item sources[%d] deve ser um objeto JSON." % idx,
+				Localization.t("catalog.err_source_not_object", {"index": idx}),
 				origin_path
 			)
 		var source_dict: Dictionary = entry as Dictionary
@@ -177,7 +177,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 		if seen_source_ids.has(source_id):
 			return CatalogLoadResult.failure(
 				"DUPLICATE_SOURCE_ID",
-				"ID de source duplicado: '%s'." % source_id,
+				Localization.t("catalog.err_duplicate_source_id", {"id": source_id}),
 				origin_path
 			)
 
@@ -204,7 +204,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 		if not (entry is Dictionary):
 			return CatalogLoadResult.failure(
 				"INVALID_ANCHOR_ENTRY",
-				"Item anchors[%d] deve ser um objeto JSON." % idx,
+				Localization.t("catalog.err_anchor_not_object", {"index": idx}),
 				origin_path
 			)
 		var anchor_dict: Dictionary = entry as Dictionary
@@ -216,7 +216,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 		if seen_anchor_ids.has(anchor_id):
 			return CatalogLoadResult.failure(
 				"DUPLICATE_ANCHOR_ID",
-				"ID de anchor duplicado: '%s'." % anchor_id,
+				Localization.t("catalog.err_duplicate_anchor_id", {"id": anchor_id}),
 				origin_path
 			)
 
@@ -224,7 +224,7 @@ func parse_json_text(raw_text: String, origin_path: String = "") -> CatalogLoadR
 		if not seen_source_ids.has(source_id):
 			return CatalogLoadResult.failure(
 				"ORPHAN_ANCHOR_SOURCE",
-				"Anchor '%s' referencia source_id inexistente: '%s'." % [anchor_id, source_id],
+				Localization.t("catalog.err_orphan_anchor_source", {"anchor_id": anchor_id, "source_id": source_id}),
 				origin_path
 			)
 
@@ -370,18 +370,18 @@ func _validate_source_dict(source_dict: Dictionary, idx: int) -> String:
 	for key: String in required_strings:
 		var value: Variant = source_dict.get(key, null)
 		if not (value is String) or (value as String).strip_edges().is_empty():
-			return "sources[%d].%s deve ser string não vazia." % [idx, key]
+			return Localization.t("catalog.err_source_req_string", {"index": idx, "field": key})
 
 	if source_dict.has("year") and not _is_int_compatible(source_dict["year"]):
-		return "sources[%d].year deve ser numérico." % idx
+		return Localization.t("catalog.err_source_year_int", {"index": idx})
 	if source_dict.has("item_count"):
 		if not _is_int_compatible(source_dict["item_count"]) or _read_int(source_dict["item_count"]) < 0:
-			return "sources[%d].item_count deve ser inteiro >= 0." % idx
+			return Localization.t("catalog.err_source_item_count", {"index": idx})
 
 	var optional_strings: Array[String] = ["date", "dominant_color", "description"]
 	for key: String in optional_strings:
 		if source_dict.has(key) and not (source_dict[key] is String):
-			return "sources[%d].%s deve ser string." % [idx, key]
+			return Localization.t("catalog.err_source_opt_string", {"index": idx, "field": key})
 
 	return ""
 
@@ -391,23 +391,23 @@ func _validate_anchor_dict(anchor_dict: Dictionary, idx: int) -> String:
 	for key: String in required_strings:
 		var value: Variant = anchor_dict.get(key, null)
 		if not (value is String) or (value as String).strip_edges().is_empty():
-			return "anchors[%d].%s deve ser string não vazia." % [idx, key]
+			return Localization.t("catalog.err_anchor_req_string", {"index": idx, "field": key})
 
 	var optional_strings: Array[String] = ["date", "note"]
 	for key: String in optional_strings:
 		if anchor_dict.has(key) and not (anchor_dict[key] is String):
-			return "anchors[%d].%s deve ser string." % [idx, key]
+			return Localization.t("catalog.err_anchor_opt_string", {"index": idx, "field": key})
 
 	if anchor_dict.has("tags"):
 		var tags_variant: Variant = anchor_dict["tags"]
 		if not (tags_variant is Array):
-			return "anchors[%d].tags deve ser lista de strings." % idx
+			return Localization.t("catalog.err_anchor_tags_array", {"index": idx})
 		for tag_entry: Variant in (tags_variant as Array):
 			if not (tag_entry is String):
-				return "anchors[%d].tags contém item não-string." % idx
+				return Localization.t("catalog.err_anchor_tags_item", {"index": idx})
 
 	if anchor_dict.has("meta") and not (anchor_dict["meta"] is Dictionary):
-		return "anchors[%d].meta deve ser objeto JSON." % idx
+		return Localization.t("catalog.err_anchor_meta_dict", {"index": idx})
 
 	return ""
 
