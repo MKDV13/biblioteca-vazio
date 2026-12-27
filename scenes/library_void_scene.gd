@@ -560,6 +560,7 @@ func _ready() -> void:
 	_user_settings = UserSettings.new()
 	if not _settings_path.is_empty():
 		_user_settings.load_from_path(_settings_path)
+	Localization.set_locale(_user_settings.language)
 	_reading_state = ReadingStateStore.new()
 	if not _reading_state_path.is_empty():
 		_reading_state.load_from_path(_reading_state_path)
@@ -1646,7 +1647,11 @@ func _execute_psychological_event(event_def: Dictionary) -> void:
 	if text_pool_var is Array and _hud != null:
 		var pool: Array = text_pool_var as Array
 		if not pool.is_empty():
-			var phrase: String = str(pool[posmod(ev_seed, pool.size())])
+			var idx: int = posmod(ev_seed, pool.size())
+			var whisper_key: String = "whisper.%s.%d" % [ev_id, idx]
+			var phrase: String = Localization.t(whisper_key)
+			if phrase == whisper_key:
+				phrase = str(pool[idx])
 			_hud.trigger_subliminal_whisper(phrase, duration_sec)
 
 	var sfx_cue: String = str(params.get("sfx_cue", "")).strip_edges().to_lower()
@@ -3474,10 +3479,41 @@ func _sync_taygeta_architecture(animated: bool = false) -> void:
 	_apply_environment_atmosphere()
 
 
+func refresh_localization() -> void:
+	if _hud != null:
+		_hud.refresh_localization()
+	if _preview_panel != null:
+		_preview_panel.refresh_localization()
+	if _reader_panel != null:
+		_reader_panel.refresh_localization()
+	if _import_panel != null:
+		_import_panel.refresh_localization()
+	if _library_manager != null:
+		_library_manager.refresh_localization()
+	if _command_palette != null:
+		_command_palette.refresh_localization()
+	if _settings_panel != null:
+		_settings_panel.refresh_localization()
+	if _help_overlay != null:
+		_help_overlay.refresh_localization()
+	if _pause_menu != null:
+		_pause_menu.refresh_localization()
+	_sync_pause_menu_state()
+	_sync_shelves_raised_ui()
+
+
+func _localized_postit_color_name(color: String) -> String:
+	if POSTIT_COLOR_NAMES.has(color):
+		return Localization.t("preview.color_" + color)
+	return color
+
+
 func _apply_user_settings() -> void:
 	if _user_settings == null:
 		return
 	_user_settings.clamp_all()
+	Localization.set_locale(_user_settings.language)
+	refresh_localization()
 
 	var atmo_mood_id: String = map_mood_preset_to_atmosphere_id(_user_settings.mood_preset)
 	var mood_profile: Dictionary = ProceduralAtmosphereProfile.get_mood_profile(atmo_mood_id)
@@ -3549,23 +3585,23 @@ func _load_initial_catalog() -> void:
 	var result: CatalogLoadResult = _repository.load_default()
 	if not result.ok or result.snapshot == null:
 		_snapshot = null
-		_origin_label = result.origin_path if not result.origin_path.is_empty() else "desconhecida"
+		_origin_label = result.origin_path if not result.origin_path.is_empty() else Localization.t("status.origin_unknown")
 		_hud.set_controls_enabled(false)
 		_hud.set_available_tags([])
 		_hud.show_error("[%s] %s" % [result.error_code, result.error_message])
-		_hud.set_status(_origin_label, 0, 0, "Falha ao carregar catálogo")
+		_hud.set_status(_origin_label, 0, 0, Localization.t("status.catalog_load_failed"))
 		return
 
 	_snapshot = result.snapshot
 	if result.is_sample_fallback:
-		_origin_label = "%s (exemplo)" % result.origin_path.get_file()
+		_origin_label = Localization.t("status.origin_sample", {"file": result.origin_path.get_file()})
 	else:
 		_origin_label = result.origin_path
 
 	_hud.clear_error()
 	_hud.set_controls_enabled(true)
 	_hud.set_available_tags(ShelfQuery.list_all_tags(_snapshot))
-	_hud.set_status(_origin_label, 0, 0, "WASD anda · Tab alterna mira · clique em um livro para pegar")
+	_hud.set_status(_origin_label, 0, 0, Localization.t("status.idle"))
 	_sync_taygeta_architecture(false)
 	_sync_shelves_raised_ui()
 	_sync_pause_menu_state()
@@ -4334,7 +4370,7 @@ func _on_raise_all_requested() -> void:
 	)
 	for apoc_proj: ShelfProjection in _get_apocrypha_shelf_projections():
 		projections.append(apoc_proj)
-	_present_projections(projections, "Modo: todas as fontes")
+	_present_projections(projections, Localization.t("status.mode_all_sources"))
 
 
 func _on_filter_tag_requested(raw_tag: String) -> void:
@@ -4344,7 +4380,7 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 		_audio_player.play_ui_click()
 	var normalized: String = CatalogRepository.normalize_tag(raw_tag)
 	if normalized.is_empty():
-		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Informe ou selecione uma tag")
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.tag_missing"))
 		return
 
 	_view_mode = "tag"
@@ -4352,11 +4388,11 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 	var projection: ShelfProjection = ShelfQuery.build_shelf_by_tag(_snapshot, normalized)
 	if projection.is_empty():
 		_retire_active_shelves()
-		_hud.set_status(_origin_label, 0, 0, "Nenhuma âncora para #%s" % normalized)
+		_hud.set_status(_origin_label, 0, 0, Localization.t("status.tag_none", {"tag": normalized}))
 		return
 
 	var single_list: Array[ShelfProjection] = [projection]
-	_present_projections(single_list, "Filtro: #%s" % normalized)
+	_present_projections(single_list, Localization.t("status.tag_filter", {"tag": normalized}))
 
 
 func _on_collapse_requested() -> void:
@@ -4366,7 +4402,7 @@ func _on_collapse_requested() -> void:
 	_current_filter_tag = ""
 	_search_highlight_source_ids.clear()
 	_retire_active_shelves()
-	_hud.set_status(_origin_label, 0, 0, "Estantes recolhidas")
+	_hud.set_status(_origin_label, 0, 0, Localization.t("status.shelves_collapsed"))
 
 
 func _on_open_reader_requested() -> void:
@@ -4410,12 +4446,12 @@ func _on_import_cancel_requested() -> void:
 
 func _on_import_path_requested(raw_path: String, custom_title: String, dominant_color: String) -> void:
 	if _snapshot == null:
-		_import_panel.show_error("Catálogo não carregado.")
+		_import_panel.show_error(Localization.t("import.error_catalog_not_loaded"))
 		return
 	if _async_import_worker == null:
 		_async_import_worker = AsyncImportWorker.new()
 	if _async_import_worker.is_running():
-		_import_panel.show_error("Já existe uma importação em andamento.")
+		_import_panel.show_error(Localization.t("import.error_already_running"))
 		return
 
 	var started: bool = _async_import_worker.start_import(
@@ -4425,10 +4461,10 @@ func _on_import_path_requested(raw_path: String, custom_title: String, dominant_
 		dominant_color
 	)
 	if not started:
-		_import_panel.show_error("Não foi possível iniciar a importação em segundo plano.")
+		_import_panel.show_error(Localization.t("import.error_start_failed"))
 		return
 	_async_import_active = true
-	_import_panel.set_import_in_progress(true, "Importando '%s' em segundo plano..." % raw_path.get_file(), -1.0)
+	_import_panel.set_import_in_progress(true, Localization.t("import.in_progress_file", {"name": raw_path.get_file()}), -1.0)
 
 
 func _poll_async_import_worker() -> void:
@@ -4455,7 +4491,10 @@ func _poll_async_import_worker() -> void:
 	if must_save:
 		var save_err: Error = _repository.save_user_catalog(next_snap)
 		if save_err != OK:
-			var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
+			var io_msg: String = Localization.t("import.error_save_failed", {
+				"path": CatalogRepository.USER_CATALOG_PATH,
+				"code": save_err,
+			})
 			if _import_panel != null:
 				_import_panel.show_error(io_msg)
 			if _hud != null:
@@ -4493,7 +4532,7 @@ func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
 			_origin_label,
 			_active_shelves.size(),
 			_count_active_items(),
-			"A Biblioteca expandiu: %s" % str(_current_architecture_tier_info.get("tier_name", ""))
+			Localization.t("status.library_expanded", {"tier": str(_current_architecture_tier_info.get("tier_name", ""))})
 		)
 	_refresh_recent_books_stack()
 	if _library_manager != null and _library_manager.visible:
@@ -4556,9 +4595,13 @@ func _on_settings_panel_changed(settings: UserSettings) -> void:
 	if _user_settings == null:
 		_user_settings = UserSettings.new()
 	var prev_mode: String = _user_settings.architecture_mode
+	var prev_lang: String = _user_settings.language
 	_user_settings.apply_from_dictionary(settings.to_dictionary())
 	_user_settings_dirty = true
 	_apply_user_settings()
+	if _user_settings.language != prev_lang and _auto_save_enabled and not _settings_path.is_empty():
+		_user_settings.save_to_path(_settings_path)
+		_user_settings_dirty = false
 	if _user_settings.architecture_mode != prev_mode:
 		_sync_taygeta_architecture(true)
 
@@ -4612,13 +4655,13 @@ func _on_command_palette_result_selected(result: Dictionary) -> void:
 		if contains_target:
 			_view_mode = "all"
 			_current_filter_tag = ""
-			_present_projections(all_projs, "Busca: %s" % source_id)
+			_present_projections(all_projs, Localization.t("status.search_prefix", {"query": source_id}))
 		else:
 			var single_proj: ShelfProjection = _build_projection_for_source(source_id)
 			if single_proj != null and not single_proj.is_empty():
 				_view_mode = "search"
 				_current_filter_tag = ""
-				_present_projections([single_proj], "Busca: %s" % single_proj.title)
+				_present_projections([single_proj], Localization.t("status.search_prefix", {"query": single_proj.title}))
 
 	for shelf: ShelfBlock in _active_shelves:
 		if is_instance_valid(shelf):
@@ -4760,19 +4803,19 @@ func _on_manager_rename_source_requested(source_id: String, new_title: String) -
 	var res: Dictionary = CatalogEditor.update_source_metadata(_snapshot, source_id, {"title": new_title})
 	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
 		if _library_manager != null:
-			_library_manager.show_feedback(str(res.get("error_message", "Falha ao renomear fonte.")), true)
+			_library_manager.show_feedback(str(res.get("error_message", Localization.t("library.err_rename_failed"))), true)
 		return
 	var next_snap: CatalogSnapshot = res["snapshot"] as CatalogSnapshot
 	if _auto_save_enabled:
 		var save_err: Error = _repository.save_user_catalog(next_snap)
 		if save_err != OK:
 			if _library_manager != null:
-				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+				_library_manager.show_feedback(Localization.t("library.err_save_failed", {"code": save_err}), true)
 			return
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_apply_catalog_snapshot_mutation(next_snap)
 	if _library_manager != null:
-		_library_manager.show_feedback("Fonte renomeada para '%s'." % new_title, false)
+		_library_manager.show_feedback(Localization.t("library.msg_renamed", {"title": new_title}), false)
 
 
 func _on_manager_recolor_source_requested(source_id: String, hex_color: String) -> void:
@@ -4781,19 +4824,19 @@ func _on_manager_recolor_source_requested(source_id: String, hex_color: String) 
 	var res: Dictionary = CatalogEditor.update_source_metadata(_snapshot, source_id, {"dominant_color": hex_color})
 	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
 		if _library_manager != null:
-			_library_manager.show_feedback(str(res.get("error_message", "Falha ao recolorir fonte.")), true)
+			_library_manager.show_feedback(str(res.get("error_message", Localization.t("library.err_recolor_failed"))), true)
 		return
 	var next_snap: CatalogSnapshot = res["snapshot"] as CatalogSnapshot
 	if _auto_save_enabled:
 		var save_err: Error = _repository.save_user_catalog(next_snap)
 		if save_err != OK:
 			if _library_manager != null:
-				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+				_library_manager.show_feedback(Localization.t("library.err_save_failed", {"code": save_err}), true)
 			return
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_apply_catalog_snapshot_mutation(next_snap)
 	if _library_manager != null:
-		_library_manager.show_feedback("Cor da lombada atualizada para %s." % hex_color, false)
+		_library_manager.show_feedback(Localization.t("library.msg_recolored", {"color": hex_color}), false)
 
 
 func _on_manager_sync_source_requested(source_id: String) -> void:
@@ -4801,7 +4844,7 @@ func _on_manager_sync_source_requested(source_id: String) -> void:
 		return
 	var sync_res: ImportResult = FolderSync.sync_folder_source(_snapshot, source_id)
 	if sync_res == null or not sync_res.ok or sync_res.snapshot == null:
-		var err_msg: String = sync_res.error_message if sync_res != null else "Falha ao sincronizar pasta."
+		var err_msg: String = sync_res.error_message if sync_res != null else Localization.t("library.err_sync_failed")
 		if _library_manager != null:
 			_library_manager.show_feedback(err_msg, true)
 		return
@@ -4809,13 +4852,16 @@ func _on_manager_sync_source_requested(source_id: String) -> void:
 		var save_err: Error = _repository.save_user_catalog(sync_res.snapshot)
 		if save_err != OK:
 			if _library_manager != null:
-				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+				_library_manager.show_feedback(Localization.t("library.err_save_failed", {"code": save_err}), true)
 			return
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_apply_catalog_snapshot_mutation(sync_res.snapshot)
 	if _library_manager != null:
 		_library_manager.show_feedback(
-			"Pasta sincronizada: +%d âncora(s), %d mantida(s)." % [sync_res.added_anchors, sync_res.skipped_items],
+			Localization.t("library.msg_synced", {
+				"added": sync_res.added_anchors,
+				"skipped": sync_res.skipped_items,
+			}),
 			false
 		)
 
@@ -4829,10 +4875,10 @@ func _on_manager_export_source_requested(source_id: String) -> void:
 	var err: int = MarkdownExporter.export_source_postits_to_file(_snapshot, source_id, out_path, color_labels)
 	if err != OK:
 		if _library_manager != null:
-			_library_manager.show_feedback("Falha ao exportar post-its (código %d)." % err, true)
+			_library_manager.show_feedback(Localization.t("library.err_export_failed", {"code": err}), true)
 		return
 	if _library_manager != null:
-		_library_manager.show_feedback("Post-its exportados para %s" % out_path, false)
+		_library_manager.show_feedback(Localization.t("library.msg_exported", {"path": out_path}), false)
 
 
 func _on_manager_remove_source_requested(source_id: String) -> void:
@@ -4841,7 +4887,7 @@ func _on_manager_remove_source_requested(source_id: String) -> void:
 	var res: Dictionary = CatalogEditor.delete_source(_snapshot, source_id)
 	if not bool(res.get("ok", false)) or res.get("snapshot", null) == null:
 		if _library_manager != null:
-			_library_manager.show_feedback(str(res.get("error_message", "Falha ao remover fonte.")), true)
+			_library_manager.show_feedback(str(res.get("error_message", Localization.t("library.err_remove_failed"))), true)
 		return
 	if _book_anim_state.has_active_book() and _book_anim_state.source_id == source_id:
 		_cancel_book_interaction(false)
@@ -4852,12 +4898,12 @@ func _on_manager_remove_source_requested(source_id: String) -> void:
 		var save_err: Error = _repository.save_user_catalog(next_snap)
 		if save_err != OK:
 			if _library_manager != null:
-				_library_manager.show_feedback("Falha ao gravar catálogo (código %d)." % save_err, true)
+				_library_manager.show_feedback(Localization.t("library.err_save_failed", {"code": save_err}), true)
 			return
 		_origin_label = CatalogRepository.USER_CATALOG_PATH
 	_apply_catalog_snapshot_mutation(next_snap)
 	if _library_manager != null:
-		_library_manager.show_feedback("Fonte removida do catálogo.", false)
+		_library_manager.show_feedback(Localization.t("library.msg_removed"), false)
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
@@ -5116,7 +5162,7 @@ func _apply_book_in_hand_visuals(group: ShelfBookGroup) -> void:
 	if _hud != null:
 		_hud.set_desk_book_mode(false)
 		_hud.set_carried_book(label_title)
-		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Carregando: %s" % label_title)
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.loading_book", {"title": label_title}))
 
 
 func _get_carried_page_count() -> int:
@@ -5365,7 +5411,7 @@ func _sync_desk_book_ui(turning: bool) -> void:
 			_origin_label,
 			_active_shelves.size(),
 			_count_active_items(),
-			"Livro aberto na mesa (%s) · clique na mesa ou em Leitor 2D para zoom" % pos_text
+			Localization.t("status.desk_book_open_pos", {"pos": pos_text})
 		)
 
 	var page_postits: Array[Dictionary] = _refresh_desk_postits(not turning)
@@ -5391,7 +5437,7 @@ func _sync_desk_book_ui(turning: bool) -> void:
 func _open_current_book_in_reader_2d() -> void:
 	if not _active_apocryphal_book_id.is_empty():
 		if _hud != null:
-			_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Volume sem registro: leitura direta na mesa")
+			_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.apocrypha_desk_only"))
 		return
 	if _carried_projection == null or _reader_panel == null or _snapshot == null:
 		return
@@ -5472,7 +5518,7 @@ func _on_desk_cover_closed() -> void:
 	_restore_and_clear_carried_refs(true)
 	_refresh_all_shelf_postit_tabs()
 	if _hud != null:
-		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Livro devolvido à estante")
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.book_returned"))
 
 
 func _cancel_book_interaction(restore_on_shelf: bool) -> void:
@@ -5597,7 +5643,7 @@ func _on_postit_create_requested(
 		v,
 		edge
 	)
-	_apply_postit_mutation(mutation, "Post-it colado e salvo.", true, "attach")
+	_apply_postit_mutation(mutation, Localization.t("status.postit_created"), true, "attach")
 
 
 func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: String) -> void:
@@ -5605,7 +5651,7 @@ func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: Stri
 	if existing == null:
 		var missing: AnchorMutationResult = AnchorMutationResult.failure(
 			"ANCHOR_NOT_FOUND",
-			"Post-it não encontrado: '%s'." % postit_id,
+			Localization.t("status.postit_not_found", {"id": postit_id}),
 			postit_id
 		)
 		_apply_postit_mutation(missing, "", false)
@@ -5621,7 +5667,7 @@ func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: Stri
 		edge,
 		existing.title
 	)
-	_apply_postit_mutation(mutation, "Post-it movido e salvo.", false)
+	_apply_postit_mutation(mutation, Localization.t("status.postit_moved"), false)
 
 
 func _on_postit_edit_requested(postit_id: String, note: String, raw_tags: Array, color: String) -> void:
@@ -5638,12 +5684,12 @@ func _on_postit_edit_requested(postit_id: String, note: String, raw_tags: Array,
 		pos.y,
 		edge
 	)
-	_apply_postit_mutation(mutation, "Post-it salvo.", false)
+	_apply_postit_mutation(mutation, Localization.t("status.postit_saved"), false)
 
 
 func _on_postit_delete_requested(postit_id: String) -> void:
 	var mutation: AnchorMutationResult = CatalogEditor.delete_postit(_snapshot, postit_id)
-	_apply_postit_mutation(mutation, "Post-it arrancado.", false, "detach")
+	_apply_postit_mutation(mutation, Localization.t("status.postit_deleted"), false, "detach")
 
 
 func _find_snapshot_anchor(anchor_id: String) -> AnchorRecord:
@@ -5663,7 +5709,7 @@ func _apply_postit_mutation(
 ) -> void:
 	if mutation == null or not mutation.ok or mutation.snapshot == null:
 		var err_code: String = mutation.error_code if mutation != null else "UNKNOWN_ERROR"
-		var err_msg: String = mutation.error_message if mutation != null else "Erro desconhecido."
+		var err_msg: String = mutation.error_message if mutation != null else Localization.t("status.postit_unknown_error")
 		var full_err: String = "[%s] %s" % [err_code, err_msg]
 		_hud.show_error(full_err)
 		_reader_panel.refresh_postits(_snapshot, "", full_err, true)
@@ -5671,7 +5717,10 @@ func _apply_postit_mutation(
 
 	var save_err: Error = _repository.save_user_catalog(mutation.snapshot)
 	if save_err != OK:
-		var io_msg: String = "Falha ao gravar %s (código %d)." % [CatalogRepository.USER_CATALOG_PATH, save_err]
+		var io_msg: String = Localization.t("import.error_save_failed", {
+			"path": CatalogRepository.USER_CATALOG_PATH,
+			"code": save_err,
+		})
 		_hud.show_error(io_msg)
 		_reader_panel.refresh_postits(_snapshot, "", io_msg, true)
 		return
@@ -5716,19 +5765,19 @@ func _rebuild_active_view_after_mutation() -> ShelfProjection:
 		projections = ShelfQuery.build_all_shelves(_snapshot, "by_source", MAX_SHELVES)
 		for apoc_proj: ShelfProjection in _get_apocrypha_shelf_projections():
 			projections.append(apoc_proj)
-		detail = "Modo: todas as fontes"
+		detail = Localization.t("status.mode_all_sources")
 		_present_projections(projections, detail)
 	elif _view_mode == "tag" and not _current_filter_tag.is_empty():
 		var tag_proj: ShelfProjection = ShelfQuery.build_shelf_by_tag(_snapshot, _current_filter_tag)
 		if tag_proj.is_empty():
 			_retire_active_shelves()
-			_hud.set_status(_origin_label, 0, 0, "Nenhuma âncora restante para #%s" % _current_filter_tag)
+			_hud.set_status(_origin_label, 0, 0, Localization.t("status.tag_none_remaining", {"tag": _current_filter_tag}))
 			return tag_proj
 		projections = [tag_proj]
-		detail = "Filtro: #%s" % _current_filter_tag
+		detail = Localization.t("status.tag_filter", {"tag": _current_filter_tag})
 		_present_projections(projections, detail)
 	else:
-		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), "Catálogo atualizado")
+		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.catalog_updated"))
 
 	var parsed_id: Dictionary = ShelfBookGroup.parse_book_shelf_id(_open_shelf_id)
 	var parent_id: String = str(parsed_id.get("parent_shelf_id", _open_shelf_id))
@@ -6051,8 +6100,8 @@ func _begin_postit_pad_drag(color: String, screen_pos: Vector2) -> void:
 	pad.position.y = base_y + POSTIT_PAD_DRAG_LIFT_Y
 	pad.rotation = Vector3(POSTIT_PAD_DRAG_TILT_RAD, base_yaw, 0.0)
 	if _hud != null:
-		var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
-		_hud.set_interaction_hint("Movendo bloquinho %s · solte para apoiar" % color_name)
+		var color_name: String = _localized_postit_color_name(color)
+		_hud.set_interaction_hint(Localization.t("status.postit_drag_hint", {"color": color_name}))
 	_update_postit_pad_drag(screen_pos)
 
 
@@ -6162,12 +6211,13 @@ func _update_postit_pad_hover(screen_pos: Vector2) -> bool:
 	_hovered_postit_color = color
 	_set_postit_pad_lifted(color, true)
 	if _hud != null:
-		var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
-		var detail: String = "Post-it %s — clique com um livro na mesa para anotar · arraste para mover" % color_name
-		if _book_anim_state.is_open_on_desk():
-			detail = "Post-it %s — clique para anotar na página atual · arraste para mover" % color_name
+		var color_name: String = _localized_postit_color_name(color)
+		var detail: String = Localization.t(
+			"status.postit_hover_open" if _book_anim_state.is_open_on_desk() else "status.postit_hover_idle",
+			{"color": color_name}
+		)
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
-		_hud.set_interaction_hint("Clique: anotar · Arraste: mover bloquinho")
+		_hud.set_interaction_hint(Localization.t("status.hint_postit_pad"))
 	return true
 
 
@@ -6181,14 +6231,14 @@ func _set_postit_pad_lifted(color: String, lifted: bool) -> void:
 
 
 func _activate_postit_pad(color: String) -> void:
-	var color_name: String = str(POSTIT_COLOR_NAMES.get(color, color))
+	var color_name: String = _localized_postit_color_name(color)
 	if _book_anim_state.state != BookAnimationState.State.OPEN_ON_DESK:
 		if _hud != null:
 			_hud.set_status(
 				_origin_label,
 				_active_shelves.size(),
 				_count_active_items(),
-				"Post-it %s — abra um livro na mesa para anotar" % color_name
+				Localization.t("status.postit_need_book", {"color": color_name})
 			)
 		return
 
@@ -6201,14 +6251,12 @@ func _activate_postit_pad(color: String) -> void:
 func _restore_idle_status() -> void:
 	if _hud == null:
 		return
-	var detail: String = DEFAULT_IDLE_STATUS
+	var detail: String = Localization.t("status.idle")
 	if _book_anim_state.is_open_on_desk():
-		detail = "Livro aberto na mesa (%d / %d) · clique na mesa ou em Leitor 2D para zoom" % [
-			_book_anim_state.item_index + 1,
-			_book_anim_state.item_count,
-		]
+		var pos_text: String = "%d / %d" % [_book_anim_state.item_index + 1, _book_anim_state.item_count]
+		detail = Localization.t("status.desk_book_open_pos", {"pos": pos_text})
 	elif _book_anim_state.state == BookAnimationState.State.CARRYING and _carried_book_group != null:
-		detail = "Carregando: %s" % _carried_book_group.title
+		detail = Localization.t("status.carrying_book", {"title": _carried_book_group.title})
 	_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), detail)
 
 
@@ -6429,7 +6477,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if targeting_beacon != _hovered_menger_beacon:
 			_hovered_menger_beacon = targeting_beacon
 		if _hud != null:
-			_hud.set_interaction_hint("Clique / E: retornar à mesa" if targeting_beacon else "")
+			_hud.set_interaction_hint(Localization.t("status.hint_menger_return") if targeting_beacon else "")
 		return
 
 	if _book_anim_state.is_animating():
@@ -6443,7 +6491,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_clear_hover_highlight(false)
 			_hovered_lamp = true
 		if _hud != null:
-			_hud.set_interaction_hint("Clique / L: apagar abajur" if _lamp_on else "Clique / L: acender abajur")
+			_hud.set_interaction_hint(Localization.t("status.hint_lamp_off" if _lamp_on else "status.hint_lamp_on"))
 		return
 
 	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
@@ -6454,13 +6502,13 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			var zone: String = str(open_hit.get("zone", ""))
 			if _hud != null:
 				if zone == "postit_tab":
-					_hud.set_interaction_hint("Clique: ir para aba marcada")
+					_hud.set_interaction_hint(Localization.t("status.hint_postit_tab"))
 				elif zone == "left_page":
-					_hud.set_interaction_hint("Clique: página anterior")
+					_hud.set_interaction_hint(Localization.t("status.hint_prev_page"))
 				elif zone == "right_page":
-					_hud.set_interaction_hint("Clique: próxima página")
+					_hud.set_interaction_hint(Localization.t("status.hint_next_page"))
 				else:
-					_hud.set_interaction_hint("Clique: abrir Leitor 2D")
+					_hud.set_interaction_hint(Localization.t("status.hint_open_reader_2d"))
 			if not _hovered_desk:
 				_clear_hover_highlight(false)
 				_hovered_desk = true
@@ -6474,7 +6522,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if bool(rec_hit.get("hit", false)):
 			_clear_hover_highlight(false)
 			if _hud != null:
-				_hud.set_interaction_hint("Clique: reabrir livro recente")
+				_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
 			return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
@@ -6482,7 +6530,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_clear_hover_highlight(false)
 			_hovered_apocrypha_drop = true
 		if _hud != null:
-			_hud.set_interaction_hint("Clique / E: recolher volume sem registro")
+			_hud.set_interaction_hint(Localization.t("status.hint_apocrypha_pickup"))
 		return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
@@ -6490,7 +6538,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_clear_hover_highlight(false)
 			_hovered_lectern = true
 		if _hud != null:
-			_hud.set_interaction_hint("Clique / T: recuar atril" if _lectern_pulled else "Clique / T: puxar atril de leitura")
+			_hud.set_interaction_hint(Localization.t("status.hint_lectern_retract" if _lectern_pulled else "status.hint_lectern_pull"))
 		return
 
 	var desk_interactive: bool = (
@@ -6504,9 +6552,9 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_set_desk_top_highlight(true)
 		if _hud != null:
 			if _book_anim_state.state == BookAnimationState.State.CARRYING:
-				_hud.set_interaction_hint("Clique: pousar na mesa")
+				_hud.set_interaction_hint(Localization.t("status.hint_place_book"))
 			else:
-				_hud.set_interaction_hint("Clique: virar página · Centro: Leitor 2D")
+				_hud.set_interaction_hint(Localization.t("status.hint_turn_or_reader"))
 		return
 
 	if _book_anim_state.is_open_on_desk():
@@ -6527,7 +6575,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			_hovered_shelf = hit_shelf
 			_hovered_shelf.set_highlighted(true)
 			if _hud != null:
-				_hud.set_interaction_hint("Clique / E: convocar estante para a frente")
+				_hud.set_interaction_hint(Localization.t("status.hint_summon_shelf"))
 			return
 		var hit_index: int = int(book_hit["item_index"])
 		var hit_item: ShelfItem = book_hit["item"] as ShelfItem
@@ -6540,7 +6588,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		_hovered_book_index = hit_index
 		_hovered_book_shelf.set_book_highlighted(hit_index, true)
 		if _hud != null:
-			_hud.set_interaction_hint("Clique: pegar livro")
+			_hud.set_interaction_hint(Localization.t("status.hint_pick_book"))
 		if _preview_panel != null:
 			_preview_panel.show_preview(hit_item, hit_index, hit_shelf.get_book_count())
 		return
@@ -6555,9 +6603,9 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		_hovered_shelf.set_highlighted(true)
 		if _hud != null:
 			if shelf_hit.is_distant_or_elevated():
-				_hud.set_interaction_hint("Clique / E: convocar estante para a frente")
+				_hud.set_interaction_hint(Localization.t("status.hint_summon_shelf"))
 			else:
-				_hud.set_interaction_hint("Clique: abrir estante no Leitor 2D")
+				_hud.set_interaction_hint(Localization.t("status.hint_open_shelf"))
 	elif _hud != null:
 		_hud.set_interaction_hint("")
 
@@ -6649,7 +6697,7 @@ func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
 			_origin_label,
 			_active_shelves.size(),
 			_count_active_items(),
-			"Estante convocada: %s" % title
+			Localization.t("status.shelf_summoned", {"title": title})
 		)
 	return true
 
@@ -6679,7 +6727,7 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 		and not _material_factory.is_prewarm_ready()
 	)
 	if _shelf_cascade_waiting_for_prewarm:
-		_hud.set_status(_origin_label, 0, 0, "Preparando estantes...")
+		_hud.set_status(_origin_label, 0, 0, Localization.t("status.shelves_preparing"))
 	elif projections.is_empty():
 		_hud.set_status(_origin_label, 0, 0, detail)
 	else:
@@ -7889,8 +7937,8 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_audio_player.duck_ambient(3.0, 0.15)
 		_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.9)
 	if _hud != null:
-		_hud.trigger_subliminal_whisper("Coordenada fora do catálogo", 2.8)
-		_hud.set_status(_origin_label, 0, 0, "Coordenada fora do catálogo · R retorna à mesa")
+		_hud.trigger_subliminal_whisper(Localization.t("whisper.menger_out_of_catalog"), 2.8)
+		_hud.set_status(_origin_label, 0, 0, Localization.t("status.menger_out_of_catalog"))
 
 	return true
 

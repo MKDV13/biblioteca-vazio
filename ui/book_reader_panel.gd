@@ -163,6 +163,12 @@ var _theme_selector: OptionButton = null
 var _syncing_theme_selector: bool = false
 var _font_size_label: Label = null
 var _column_width_label: Label = null
+var _col_dec_button: Button = null
+var _col_inc_button: Button = null
+var _fit_width_button: Button = null
+var _fit_page_button: Button = null
+var _card_save_button: Button = null
+var _card_tear_button: Button = null
 var _export_md_button: Button = null
 var _export_dialog: FileDialog = null
 var _close_button: Button = null
@@ -354,29 +360,32 @@ func get_postit_node_position(postit_id: String) -> Vector2:
 func export_current_postits_to_markdown(target_path: String) -> Dictionary:
 	var clean_path: String = target_path.strip_edges()
 	if clean_path.is_empty():
-		show_feedback("Informe um caminho válido para exportar .md.", true)
+		show_feedback(Localization.t("reader.err_export_empty_path"), true)
 		return {"ok": false, "error": "EMPTY_PATH", "path": "", "source_id": ""}
 	if _snapshot == null:
-		show_feedback("Catálogo não carregado para exportação.", true)
+		show_feedback(Localization.t("reader.err_export_no_snapshot"), true)
 		return {"ok": false, "error": "NULL_SNAPSHOT", "path": clean_path, "source_id": ""}
 
 	var item: ShelfItem = _get_current_item()
 	if item == null or item.source_id.strip_edges().is_empty():
-		show_feedback("Nenhum volume aberto para exportar post-its.", true)
+		show_feedback(Localization.t("reader.err_export_no_source"), true)
 		return {"ok": false, "error": "NO_ACTIVE_SOURCE", "path": clean_path, "source_id": ""}
 
+	var localized_labels: Dictionary = {}
+	for color_key: String in PostitQuery.VALID_COLORS:
+		localized_labels[color_key] = _color_label(color_key)
 	var export_err: int = MarkdownExporter.export_source_postits_to_file(
 		_snapshot,
 		item.source_id,
 		clean_path,
-		COLOR_LABELS
+		localized_labels
 	)
 	if export_err != OK:
-		var err_msg: String = "Falha ao exportar .md (%s, código %d)." % [clean_path, export_err]
+		var err_msg: String = Localization.t("reader.err_export_failed", {"path": clean_path, "code": export_err})
 		show_feedback(err_msg, true)
 		return {"ok": false, "error": "EXPORT_FAILED_%d" % export_err, "path": clean_path, "source_id": item.source_id}
 
-	show_feedback("Post-its exportados para %s" % clean_path, false)
+	show_feedback(Localization.t("reader.msg_exported", {"path": clean_path}), false)
 	return {"ok": true, "error": "", "path": clean_path, "source_id": item.source_id}
 
 
@@ -576,12 +585,15 @@ func _refresh_projection_view(requested_index: int) -> void:
 	_clear_chapter_tree()
 	if _projection == null:
 		if _header_title_label != null:
-			_header_title_label.text = "Leitor 2D"
+			_header_title_label.text = Localization.t("reader.title")
 		_show_empty_shelf_state()
 		return
 
 	if _header_title_label != null:
-		_header_title_label.text = "Estante: %s (%d)" % [_projection.title, _projection.items.size()]
+		_header_title_label.text = Localization.t("reader.shelf_header", {
+			"title": _projection.title,
+			"count": _projection.items.size(),
+		})
 	if _projection.items.is_empty():
 		_show_empty_shelf_state()
 		return
@@ -672,8 +684,8 @@ func _show_empty_shelf_state() -> void:
 	_media_notice_label.visible = false
 	_media_notice_label.text = ""
 	_pdf_mode_button.visible = false
-	_viewer_header_label.text = "Nenhum item disponível"
-	_fallback_text.text = "Esta estante não possui itens para exibição no momento."
+	_viewer_header_label.text = Localization.t("reader.no_items")
+	_fallback_text.text = Localization.t("reader.empty_shelf")
 	_prev_button.disabled = true
 	_next_button.disabled = true
 	_reload_page_postits("", false)
@@ -782,7 +794,7 @@ func _load_and_show_media(
 			item.source.description
 		)
 
-	_set_media_notice("Carregando página...")
+	_set_media_notice(Localization.t("reader.loading_page"))
 	var job: Dictionary = {
 		"generation": generation,
 		"source": src_copy,
@@ -1039,7 +1051,7 @@ func _set_focus_mode(enabled: bool) -> void:
 	if _right_scroll != null:
 		_right_scroll.visible = not enabled
 	if _focus_button != null:
-		_focus_button.text = "Sair do foco" if enabled else "Foco"
+		_focus_button.text = Localization.t("reader.focus_exit" if enabled else "reader.focus_enter")
 
 
 func _on_image_gui_input(event: InputEvent) -> void:
@@ -1093,32 +1105,32 @@ func _update_pdf_mode_button(is_pdf_page: bool) -> void:
 	if not is_pdf_page:
 		return
 	if _current_pdf_showing_image:
-		_pdf_mode_button.text = "Ver texto"
+		_pdf_mode_button.text = Localization.t("reader.pdf_show_text")
 	else:
-		_pdf_mode_button.text = "Ver página (imagem)"
+		_pdf_mode_button.text = Localization.t("reader.pdf_show_image")
 
 
 func _format_fallback_details(item: ShelfItem, load_result: MediaLoadResult) -> String:
-	var source_title: String = item.source.title if item.source != null else "(fonte desconhecida)"
-	var source_path: String = item.source.path if item.source != null else "(sem caminho)"
+	var source_title: String = item.source.title if item.source != null else Localization.t("reader.fallback_unknown_source")
+	var source_path: String = item.source.path if item.source != null else Localization.t("reader.fallback_no_path")
 	var kind_str: String = load_result.kind if load_result != null else "missing"
 	var code_str: String = load_result.error_code if load_result != null else "UNKNOWN_ERROR"
-	var msg_str: String = load_result.error_message if load_result != null else "Resultado de mídia nulo."
+	var msg_str: String = load_result.error_message if load_result != null else Localization.t("reader.fallback_null_result")
 	var lines: PackedStringArray = PackedStringArray([
-		"Mídia indisponível para pré-visualização direta.",
+		Localization.t("reader.fallback_header"),
 		"",
-		"Fonte: %s" % source_title,
-		"Caminho: %s" % source_path,
-		"Locator: %s" % item.locator,
-		"Tipo de retorno: %s" % kind_str,
-		"Código: %s" % code_str,
-		"Detalhe: %s" % msg_str,
+		Localization.t("reader.fallback_source", {"value": source_title}),
+		Localization.t("reader.fallback_path", {"value": source_path}),
+		Localization.t("reader.fallback_locator", {"value": item.locator}),
+		Localization.t("reader.fallback_kind", {"value": kind_str}),
+		Localization.t("reader.fallback_code", {"value": code_str}),
+		Localization.t("reader.fallback_detail", {"value": msg_str}),
 	])
 
 	var active_anchor: AnchorRecord = item.anchor
 	if active_anchor != null and not active_anchor.meta.is_empty():
 		lines.append("")
-		lines.append("Metadados da âncora (%s):" % active_anchor.id)
+		lines.append(Localization.t("reader.fallback_meta_header", {"id": active_anchor.id}))
 		var keys: Array = active_anchor.meta.keys()
 		keys.sort()
 		for raw_key: Variant in keys:
@@ -1127,7 +1139,7 @@ func _format_fallback_details(item: ShelfItem, load_result: MediaLoadResult) -> 
 			lines.append("• %s: %s" % [key_text, val_text])
 	elif item.source != null and not item.source.description.is_empty():
 		lines.append("")
-		lines.append("Descrição da fonte:")
+		lines.append(Localization.t("reader.fallback_source_desc"))
 		lines.append(item.source.description)
 
 	return "\n".join(lines)
@@ -1140,7 +1152,7 @@ func _format_meta_value(value: Variant) -> String:
 			parts.append(str(entry))
 		return ", ".join(parts)
 	if value is bool:
-		return "sim" if (value as bool) else "não"
+		return Localization.t("reader.bool_yes" if (value as bool) else "reader.bool_no")
 	return str(value)
 
 
@@ -1302,7 +1314,91 @@ func _apply_reading_theme() -> void:
 # ---------------------------------------------------------------------------
 
 func _color_label(color_key: String) -> String:
-	return str(COLOR_LABELS.get(color_key, color_key))
+	if COLOR_LABELS.has(color_key):
+		return Localization.t("reader.color_" + color_key)
+	return color_key
+
+
+func refresh_localization() -> void:
+	if _header_title_label != null:
+		if _projection == null:
+			_header_title_label.text = Localization.t("reader.title")
+		else:
+			_header_title_label.text = Localization.t("reader.shelf_header", {
+				"title": _projection.title,
+				"count": _projection.items.size(),
+			})
+	if _theme_selector != null:
+		var saved_sel: int = _theme_selector.selected
+		for idx: int in range(THEME_IDS.size()):
+			if idx < _theme_selector.item_count:
+				_theme_selector.set_item_text(idx, Localization.t("reader.theme_" + THEME_IDS[idx]))
+		if saved_sel >= 0 and saved_sel < _theme_selector.item_count:
+			_theme_selector.selected = saved_sel
+	if _col_dec_button != null:
+		_col_dec_button.tooltip_text = Localization.t("reader.col_dec_tooltip")
+	if _col_inc_button != null:
+		_col_inc_button.tooltip_text = Localization.t("reader.col_inc_tooltip")
+	if _export_md_button != null:
+		_export_md_button.text = Localization.t("reader.export_md")
+	if _close_button != null:
+		_close_button.text = Localization.t("reader.close")
+	if _left_title_label != null:
+		_left_title_label.text = Localization.t("reader.outline_title")
+	if _prev_button != null:
+		_prev_button.text = Localization.t("reader.prev_button")
+	if _next_button != null:
+		_next_button.text = Localization.t("reader.next_button")
+	if _pdf_mode_button != null and _pdf_mode_button.visible:
+		_update_pdf_mode_button(true)
+	if _fit_width_button != null:
+		_fit_width_button.text = Localization.t("reader.fit_width")
+	if _fit_page_button != null:
+		_fit_page_button.text = Localization.t("reader.fit_page")
+	if _focus_button != null:
+		_focus_button.text = Localization.t("reader.focus_exit" if _focus_mode else "reader.focus_enter")
+	if _tray_title_label != null:
+		_tray_title_label.text = Localization.t("reader.tray_title")
+	if _tray_hint_label != null:
+		_tray_hint_label.text = Localization.t("reader.tray_hint")
+	for color_key: String in _tray_swatches.keys():
+		var swatch: Panel = _tray_swatches[color_key] as Panel
+		if is_instance_valid(swatch):
+			swatch.tooltip_text = Localization.t("reader.swatch_tooltip", {"color": _color_label(color_key)})
+	for color_key: String in _card_swatches.keys():
+		var swatch: Panel = _card_swatches[color_key] as Panel
+		if is_instance_valid(swatch):
+			swatch.tooltip_text = _color_label(color_key)
+	if _card_title_label != null:
+		_card_title_label.text = Localization.t("reader.card_title")
+	if _note_lbl != null:
+		_note_lbl.text = Localization.t("reader.note_label")
+	if _note_input != null:
+		_note_input.placeholder_text = Localization.t("reader.note_placeholder")
+	if _tags_lbl != null:
+		_tags_lbl.text = Localization.t("reader.tags_label")
+	if _tags_input != null:
+		_tags_input.placeholder_text = Localization.t("reader.tags_placeholder")
+	if _card_save_button != null:
+		_card_save_button.text = Localization.t("reader.save_button")
+	if _card_tear_button != null:
+		_card_tear_button.text = Localization.t("reader.tear_button")
+	if _scope_page_button != null:
+		_scope_page_button.text = Localization.t("reader.scope_page")
+	if _scope_book_button != null:
+		_scope_book_button.text = Localization.t("reader.scope_book")
+	if _export_dialog != null:
+		_export_dialog.title = Localization.t("reader.export_dialog_title")
+		_export_dialog.filters = PackedStringArray(["*.md ; %s" % Localization.t("reader.export_filter_md")])
+	if not _armed_color.is_empty() and _armed_hint_label != null:
+		_armed_hint_label.text = Localization.t("reader.armed_hint", {"color": _color_label(_armed_color).to_lower()})
+	_update_scope_buttons()
+	_refresh_postit_list()
+	if _projection == null or _projection.items.is_empty():
+		if _viewer_header_label != null:
+			_viewer_header_label.text = Localization.t("reader.no_items")
+		if _fallback_text != null and _fallback_panel != null and _fallback_panel.visible:
+			_fallback_text.text = Localization.t("reader.empty_shelf")
 
 
 func _format_tags_hash(tags: Array[String]) -> String:
@@ -1354,7 +1450,7 @@ func _set_armed_color(color_key: String) -> void:
 	if _armed_hint_label != null:
 		_armed_hint_label.visible = not _armed_color.is_empty()
 		if not _armed_color.is_empty():
-			_armed_hint_label.text = "Clique na página para colar o post-it %s — Esc cancela" % _color_label(_armed_color).to_lower()
+			_armed_hint_label.text = Localization.t("reader.armed_hint", {"color": _color_label(_armed_color).to_lower()})
 	var cursor: Control.CursorShape = Control.CURSOR_ARROW if _armed_color.is_empty() else Control.CURSOR_CROSS
 	if _image_scroll != null:
 		_image_scroll.mouse_default_cursor_shape = cursor
@@ -1518,7 +1614,7 @@ func _update_scope_buttons() -> void:
 	if _scope_book_button != null:
 		_scope_book_button.button_pressed = _postit_scope_all_book
 	if _list_title_label != null:
-		_list_title_label.text = "Post-its do livro inteiro" if _postit_scope_all_book else "Post-its desta página"
+		_list_title_label.text = Localization.t("reader.list_book_title" if _postit_scope_all_book else "reader.list_page_title")
 
 
 func _create_note_node(anchor: AnchorRecord) -> Panel:
@@ -1565,16 +1661,16 @@ func _build_note_preview(anchor: AnchorRecord) -> String:
 
 func _build_note_tooltip(anchor: AnchorRecord) -> String:
 	var lines: PackedStringArray = PackedStringArray()
-	lines.append("Post-it %s" % _color_label(PostitQuery.extract_color(anchor)).to_lower())
+	lines.append(Localization.t("reader.note_tooltip_header", {"color": _color_label(PostitQuery.extract_color(anchor)).to_lower()}))
 	if not anchor.note.is_empty():
 		lines.append(anchor.note)
 	if not anchor.tags.is_empty():
 		lines.append(_format_tags_hash(anchor.tags))
 	var edge: String = PostitQuery.extract_edge(anchor)
 	if edge == "top":
-		lines.append("Aba: topo da folha")
+		lines.append(Localization.t("reader.tab_top"))
 	elif edge == "right":
-		lines.append("Aba: lateral direita")
+		lines.append(Localization.t("reader.tab_right"))
 	return "\n".join(lines)
 
 
@@ -1695,18 +1791,14 @@ func _refresh_postit_list() -> void:
 		var color_key: String = PostitQuery.extract_color(anchor)
 		var label_text: String = "%s · %s" % [_color_label(color_key), _build_note_preview(anchor)]
 		if _postit_scope_all_book:
-			label_text = "Pág. %d · %s" % [item_idx + 1, label_text]
+			label_text = Localization.t("reader.list_book_prefix", {"page": item_idx + 1, "label": label_text})
 		var row_index: int = _postit_list.add_item(label_text)
 		var tint: Color = Postit3DLayout.get_color_albedo(color_key)
 		_postit_list.set_item_custom_bg_color(row_index, Color(tint.r, tint.g, tint.b, 0.30))
 		_postit_list.set_item_tooltip(row_index, _build_note_tooltip(anchor))
 	if _postit_empty_label != null:
 		_postit_empty_label.visible = _displayed_postit_entries.is_empty()
-		_postit_empty_label.text = (
-			"Nenhum post-it neste livro."
-			if _postit_scope_all_book
-			else "Nenhum post-it nesta página."
-		)
+		_postit_empty_label.text = Localization.t("reader.list_book_empty" if _postit_scope_all_book else "reader.list_page_empty")
 	_sync_list_selection()
 
 
@@ -1823,11 +1915,11 @@ func _cancel_tray_drag() -> void:
 func _place_postit_at_mouse(color_key: String) -> bool:
 	var item: ShelfItem = _get_current_item()
 	if item == null:
-		show_feedback("Nenhuma página aberta para receber o post-it.", true)
+		show_feedback(Localization.t("reader.err_no_page_for_postit"), true)
 		return false
 	var host: Control = _get_active_postit_host()
 	if host == null or _postit_layer == null:
-		show_feedback("A página atual não tem área visível para post-its.", true)
+		show_feedback(Localization.t("reader.err_no_visible_area"), true)
 		return false
 
 	var clip_host: Control = _image_scroll if host == _texture_rect else host
@@ -1837,7 +1929,7 @@ func _place_postit_at_mouse(color_key: String) -> bool:
 		not clip_host.get_global_rect().has_point(get_global_mouse_position())
 		or not PostitCanvasMath.is_point_over_content(point, content_rect)
 	):
-		show_feedback("Solte o post-it sobre a página.", true)
+		show_feedback(Localization.t("reader.err_drop_on_page"), true)
 		return false
 
 	var uv: Vector2 = PostitCanvasMath.canvas_point_to_uv(point, content_rect)
@@ -1876,7 +1968,7 @@ func _on_card_swatch_input(event: InputEvent, color_key: String) -> void:
 
 func _on_card_save_pressed() -> void:
 	if _selected_postit_id.is_empty():
-		show_feedback("Selecione um post-it para salvar.", true)
+		show_feedback(Localization.t("reader.err_select_save"), true)
 		return
 	postit_edit_requested.emit(
 		_selected_postit_id,
@@ -1888,7 +1980,7 @@ func _on_card_save_pressed() -> void:
 
 func _on_card_delete_pressed() -> void:
 	if _selected_postit_id.is_empty():
-		show_feedback("Selecione um post-it para arrancar.", true)
+		show_feedback(Localization.t("reader.err_select_delete"), true)
 		return
 	postit_delete_requested.emit(_selected_postit_id)
 
@@ -1903,7 +1995,7 @@ func _on_theme_selector_selected(index: int) -> void:
 func _on_export_md_pressed() -> void:
 	var item: ShelfItem = _get_current_item()
 	if item == null or item.source_id.strip_edges().is_empty():
-		show_feedback("Nenhum volume aberto para exportar post-its.", true)
+		show_feedback(Localization.t("reader.err_export_no_source"), true)
 		return
 	if _export_dialog == null:
 		return
@@ -1954,7 +2046,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(top_bar)
 
 	_header_title_label = Label.new()
-	_header_title_label.text = "Leitor 2D"
+	_header_title_label.text = Localization.t("reader.title")
 	_header_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_header_title_label.add_theme_font_size_override("font_size", 17)
@@ -1964,7 +2056,7 @@ func _build_ui() -> void:
 	_theme_selector.name = "ThemeSelector"
 	_theme_selector.focus_mode = Control.FOCUS_NONE
 	for tid: String in THEME_IDS:
-		_theme_selector.add_item(str(THEME_LABELS.get(tid, tid)))
+		_theme_selector.add_item(Localization.t("reader.theme_" + tid))
 	_theme_selector.item_selected.connect(_on_theme_selector_selected)
 	top_bar.add_child(_theme_selector)
 
@@ -1986,12 +2078,12 @@ func _build_ui() -> void:
 	font_inc_btn.pressed.connect(func() -> void: set_font_size(_font_size_px + 1))
 	top_bar.add_child(font_inc_btn)
 
-	var col_dec_btn: Button = Button.new()
-	col_dec_btn.text = "◧"
-	col_dec_btn.tooltip_text = "Diminuir largura da coluna"
-	col_dec_btn.focus_mode = Control.FOCUS_NONE
-	col_dec_btn.pressed.connect(func() -> void: set_column_width(_column_width_px - COLUMN_WIDTH_STEP))
-	top_bar.add_child(col_dec_btn)
+	_col_dec_button = Button.new()
+	_col_dec_button.text = "◧"
+	_col_dec_button.tooltip_text = Localization.t("reader.col_dec_tooltip")
+	_col_dec_button.focus_mode = Control.FOCUS_NONE
+	_col_dec_button.pressed.connect(func() -> void: set_column_width(_column_width_px - COLUMN_WIDTH_STEP))
+	top_bar.add_child(_col_dec_button)
 
 	_column_width_label = Label.new()
 	_column_width_label.custom_minimum_size = Vector2(46.0, 0.0)
@@ -1999,22 +2091,22 @@ func _build_ui() -> void:
 	_column_width_label.add_theme_font_size_override("font_size", 12)
 	top_bar.add_child(_column_width_label)
 
-	var col_inc_btn: Button = Button.new()
-	col_inc_btn.text = "◨"
-	col_inc_btn.tooltip_text = "Aumentar largura da coluna"
-	col_inc_btn.focus_mode = Control.FOCUS_NONE
-	col_inc_btn.pressed.connect(func() -> void: set_column_width(_column_width_px + COLUMN_WIDTH_STEP))
-	top_bar.add_child(col_inc_btn)
+	_col_inc_button = Button.new()
+	_col_inc_button.text = "◨"
+	_col_inc_button.tooltip_text = Localization.t("reader.col_inc_tooltip")
+	_col_inc_button.focus_mode = Control.FOCUS_NONE
+	_col_inc_button.pressed.connect(func() -> void: set_column_width(_column_width_px + COLUMN_WIDTH_STEP))
+	top_bar.add_child(_col_inc_button)
 
 	_export_md_button = Button.new()
 	_export_md_button.name = "ExportMdButton"
-	_export_md_button.text = "Exportar .md"
+	_export_md_button.text = Localization.t("reader.export_md")
 	_export_md_button.focus_mode = Control.FOCUS_NONE
 	_export_md_button.pressed.connect(_on_export_md_pressed)
 	top_bar.add_child(_export_md_button)
 
 	_close_button = Button.new()
-	_close_button.text = "Fechar (Esc)"
+	_close_button.text = Localization.t("reader.close")
 	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_reader)
 	top_bar.add_child(_close_button)
@@ -2037,7 +2129,7 @@ func _build_ui() -> void:
 	columns.add_child(left_col)
 
 	_left_title_label = Label.new()
-	_left_title_label.text = "Sumário"
+	_left_title_label.text = Localization.t("reader.outline_title")
 	left_col.add_child(_left_title_label)
 
 	_chapter_tree = Tree.new()
@@ -2179,20 +2271,20 @@ func _build_ui() -> void:
 	center_col.add_child(nav_row)
 
 	_prev_button = Button.new()
-	_prev_button.text = "Anterior"
+	_prev_button.text = Localization.t("reader.prev_button")
 	_prev_button.focus_mode = Control.FOCUS_NONE
 	_prev_button.pressed.connect(_on_prev_pressed)
 	nav_row.add_child(_prev_button)
 
 	_pdf_mode_button = Button.new()
-	_pdf_mode_button.text = "Ver página (imagem)"
+	_pdf_mode_button.text = Localization.t("reader.pdf_show_image")
 	_pdf_mode_button.visible = false
 	_pdf_mode_button.focus_mode = Control.FOCUS_NONE
 	_pdf_mode_button.pressed.connect(_on_pdf_mode_toggled)
 	nav_row.add_child(_pdf_mode_button)
 
 	_next_button = Button.new()
-	_next_button.text = "Próximo"
+	_next_button.text = Localization.t("reader.next_button")
 	_next_button.focus_mode = Control.FOCUS_NONE
 	_next_button.pressed.connect(_on_next_pressed)
 	nav_row.add_child(_next_button)
@@ -2220,20 +2312,20 @@ func _build_ui() -> void:
 	zoom_in_button.pressed.connect(_zoom_by.bind(ZOOM_STEP))
 	_zoom_box.add_child(zoom_in_button)
 
-	var fit_width_button: Button = Button.new()
-	fit_width_button.text = "Largura"
-	fit_width_button.focus_mode = Control.FOCUS_NONE
-	fit_width_button.pressed.connect(_set_fit_mode.bind(FIT_WIDTH))
-	_zoom_box.add_child(fit_width_button)
+	_fit_width_button = Button.new()
+	_fit_width_button.text = Localization.t("reader.fit_width")
+	_fit_width_button.focus_mode = Control.FOCUS_NONE
+	_fit_width_button.pressed.connect(_set_fit_mode.bind(FIT_WIDTH))
+	_zoom_box.add_child(_fit_width_button)
 
-	var fit_page_button: Button = Button.new()
-	fit_page_button.text = "Página"
-	fit_page_button.focus_mode = Control.FOCUS_NONE
-	fit_page_button.pressed.connect(_set_fit_mode.bind(FIT_PAGE))
-	_zoom_box.add_child(fit_page_button)
+	_fit_page_button = Button.new()
+	_fit_page_button.text = Localization.t("reader.fit_page")
+	_fit_page_button.focus_mode = Control.FOCUS_NONE
+	_fit_page_button.pressed.connect(_set_fit_mode.bind(FIT_PAGE))
+	_zoom_box.add_child(_fit_page_button)
 
 	_focus_button = Button.new()
-	_focus_button.text = "Foco"
+	_focus_button.text = Localization.t("reader.focus_enter")
 	_focus_button.focus_mode = Control.FOCUS_NONE
 	_focus_button.pressed.connect(func() -> void: _set_focus_mode(not _focus_mode))
 	nav_row.add_child(_focus_button)
@@ -2245,8 +2337,8 @@ func _build_ui() -> void:
 	_export_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	_export_dialog.use_native_dialog = DisplayServer.get_name() != "headless"
-	_export_dialog.filters = PackedStringArray(["*.md ; Arquivo Markdown"])
-	_export_dialog.title = "Exportar post-its para Markdown"
+	_export_dialog.filters = PackedStringArray(["*.md ; %s" % Localization.t("reader.export_filter_md")])
+	_export_dialog.title = Localization.t("reader.export_dialog_title")
 	_export_dialog.file_selected.connect(_on_export_file_selected)
 	add_child(_export_dialog)
 
@@ -2277,11 +2369,11 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	right_scroll.add_child(right_col)
 
 	_tray_title_label = Label.new()
-	_tray_title_label.text = "Bandeja de post-its"
+	_tray_title_label.text = Localization.t("reader.tray_title")
 	right_col.add_child(_tray_title_label)
 
 	_tray_hint_label = Label.new()
-	_tray_hint_label.text = "Arraste para a página ou clique para armar."
+	_tray_hint_label.text = Localization.t("reader.tray_hint")
 	_tray_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tray_hint_label.add_theme_font_size_override("font_size", 11)
 	right_col.add_child(_tray_hint_label)
@@ -2293,7 +2385,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 		var tray_swatch: Panel = _make_swatch(
 			color_key,
 			TRAY_SWATCH_SIZE,
-			"%s — arraste para a página ou clique para armar" % _color_label(color_key)
+			Localization.t("reader.swatch_tooltip", {"color": _color_label(color_key)})
 		)
 		tray_swatch.gui_input.connect(_on_tray_swatch_input.bind(color_key))
 		tray_row.add_child(tray_swatch)
@@ -2309,7 +2401,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	_card_panel.add_child(card_col)
 
 	_card_title_label = Label.new()
-	_card_title_label.text = "Post-it selecionado"
+	_card_title_label.text = Localization.t("reader.card_title")
 	card_col.add_child(_card_title_label)
 
 	var card_colors_row: HBoxContainer = HBoxContainer.new()
@@ -2322,37 +2414,37 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 		_card_swatches[color_key] = card_swatch
 
 	_note_lbl = Label.new()
-	_note_lbl.text = "Nota"
+	_note_lbl.text = Localization.t("reader.note_label")
 	card_col.add_child(_note_lbl)
 
 	_note_input = TextEdit.new()
 	_note_input.custom_minimum_size = Vector2(0.0, 84.0)
-	_note_input.placeholder_text = "Escreva a nota do post-it"
+	_note_input.placeholder_text = Localization.t("reader.note_placeholder")
 	_note_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	card_col.add_child(_note_input)
 
 	_tags_lbl = Label.new()
-	_tags_lbl.text = "#tags"
+	_tags_lbl.text = Localization.t("reader.tags_label")
 	card_col.add_child(_tags_lbl)
 
 	_tags_input = LineEdit.new()
-	_tags_input.placeholder_text = "#mecha #estudo #neblina"
+	_tags_input.placeholder_text = Localization.t("reader.tags_placeholder")
 	card_col.add_child(_tags_input)
 
 	var card_actions: HBoxContainer = HBoxContainer.new()
 	card_actions.add_theme_constant_override("separation", 6)
 	card_col.add_child(card_actions)
 
-	var save_button: Button = Button.new()
-	save_button.text = "Salvar"
-	save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save_button.pressed.connect(_on_card_save_pressed)
-	card_actions.add_child(save_button)
+	_card_save_button = Button.new()
+	_card_save_button.text = Localization.t("reader.save_button")
+	_card_save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_card_save_button.pressed.connect(_on_card_save_pressed)
+	card_actions.add_child(_card_save_button)
 
-	var tear_button: Button = Button.new()
-	tear_button.text = "Arrancar"
-	tear_button.pressed.connect(_on_card_delete_pressed)
-	card_actions.add_child(tear_button)
+	_card_tear_button = Button.new()
+	_card_tear_button.text = Localization.t("reader.tear_button")
+	_card_tear_button.pressed.connect(_on_card_delete_pressed)
+	card_actions.add_child(_card_tear_button)
 
 	var scope_row: HBoxContainer = HBoxContainer.new()
 	scope_row.add_theme_constant_override("separation", 4)
@@ -2360,7 +2452,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 
 	_scope_page_button = Button.new()
 	_scope_page_button.name = "ScopePageButton"
-	_scope_page_button.text = "Esta página"
+	_scope_page_button.text = Localization.t("reader.scope_page")
 	_scope_page_button.toggle_mode = true
 	_scope_page_button.focus_mode = Control.FOCUS_NONE
 	_scope_page_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2369,7 +2461,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 
 	_scope_book_button = Button.new()
 	_scope_book_button.name = "ScopeBookButton"
-	_scope_book_button.text = "Todo o livro"
+	_scope_book_button.text = Localization.t("reader.scope_book")
 	_scope_book_button.toggle_mode = true
 	_scope_book_button.focus_mode = Control.FOCUS_NONE
 	_scope_book_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2377,7 +2469,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	scope_row.add_child(_scope_book_button)
 
 	_list_title_label = Label.new()
-	_list_title_label.text = "Post-its desta página"
+	_list_title_label.text = Localization.t("reader.list_page_title")
 	right_col.add_child(_list_title_label)
 
 	_postit_list = ItemList.new()
@@ -2388,7 +2480,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	right_col.add_child(_postit_list)
 
 	_postit_empty_label = Label.new()
-	_postit_empty_label.text = "Nenhum post-it nesta página."
+	_postit_empty_label.text = Localization.t("reader.list_page_empty")
 	_postit_empty_label.add_theme_font_size_override("font_size", 11)
 	right_col.add_child(_postit_empty_label)
 

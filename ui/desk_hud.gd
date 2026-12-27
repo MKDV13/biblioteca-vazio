@@ -102,7 +102,10 @@ var _last_origin_label: String = ""
 var _last_shelf_count: int = 0
 var _last_item_count: int = 0
 var _has_carried_book: bool = false
+var _last_carried_book_title: String = ""
 var _has_desk_book: bool = false
+var _last_desk_book_title: String = ""
+var _last_desk_position_text: String = ""
 var _interaction_hint_text: String = ""
 var _desk_book_favorite: bool = false
 var _desk_lectern_active: bool = false
@@ -275,12 +278,46 @@ func is_shelf_action_badge_visible() -> bool:
 	return _gameplay_hud_visible and _shelf_action_banner != null and _shelf_action_banner.visible
 
 
+func refresh_localization() -> void:
+	_ensure_ui_built()
+	set_shelves_raised(_shelves_raised)
+	set_carried_book(_last_carried_book_title)
+	if _has_desk_book:
+		var clean_title: String = _last_desk_book_title.strip_edges()
+		if clean_title.is_empty():
+			clean_title = Localization.t("hud.open_book_fallback")
+		if _desk_book_label != null:
+			_desk_book_label.text = clean_title
+			_desk_book_label.tooltip_text = clean_title
+		if _desk_position_label != null:
+			var clean_pos: String = _last_desk_position_text.strip_edges()
+			if _page_flicker_active:
+				_page_flicker_original_text = Localization.t("hud.page_position", {"pos": clean_pos}) if not clean_pos.is_empty() else ""
+			elif not clean_pos.is_empty():
+				_desk_position_label.text = Localization.t("hud.page_position", {"pos": clean_pos})
+			else:
+				_desk_position_label.text = ""
+	if _desk_prev_button != null:
+		_desk_prev_button.tooltip_text = Localization.t("hud.prev_page_tooltip")
+	if _desk_next_button != null:
+		_desk_next_button.tooltip_text = Localization.t("hud.next_page_tooltip")
+	if _desk_lectern_button != null:
+		_desk_lectern_button.text = Localization.t("hud.lectern_button")
+	set_desk_lectern_active(_desk_lectern_active)
+	if _desk_reader_2d_button != null:
+		_desk_reader_2d_button.text = Localization.t("hud.reader_2d_button")
+	if _desk_close_book_button != null:
+		_desk_close_book_button.text = Localization.t("hud.close_button")
+	set_desk_book_favorite(_desk_book_favorite)
+	_refresh_key_guide()
+
+
 func set_shelves_raised(raised: bool) -> void:
 	_ensure_ui_built()
 	_shelves_raised = raised
 	if _shelf_action_button != null:
-		_shelf_action_button.text = "[Q] Recolher estantes" if raised else "[Q] Erguer estantes"
-		_shelf_action_button.tooltip_text = "Recolher estantes (Q)" if raised else "Erguer estantes (Q)"
+		_shelf_action_button.text = Localization.t("hud.shelves_collapse" if raised else "hud.shelves_raise")
+		_shelf_action_button.tooltip_text = Localization.t("hud.shelves_collapse_tooltip" if raised else "hud.shelves_raise_tooltip")
 
 
 func are_shelves_raised() -> bool:
@@ -290,7 +327,7 @@ func are_shelves_raised() -> bool:
 func get_shelf_action_text() -> String:
 	if _shelf_action_button != null:
 		return _shelf_action_button.text
-	return "[Q] Recolher estantes" if _shelves_raised else "[Q] Erguer estantes"
+	return Localization.t("hud.shelves_collapse" if _shelves_raised else "hud.shelves_raise")
 
 
 func set_available_tags(tags: Array[String]) -> void:
@@ -329,11 +366,12 @@ func set_audio_muted(muted: bool) -> void:
 func set_carried_book(book_title: String) -> void:
 	_ensure_ui_built()
 	var clean: String = book_title.strip_edges()
+	_last_carried_book_title = clean
 	_has_carried_book = not clean.is_empty()
 	if _carry_banner == null or _carry_label == null:
 		return
 	if _has_carried_book:
-		_carry_label.text = "Em mãos: %s" % clean
+		_carry_label.text = Localization.t("hud.carrying", {"title": clean})
 		_carry_banner.visible = true
 	else:
 		_carry_label.text = ""
@@ -356,18 +394,23 @@ func set_desk_book_mode(
 	_refresh_hint_layout()
 	_refresh_shelf_action_visibility()
 	if not active:
+		_last_desk_book_title = ""
+		_last_desk_position_text = ""
 		return
 
-	var clean_title: String = title.strip_edges()
+	_last_desk_book_title = title.strip_edges()
+	_last_desk_position_text = position_text.strip_edges()
+
+	var clean_title: String = _last_desk_book_title
 	if clean_title.is_empty():
-		clean_title = "Livro aberto"
+		clean_title = Localization.t("hud.open_book_fallback")
 	_desk_book_label.text = clean_title
 	_desk_book_label.tooltip_text = clean_title
 
 	_restore_page_label_visuals()
-	var clean_pos: String = position_text.strip_edges()
+	var clean_pos: String = _last_desk_position_text
 	if not clean_pos.is_empty():
-		_desk_position_label.text = "Pág. %s" % clean_pos
+		_desk_position_label.text = Localization.t("hud.page_position", {"pos": clean_pos})
 		_desk_position_label.visible = true
 	else:
 		_desk_position_label.text = ""
@@ -389,11 +432,11 @@ func set_desk_lectern_active(active: bool) -> void:
 	if _desk_lectern_button == null:
 		return
 	if active:
-		_desk_lectern_button.tooltip_text = "Recuar atril de leitura (T)"
+		_desk_lectern_button.tooltip_text = Localization.t("hud.lectern_retract_tooltip")
 		_desk_lectern_button.add_theme_color_override("font_color", COLOR_ACCENT)
 		_desk_lectern_button.add_theme_stylebox_override("normal", _style_pill_btn_active)
 	else:
-		_desk_lectern_button.tooltip_text = "Puxar atril de leitura (T)"
+		_desk_lectern_button.tooltip_text = Localization.t("hud.lectern_pull_tooltip")
 		_desk_lectern_button.add_theme_color_override("font_color", COLOR_TITLE)
 		_desk_lectern_button.add_theme_stylebox_override("normal", _style_pill_btn_normal)
 
@@ -432,11 +475,11 @@ func set_desk_book_favorite(is_favorite: bool) -> void:
 		return
 	if is_favorite:
 		_desk_favorite_button.text = "★"
-		_desk_favorite_button.tooltip_text = "Remover dos favoritos"
+		_desk_favorite_button.tooltip_text = Localization.t("hud.favorite_remove_tooltip")
 		_desk_favorite_button.add_theme_color_override("font_color", COLOR_ACCENT)
 	else:
 		_desk_favorite_button.text = "☆"
-		_desk_favorite_button.tooltip_text = "Marcar como favorito"
+		_desk_favorite_button.tooltip_text = Localization.t("hud.favorite_add_tooltip")
 		_desk_favorite_button.add_theme_color_override("font_color", COLOR_TITLE)
 
 
@@ -515,8 +558,8 @@ func _kill_toast_tween() -> void:
 func _refresh_key_guide() -> void:
 	if _key_guide_label == null:
 		return
-	var tab_label: String = "Tab Cursor" if _mouse_captured else "Tab Andar"
-	_key_guide_label.text = "ESC Menu · Ctrl+K Buscar · %s" % tab_label
+	var tab_label: String = Localization.t("hud.key_guide_cursor" if _mouse_captured else "hud.key_guide_walk")
+	_key_guide_label.text = Localization.t("hud.key_guide", {"tab_mode": tab_label})
 
 
 func _refresh_hint_layout() -> void:
@@ -765,7 +808,7 @@ func _build_ui() -> void:
 	_desk_prev_button.name = "DeskPrevButton"
 	_desk_prev_button.text = "‹"
 	_desk_prev_button.custom_minimum_size = Vector2(30.0, 26.0)
-	_desk_prev_button.tooltip_text = "Página anterior (Esq)"
+	_desk_prev_button.tooltip_text = Localization.t("hud.prev_page_tooltip")
 	_style_nav_pill_button(_desk_prev_button)
 	_desk_prev_button.pressed.connect(_on_desk_prev_pressed)
 	desk_row.add_child(_desk_prev_button)
@@ -774,15 +817,15 @@ func _build_ui() -> void:
 	_desk_next_button.name = "DeskNextButton"
 	_desk_next_button.text = "›"
 	_desk_next_button.custom_minimum_size = Vector2(30.0, 26.0)
-	_desk_next_button.tooltip_text = "Próxima página (Dir)"
+	_desk_next_button.tooltip_text = Localization.t("hud.next_page_tooltip")
 	_style_nav_pill_button(_desk_next_button)
 	_desk_next_button.pressed.connect(_on_desk_next_pressed)
 	desk_row.add_child(_desk_next_button)
 
 	_desk_lectern_button = Button.new()
 	_desk_lectern_button.name = "DeskLecternButton"
-	_desk_lectern_button.text = "Atril"
-	_desk_lectern_button.tooltip_text = "Puxar atril de leitura (T)"
+	_desk_lectern_button.text = Localization.t("hud.lectern_button")
+	_desk_lectern_button.tooltip_text = Localization.t("hud.lectern_pull_tooltip")
 	_style_pill_button(_desk_lectern_button)
 	_desk_lectern_button.pressed.connect(_on_desk_lectern_pressed)
 	desk_row.add_child(_desk_lectern_button)
@@ -790,14 +833,14 @@ func _build_ui() -> void:
 
 	_desk_reader_2d_button = Button.new()
 	_desk_reader_2d_button.name = "DeskReader2DButton"
-	_desk_reader_2d_button.text = "Leitor 2D"
+	_desk_reader_2d_button.text = Localization.t("hud.reader_2d_button")
 	_style_pill_button(_desk_reader_2d_button)
 	_desk_reader_2d_button.pressed.connect(_on_desk_reader_2d_pressed)
 	desk_row.add_child(_desk_reader_2d_button)
 
 	_desk_close_book_button = Button.new()
 	_desk_close_book_button.name = "DeskCloseBookButton"
-	_desk_close_book_button.text = "Fechar"
+	_desk_close_book_button.text = Localization.t("hud.close_button")
 	_style_pill_button(_desk_close_book_button)
 	_desk_close_book_button.pressed.connect(_on_desk_close_book_pressed)
 	desk_row.add_child(_desk_close_book_button)
@@ -1177,7 +1220,7 @@ func step_psychological_glitches(delta: float) -> void:
 		elif _desk_position_label != null:
 			var p: float = clampf(_page_flicker_elapsed / maxf(_page_flicker_duration, 0.01), 0.0, 1.0)
 			var blink_wrong: bool = p >= 0.18 and p <= 0.62
-			_desk_position_label.text = "Pág. 0 / 0" if blink_wrong else _page_flicker_original_text
+			_desk_position_label.text = Localization.t("hud.page_flicker_zero") if blink_wrong else _page_flicker_original_text
 			var flick_a: float = 0.45 + 0.55 * absf(sin(_page_flicker_elapsed * 38.0))
 			_desk_position_label.modulate = Color(1.0, 1.0, 1.0, clampf(flick_a, 0.35, 1.0))
 

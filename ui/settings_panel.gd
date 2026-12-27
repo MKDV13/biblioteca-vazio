@@ -5,47 +5,55 @@ signal closed()
 signal settings_changed(settings: UserSettings)
 
 const MOOD_OPTIONS: Array[Dictionary] = [
-	{"id": "amber_vigil", "label": "Vigília Âmbar"},
-	{"id": "cold_rain", "label": "Chuva Fria"},
-	{"id": "pure_silence", "label": "Silêncio Puro"},
+	{"id": "amber_vigil", "label_key": "settings.mood_amber_vigil"},
+	{"id": "cold_rain", "label_key": "settings.mood_cold_rain"},
+	{"id": "pure_silence", "label_key": "settings.mood_pure_silence"},
 ]
 
 const EVENT_PROFILE_OPTIONS: Array[Dictionary] = [
-	{"id": "off", "label": "Desligado"},
-	{"id": "contemplative", "label": "Contemplativo"},
-	{"id": "full_liminal", "label": "Liminal Completo"},
+	{"id": "off", "label_key": "settings.event_off"},
+	{"id": "contemplative", "label_key": "settings.event_contemplative"},
+	{"id": "full_liminal", "label_key": "settings.event_full_liminal"},
 ]
 
 const HORROR_INTENSITY_OPTIONS: Array[Dictionary] = [
-	{"id": "1", "value": 1, "label": "1 — Sutil"},
-	{"id": "2", "value": 2, "label": "2 — Equilibrado"},
-	{"id": "3", "value": 3, "label": "3 — Intenso"},
+	{"id": "1", "value": 1, "label_key": "settings.horror_1"},
+	{"id": "2", "value": 2, "label_key": "settings.horror_2"},
+	{"id": "3", "value": 3, "label_key": "settings.horror_3"},
 ]
 
 const ARCHITECTURE_MODE_OPTIONS: Array[Dictionary] = [
-	{"id": "organic", "label": "Orgânica (Vazio → Taygeta)"},
-	{"id": "tier_0", "label": "Vazio Puro"},
-	{"id": "tier_1", "label": "Galeria Taygeta (2 andares)"},
-	{"id": "tier_2", "label": "Anfiteatro Taygeta (5 andares)"},
-	{"id": "tier_3", "label": "Biblioteca de Taygeta (10 andares)"},
+	{"id": "organic", "label_key": "settings.arch_organic"},
+	{"id": "tier_0", "label_key": "settings.arch_tier_0"},
+	{"id": "tier_1", "label_key": "settings.arch_tier_1"},
+	{"id": "tier_2", "label_key": "settings.arch_tier_2"},
+	{"id": "tier_3", "label_key": "settings.arch_tier_3"},
 ]
 
 const READER_THEME_OPTIONS: Array[Dictionary] = [
-	{"id": "ivory_paper", "label": "Papel Marfim"},
-	{"id": "sepia_night", "label": "Sépia Noturno"},
-	{"id": "high_contrast", "label": "Alto Contraste"},
+	{"id": "ivory_paper", "label_key": "settings.theme_ivory_paper"},
+	{"id": "sepia_night", "label_key": "settings.theme_sepia_night"},
+	{"id": "high_contrast", "label_key": "settings.theme_high_contrast"},
 ]
 
 const RENDER_SCALE_OPTIONS: Array[Dictionary] = [
-	{"id": "auto", "label": "Automática"},
-	{"id": "hd4000_75", "label": "HD 4000 (75%)"},
-	{"id": "balanced_85", "label": "Equilibrada (85%)"},
-	{"id": "native_100", "label": "Nativa (100%)"},
+	{"id": "auto", "label_key": "settings.scale_auto"},
+	{"id": "hd4000_75", "label_key": "settings.scale_hd4000_75"},
+	{"id": "balanced_85", "label_key": "settings.scale_balanced_85"},
+	{"id": "native_100", "label_key": "settings.scale_native_100"},
 ]
 
 var _working_settings: UserSettings = UserSettings.new()
 var _syncing_ui: bool = false
+var _supported_locales: Array[String] = []
 
+var _title_label: Label = null
+var _footer_note_label: Label = null
+var _section_headers: Array[Dictionary] = []
+var _row_labels: Array[Dictionary] = []
+var _phobias_header_label: Label = null
+
+var _language_selector: OptionButton = null
 var _mood_selector: OptionButton = null
 var _event_profile_selector: OptionButton = null
 var _horror_intensity_selector: OptionButton = null
@@ -129,6 +137,73 @@ func restore_defaults() -> void:
 	_working_settings.reset_defaults()
 	_sync_controls_from_settings()
 	settings_changed.emit(_working_settings)
+
+
+func set_language(locale: String) -> void:
+	_working_settings.language = Localization.normalize_locale(locale)
+	_working_settings.clamp_all()
+	_sync_controls_from_settings()
+	settings_changed.emit(_working_settings)
+
+
+func get_language_selector() -> OptionButton:
+	return _language_selector
+
+
+func refresh_localization() -> void:
+	if _title_label != null:
+		_title_label.text = Localization.t("settings.title")
+	if _restore_button != null:
+		_restore_button.text = Localization.t("settings.restore_defaults")
+	if _close_button != null:
+		_close_button.text = Localization.t("settings.close")
+	if _phobias_header_label != null:
+		_phobias_header_label.text = Localization.t("settings.phobias_header")
+	if _footer_note_label != null:
+		_footer_note_label.text = Localization.t("settings.footer_note")
+
+	for header_entry: Dictionary in _section_headers:
+		var lbl: Label = header_entry.get("label", null) as Label
+		if lbl != null:
+			lbl.text = Localization.t(str(header_entry.get("key", "")))
+
+	for row_entry: Dictionary in _row_labels:
+		var lbl: Label = row_entry.get("label", null) as Label
+		if lbl != null:
+			lbl.text = Localization.t(str(row_entry.get("key", "")))
+
+	_refresh_option_labels(_mood_selector, MOOD_OPTIONS)
+	_refresh_option_labels(_event_profile_selector, EVENT_PROFILE_OPTIONS)
+	_refresh_option_labels(_horror_intensity_selector, HORROR_INTENSITY_OPTIONS)
+	_refresh_option_labels(_architecture_mode_selector, ARCHITECTURE_MODE_OPTIONS)
+	_refresh_option_labels(_reader_theme_selector, READER_THEME_OPTIONS)
+	_refresh_option_labels(_render_scale_selector, RENDER_SCALE_OPTIONS)
+
+	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
+		var cb_var: Variant = _phobia_checkboxes.get(phobia_id, null)
+		if cb_var is CheckBox:
+			var cb: CheckBox = cb_var as CheckBox
+			var phobia_text: String = Localization.t("settings.phobia_" + phobia_id)
+			cb.text = phobia_text
+			cb.tooltip_text = phobia_text
+
+	if _footsteps_checkbox != null:
+		_footsteps_checkbox.text = Localization.t("settings.footsteps")
+	if _invert_y_checkbox != null:
+		_invert_y_checkbox.text = Localization.t("settings.invert_y")
+	if _headbob_checkbox != null:
+		_headbob_checkbox.text = Localization.t("settings.headbob")
+
+
+func _refresh_option_labels(selector: OptionButton, options: Array[Dictionary]) -> void:
+	if selector == null:
+		return
+	var saved_sel: int = selector.selected
+	for idx: int in range(options.size()):
+		if idx < selector.item_count:
+			selector.set_item_text(idx, Localization.t(str(options[idx]["label_key"])))
+	if saved_sel >= 0 and saved_sel < selector.item_count:
+		selector.selected = saved_sel
 
 
 func set_mood_preset(preset: String) -> void:
@@ -238,6 +313,10 @@ func _sync_controls_from_settings() -> void:
 	_syncing_ui = true
 	_working_settings.clamp_all()
 
+	if _language_selector != null:
+		var lang_idx: int = _supported_locales.find(_working_settings.language)
+		_language_selector.selected = maxi(lang_idx, 0)
+
 	_select_option_by_id(_mood_selector, MOOD_OPTIONS, _working_settings.mood_preset)
 	_select_option_by_id(_event_profile_selector, EVENT_PROFILE_OPTIONS, _working_settings.event_profile)
 	_select_option_by_id(_horror_intensity_selector, HORROR_INTENSITY_OPTIONS, str(_working_settings.horror_intensity))
@@ -297,6 +376,13 @@ func _emit_changed() -> void:
 		return
 	_working_settings.clamp_all()
 	settings_changed.emit(_working_settings)
+
+
+func _on_language_selected(index: int) -> void:
+	if _syncing_ui or index < 0 or index >= _supported_locales.size():
+		return
+	_working_settings.language = _supported_locales[index]
+	_emit_changed()
 
 
 func _on_mood_selected(index: int) -> void:
@@ -405,15 +491,16 @@ func _on_headbob_toggled(pressed: bool) -> void:
 	_emit_changed()
 
 
-func _add_section_header(parent: VBoxContainer, text: String, add_separator: bool = true) -> void:
+func _add_section_header(parent: VBoxContainer, text_key: String, add_separator: bool = true) -> void:
 	if add_separator:
 		var sep: HSeparator = HSeparator.new()
 		parent.add_child(sep)
 	var lbl: Label = Label.new()
-	lbl.text = text
+	lbl.text = Localization.t(text_key)
 	lbl.add_theme_font_size_override("font_size", 14)
 	lbl.add_theme_color_override("font_color", Color(0.95, 0.84, 0.62, 1.0))
 	parent.add_child(lbl)
+	_section_headers.append({"label": lbl, "key": text_key})
 
 
 func _build_checkbox_icon(checked: bool) -> ImageTexture:
@@ -483,7 +570,7 @@ func _style_checkbox(cb: CheckBox) -> void:
 
 func _create_option_row(
 	parent: VBoxContainer,
-	label_text: String,
+	label_key: String,
 	node_name: String,
 	options: Array[Dictionary],
 	callback: Callable
@@ -493,17 +580,18 @@ func _create_option_row(
 	parent.add_child(row)
 
 	var lbl: Label = Label.new()
-	lbl.text = label_text
+	lbl.text = Localization.t(label_key)
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
 	row.add_child(lbl)
+	_row_labels.append({"label": lbl, "key": label_key})
 
 	var selector: OptionButton = OptionButton.new()
 	selector.name = node_name
 	selector.custom_minimum_size = Vector2(220.0, 0.0)
 	selector.focus_mode = Control.FOCUS_NONE
 	for opt: Dictionary in options:
-		selector.add_item(str(opt["label"]))
+		selector.add_item(Localization.t(str(opt["label_key"])))
 	selector.item_selected.connect(callback)
 	row.add_child(selector)
 	return selector
@@ -511,7 +599,7 @@ func _create_option_row(
 
 func _create_slider_row(
 	parent: VBoxContainer,
-	label_text: String,
+	label_key: String,
 	node_name: String,
 	min_val: float,
 	max_val: float,
@@ -523,10 +611,11 @@ func _create_slider_row(
 	parent.add_child(row)
 
 	var lbl: Label = Label.new()
-	lbl.text = label_text
+	lbl.text = Localization.t(label_key)
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
 	row.add_child(lbl)
+	_row_labels.append({"label": lbl, "key": label_key})
 
 	var slider: HSlider = HSlider.new()
 	slider.name = node_name
@@ -583,23 +672,23 @@ func _build_ui() -> void:
 	top_bar.add_theme_constant_override("separation", 8)
 	root_vbox.add_child(top_bar)
 
-	var title_lbl: Label = Label.new()
-	title_lbl.text = "Configurações"
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 18)
-	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
-	top_bar.add_child(title_lbl)
+	_title_label = Label.new()
+	_title_label.text = Localization.t("settings.title")
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", 18)
+	_title_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
+	top_bar.add_child(_title_label)
 
 	_restore_button = Button.new()
 	_restore_button.name = "RestoreDefaultsButton"
-	_restore_button.text = "Restaurar padrões"
+	_restore_button.text = Localization.t("settings.restore_defaults")
 	_restore_button.focus_mode = Control.FOCUS_NONE
 	_restore_button.pressed.connect(restore_defaults)
 	top_bar.add_child(_restore_button)
 
 	_close_button = Button.new()
 	_close_button.name = "CloseSettingsButton"
-	_close_button.text = "Fechar (Esc)"
+	_close_button.text = Localization.t("settings.close")
 	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_settings)
 	top_bar.add_child(_close_button)
@@ -615,34 +704,56 @@ func _build_ui() -> void:
 	form.add_theme_constant_override("separation", 10)
 	_scroll_container.add_child(form)
 
-	_add_section_header(form, "Atmosfera", false)
+	_add_section_header(form, "settings.section_language", false)
+	var lang_row: HBoxContainer = HBoxContainer.new()
+	lang_row.add_theme_constant_override("separation", 10)
+	form.add_child(lang_row)
+
+	var lang_lbl: Label = Label.new()
+	lang_lbl.text = Localization.t("settings.language")
+	lang_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lang_lbl.add_theme_color_override("font_color", Color(0.91, 0.86, 0.77, 1.0))
+	lang_row.add_child(lang_lbl)
+	_row_labels.append({"label": lang_lbl, "key": "settings.language"})
+
+	_supported_locales = Localization.get_supported_locales()
+	_language_selector = OptionButton.new()
+	_language_selector.name = "LanguageSelector"
+	_language_selector.custom_minimum_size = Vector2(220.0, 0.0)
+	_language_selector.focus_mode = Control.FOCUS_NONE
+	for loc: String in _supported_locales:
+		_language_selector.add_item(Localization.get_locale_display_name(loc))
+	_language_selector.item_selected.connect(_on_language_selected)
+	lang_row.add_child(_language_selector)
+
+	_add_section_header(form, "settings.section_atmosphere")
 	_mood_selector = _create_option_row(
 		form,
-		"Humor do vazio",
+		"settings.mood",
 		"MoodSelector",
 		MOOD_OPTIONS,
 		_on_mood_selected
 	)
 	_event_profile_selector = _create_option_row(
 		form,
-		"Perfil de eventos",
+		"settings.event_profile",
 		"EventProfileSelector",
 		EVENT_PROFILE_OPTIONS,
 		_on_event_profile_selected
 	)
 	_horror_intensity_selector = _create_option_row(
 		form,
-		"Intensidade Psicológica",
+		"settings.horror_intensity",
 		"HorrorIntensitySelector",
 		HORROR_INTENSITY_OPTIONS,
 		_on_horror_intensity_selected
 	)
 
-	var phobias_header: Label = Label.new()
-	phobias_header.text = "Fobias & Gatilhos"
-	phobias_header.add_theme_font_size_override("font_size", 12)
-	phobias_header.add_theme_color_override("font_color", Color(0.84, 0.75, 0.58, 1.0))
-	form.add_child(phobias_header)
+	_phobias_header_label = Label.new()
+	_phobias_header_label.text = Localization.t("settings.phobias_header")
+	_phobias_header_label.add_theme_font_size_override("font_size", 12)
+	_phobias_header_label.add_theme_color_override("font_color", Color(0.84, 0.75, 0.58, 1.0))
+	form.add_child(_phobias_header_label)
 
 	var phobias_grid: GridContainer = GridContainer.new()
 	phobias_grid.name = "PhobiasGrid"
@@ -656,7 +767,7 @@ func _build_ui() -> void:
 	for phobia_id: String in PsychologicalEventCatalog.ALL_PHOBIAS:
 		var cb: CheckBox = CheckBox.new()
 		cb.name = "PhobiaCheckBox_%s" % phobia_id
-		var label_text: String = PsychologicalEventCatalog.get_phobia_label(phobia_id)
+		var label_text: String = Localization.t("settings.phobia_" + phobia_id)
 		cb.text = label_text
 		cb.tooltip_text = label_text
 		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -668,14 +779,14 @@ func _build_ui() -> void:
 
 	_architecture_mode_selector = _create_option_row(
 		form,
-		"Arquitetura do Vazio",
+		"settings.architecture_mode",
 		"ArchitectureModeSelector",
 		ARCHITECTURE_MODE_OPTIONS,
 		_on_architecture_mode_selected
 	)
 	var grain_pair: Array = _create_slider_row(
 		form,
-		"Grão / Vinheta",
+		"settings.grain_vignette",
 		"GrainIntensitySlider",
 		0.0,
 		100.0,
@@ -685,26 +796,26 @@ func _build_ui() -> void:
 	_grain_slider = grain_pair[0] as HSlider
 	_grain_value_label = grain_pair[1] as Label
 
-	_add_section_header(form, "Leitor 2D e Gráficos")
+	_add_section_header(form, "settings.section_reader_graphics")
 	_reader_theme_selector = _create_option_row(
 		form,
-		"Tema do Leitor 2D",
+		"settings.reader_theme",
 		"ReaderThemeSelector",
 		READER_THEME_OPTIONS,
 		_on_reader_theme_selected
 	)
 	_render_scale_selector = _create_option_row(
 		form,
-		"Escala 3D",
+		"settings.render_scale",
 		"RenderScaleSelector",
 		RENDER_SCALE_OPTIONS,
 		_on_render_scale_selected
 	)
 
-	_add_section_header(form, "Áudio e Câmera")
+	_add_section_header(form, "settings.section_audio_camera")
 	var vol_pair: Array = _create_slider_row(
 		form,
-		"Volume master",
+		"settings.master_volume",
 		"MasterVolumeSlider",
 		0.0,
 		100.0,
@@ -716,14 +827,14 @@ func _build_ui() -> void:
 
 	_footsteps_checkbox = CheckBox.new()
 	_footsteps_checkbox.name = "FootstepsCheckBox"
-	_footsteps_checkbox.text = "Passos 3D ao caminhar"
+	_footsteps_checkbox.text = Localization.t("settings.footsteps")
 	_style_checkbox(_footsteps_checkbox)
 	_footsteps_checkbox.toggled.connect(_on_footsteps_toggled)
 	form.add_child(_footsteps_checkbox)
 
 	var sens_pair: Array = _create_slider_row(
 		form,
-		"Sensibilidade do mouse",
+		"settings.mouse_sensitivity",
 		"MouseSensitivitySlider",
 		UserSettings.MIN_MOUSE_SENSITIVITY,
 		UserSettings.MAX_MOUSE_SENSITIVITY,
@@ -735,14 +846,14 @@ func _build_ui() -> void:
 
 	_invert_y_checkbox = CheckBox.new()
 	_invert_y_checkbox.name = "InvertYCheckBox"
-	_invert_y_checkbox.text = "Inverter eixo vertical (Y)"
+	_invert_y_checkbox.text = Localization.t("settings.invert_y")
 	_style_checkbox(_invert_y_checkbox)
 	_invert_y_checkbox.toggled.connect(_on_invert_y_toggled)
 	form.add_child(_invert_y_checkbox)
 
 	var fov_pair: Array = _create_slider_row(
 		form,
-		"Campo de visão (FOV)",
+		"settings.fov",
 		"FovSlider",
 		UserSettings.MIN_FOV_DEG,
 		UserSettings.MAX_FOV_DEG,
@@ -754,13 +865,13 @@ func _build_ui() -> void:
 
 	_headbob_checkbox = CheckBox.new()
 	_headbob_checkbox.name = "HeadbobCheckBox"
-	_headbob_checkbox.text = "Headbob / Micro-física da câmera"
+	_headbob_checkbox.text = Localization.t("settings.headbob")
 	_style_checkbox(_headbob_checkbox)
 	_headbob_checkbox.toggled.connect(_on_headbob_toggled)
 	form.add_child(_headbob_checkbox)
 
-	var note_lbl: Label = Label.new()
-	note_lbl.text = "Alterações são aplicadas imediatamente e salvas em user://settings.cfg ao sair."
-	note_lbl.add_theme_font_size_override("font_size", 11)
-	note_lbl.add_theme_color_override("font_color", Color(0.72, 0.65, 0.55, 1.0))
-	root_vbox.add_child(note_lbl)
+	_footer_note_label = Label.new()
+	_footer_note_label.text = Localization.t("settings.footer_note")
+	_footer_note_label.add_theme_font_size_override("font_size", 11)
+	_footer_note_label.add_theme_color_override("font_color", Color(0.72, 0.65, 0.55, 1.0))
+	root_vbox.add_child(_footer_note_label)

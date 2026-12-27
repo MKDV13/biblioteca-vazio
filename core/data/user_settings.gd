@@ -33,6 +33,9 @@ const MIN_HORROR_INTENSITY: int = 1
 const MAX_HORROR_INTENSITY: int = 3
 const DEFAULT_HORROR_INTENSITY: int = 2
 
+# Geral
+var language: String = Localization.DEFAULT_LOCALE
+
 # Áudio
 var master_volume: float = 1.0
 var ambient_volume: float = 1.0
@@ -71,6 +74,7 @@ func _init() -> void:
 
 
 func reset_defaults() -> void:
+	language = Localization.DEFAULT_LOCALE
 	master_volume = 1.0
 	ambient_volume = 1.0
 	sfx_volume = 1.0
@@ -98,6 +102,7 @@ func reset_defaults() -> void:
 
 
 func clamp_all() -> void:
+	language = Localization.normalize_locale(language)
 	master_volume = clampf(master_volume, MIN_VOLUME, MAX_VOLUME)
 	ambient_volume = clampf(ambient_volume, MIN_VOLUME, MAX_VOLUME)
 	sfx_volume = clampf(sfx_volume, MIN_VOLUME, MAX_VOLUME)
@@ -150,6 +155,8 @@ func load_from_path(path: String = DEFAULT_PATH) -> int:
 	if err != OK:
 		return err
 
+	language = str(config.get_value("general", "language", language))
+
 	master_volume = _read_float(config.get_value("audio", "master_volume", master_volume), master_volume)
 	ambient_volume = _read_float(config.get_value("audio", "ambient_volume", ambient_volume), ambient_volume)
 	sfx_volume = _read_float(config.get_value("audio", "sfx_volume", sfx_volume), sfx_volume)
@@ -194,6 +201,8 @@ func save_to_path(path: String = DEFAULT_PATH) -> int:
 
 	clamp_all()
 	var config: ConfigFile = ConfigFile.new()
+
+	config.set_value("general", "language", language)
 
 	config.set_value("audio", "master_volume", master_volume)
 	config.set_value("audio", "ambient_volume", ambient_volume)
@@ -259,6 +268,7 @@ func resolve_3d_scale(adapter_name: String = "") -> float:
 func to_dictionary() -> Dictionary:
 	clamp_all()
 	return {
+		"language": language,
 		"master_volume": master_volume,
 		"ambient_volume": ambient_volume,
 		"sfx_volume": sfx_volume,
@@ -283,6 +293,8 @@ func to_dictionary() -> Dictionary:
 
 
 func apply_from_dictionary(data: Dictionary) -> void:
+	if data.has("language"):
+		language = str(data["language"])
 	if data.has("master_volume"):
 		master_volume = _read_float(data["master_volume"], master_volume)
 	if data.has("ambient_volume"):

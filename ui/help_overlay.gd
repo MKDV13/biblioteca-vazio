@@ -3,7 +3,10 @@ extends Control
 
 signal closed()
 
+var _title_label: Label = null
+var _footer_label: Label = null
 var _close_button: Button = null
+var _localized_labels: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -42,7 +45,20 @@ func toggle_help() -> void:
 		open_help()
 
 
-func _add_shortcut_section(parent: HBoxContainer, heading: String, rows: Array[Array]) -> void:
+func refresh_localization() -> void:
+	if _title_label != null:
+		_title_label.text = Localization.t("help.title")
+	if _close_button != null:
+		_close_button.text = Localization.t("help.close")
+	if _footer_label != null:
+		_footer_label.text = Localization.t("help.footer")
+	for entry: Dictionary in _localized_labels:
+		var lbl: Label = entry.get("label", null) as Label
+		if lbl != null:
+			lbl.text = Localization.t(str(entry.get("key", "")))
+
+
+func _add_shortcut_section(parent: HBoxContainer, heading_key: String, rows: Array[Array]) -> void:
 	var card: PanelContainer = PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -60,10 +76,11 @@ func _add_shortcut_section(parent: HBoxContainer, heading: String, rows: Array[A
 	card.add_child(col)
 
 	var title: Label = Label.new()
-	title.text = heading
+	title.text = Localization.t(heading_key)
 	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(0.95, 0.84, 0.62, 1.0))
 	col.add_child(title)
+	_localized_labels.append({"label": title, "key": heading_key})
 
 	var sep: HSeparator = HSeparator.new()
 	col.add_child(sep)
@@ -73,20 +90,25 @@ func _add_shortcut_section(parent: HBoxContainer, heading: String, rows: Array[A
 		line.add_theme_constant_override("separation", 8)
 		col.add_child(line)
 
+		var k_key: String = str(row_data[0])
+		var d_key: String = str(row_data[1])
+
 		var key_lbl: Label = Label.new()
-		key_lbl.text = str(row_data[0])
+		key_lbl.text = Localization.t(k_key)
 		key_lbl.custom_minimum_size = Vector2(118.0, 0.0)
 		key_lbl.add_theme_font_size_override("font_size", 12)
 		key_lbl.add_theme_color_override("font_color", Color(1.0, 0.89, 0.64, 1.0))
 		line.add_child(key_lbl)
+		_localized_labels.append({"label": key_lbl, "key": k_key})
 
 		var desc_lbl: Label = Label.new()
-		desc_lbl.text = str(row_data[1])
+		desc_lbl.text = Localization.t(d_key)
 		desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc_lbl.add_theme_font_size_override("font_size", 12)
 		desc_lbl.add_theme_color_override("font_color", Color(0.90, 0.85, 0.77, 1.0))
 		line.add_child(desc_lbl)
+		_localized_labels.append({"label": desc_lbl, "key": d_key})
 
 
 func _build_ui() -> void:
@@ -125,15 +147,15 @@ func _build_ui() -> void:
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	root_vbox.add_child(top_bar)
 
-	var title_lbl: Label = Label.new()
-	title_lbl.text = "Ajuda e Atalhos (F1)"
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 18)
-	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
-	top_bar.add_child(title_lbl)
+	_title_label = Label.new()
+	_title_label.text = Localization.t("help.title")
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", 18)
+	_title_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
+	top_bar.add_child(_title_label)
 
 	_close_button = Button.new()
-	_close_button.text = "Fechar (Esc / F1)"
+	_close_button.text = Localization.t("help.close")
 	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_help)
 	top_bar.add_child(_close_button)
@@ -144,42 +166,43 @@ func _build_ui() -> void:
 	columns.add_theme_constant_override("separation", 12)
 	root_vbox.add_child(columns)
 
-	_add_shortcut_section(columns, "Exploração 3D", [
-		["WASD", "Caminhar pelo vazio"],
-		["Tab", "Alternar modo olhar / cursor"],
-		["Botão Dir.", "Girar câmera (cursor) / Zoom (andar)"],
-		["Scroll / Z", "Zoom óptico gradual ou segurar"],
-		["Clique / E", "Pegar livro, pousar ou interagir"],
-		["Q", "Erguer ou recolher estantes"],
-		["R", "Voltar rapidamente à mesa"],
-		["Ctrl+K", "Busca global e ações rápidas"],
-		["M", "Gerenciar acervo"],
-		["Esc", "Fechar modal / Menu de Pausa"],
-		["F1", "Mostrar ou ocultar esta ajuda"],
+	_localized_labels.clear()
+	_add_shortcut_section(columns, "help.section_explore", [
+		["help.key_wasd", "help.desc_wasd"],
+		["help.key_tab", "help.desc_tab"],
+		["help.key_rmb", "help.desc_rmb"],
+		["help.key_zoom", "help.desc_zoom"],
+		["help.key_interact", "help.desc_interact"],
+		["help.key_q", "help.desc_q"],
+		["help.key_r", "help.desc_r"],
+		["help.key_ctrl_k", "help.desc_ctrl_k"],
+		["help.key_m", "help.desc_m"],
+		["help.key_esc_pause", "help.desc_esc_pause"],
+		["help.key_f1", "help.desc_f1"],
 	])
 
-	_add_shortcut_section(columns, "Mesa de Leitura", [
-		["L", "Acender / apagar abajur"],
-		["T", "Puxar / recuar atril"],
-		["Arrastar bloquinho", "Reposicionar post-its na mesa"],
-		["Clique páginas", "Virar folha (esq. / dir.)"],
-		["Esq / Dir", "Folhear páginas no livro 3D"],
-		["Abas post-it", "Saltar direto à página marcada"],
-		["Centro / vinco", "Abrir livro no Leitor 2D"],
-		["Blocos de cor", "Armar post-it e abrir leitor"],
-		["Pilha recentes", "Reabrir últimos livros lidos"],
+	_add_shortcut_section(columns, "help.section_desk", [
+		["help.key_l", "help.desc_l"],
+		["help.key_t", "help.desc_t"],
+		["help.key_drag_pad", "help.desc_drag_pad"],
+		["help.key_click_pages", "help.desc_click_pages"],
+		["help.key_desk_arrows", "help.desc_desk_arrows"],
+		["help.key_tabs", "help.desc_tabs"],
+		["help.key_spine_center", "help.desc_spine_center"],
+		["help.key_color_pads", "help.desc_color_pads"],
+		["help.key_recent_stack", "help.desc_recent_stack"],
 	])
 
-	_add_shortcut_section(columns, "Leitor 2D", [
-		["PageUp / Esq", "Página anterior"],
-		["PageDown / Dir", "Próxima página"],
-		["+ / -", "Aumentar ou reduzir zoom (imagem)"],
-		["F", "Alternar modo foco"],
-		["Esc", "Cancelar arrasto / fechar leitor"],
+	_add_shortcut_section(columns, "help.section_reader", [
+		["help.key_reader_prev", "help.desc_reader_prev"],
+		["help.key_reader_next", "help.desc_reader_next"],
+		["help.key_reader_zoom", "help.desc_reader_zoom"],
+		["help.key_reader_focus", "help.desc_reader_focus"],
+		["help.key_reader_esc", "help.desc_reader_esc"],
 	])
 
-	var footer: Label = Label.new()
-	footer.text = "Dica: na busca Ctrl+K, digite '/' para listar comandos rápidos ou '#tag' para filtrar âncoras."
-	footer.add_theme_font_size_override("font_size", 12)
-	footer.add_theme_color_override("font_color", Color(0.75, 0.67, 0.56, 1.0))
-	root_vbox.add_child(footer)
+	_footer_label = Label.new()
+	_footer_label.text = Localization.t("help.footer")
+	_footer_label.add_theme_font_size_override("font_size", 12)
+	_footer_label.add_theme_color_override("font_color", Color(0.75, 0.67, 0.56, 1.0))
+	root_vbox.add_child(_footer_label)

@@ -5,6 +5,12 @@ signal closed()
 signal import_requested(raw_path: String, custom_title: String, dominant_color: String)
 signal import_cancel_requested()
 
+var _header_label: Label = null
+var _path_label: Label = null
+var _title_label: Label = null
+var _color_label: Label = null
+var _showing_default_hint: bool = true
+
 var _path_input: LineEdit = null
 var _pick_folder_button: Button = null
 var _pick_file_button: Button = null
@@ -35,10 +41,40 @@ func _ready() -> void:
 func open_dialog() -> void:
 	visible = true
 	set_import_in_progress(false)
+	_showing_default_hint = true
 	if _feedback_box != null:
-		_feedback_box.text = "Formatos suportados: pastas, .pdf, .docx, .xlsx, .pptx, .zip (Notion), .txt, .md, .csv, .json e imagens."
+		_feedback_box.text = Localization.t("import.supported_hint")
 	if _path_input != null and _path_input.is_inside_tree():
 		_path_input.grab_focus()
+
+
+func refresh_localization() -> void:
+	if _header_label != null:
+		_header_label.text = Localization.t("import.title")
+	if _close_button != null:
+		_close_button.text = Localization.t("import.close")
+	if _path_label != null:
+		_path_label.text = Localization.t("import.path_label")
+	if _path_input != null:
+		_path_input.placeholder_text = Localization.t("import.path_placeholder")
+	if _pick_folder_button != null:
+		_pick_folder_button.text = Localization.t("import.pick_folder")
+	if _pick_file_button != null:
+		_pick_file_button.text = Localization.t("import.pick_file")
+	if _title_label != null:
+		_title_label.text = Localization.t("import.title_label")
+	if _title_input != null:
+		_title_input.placeholder_text = Localization.t("import.title_placeholder")
+	if _color_label != null:
+		_color_label.text = Localization.t("import.color_label")
+	if _color_input != null:
+		_color_input.placeholder_text = Localization.t("import.color_placeholder")
+	if _cancel_button != null:
+		_cancel_button.text = Localization.t("import.cancel")
+	if _import_button != null:
+		_import_button.text = Localization.t("import.import_button")
+	if _showing_default_hint and _feedback_box != null:
+		_feedback_box.text = Localization.t("import.supported_hint")
 
 
 func close_dialog() -> void:
@@ -81,7 +117,7 @@ func set_import_in_progress(
 		if not status_text.strip_edges().is_empty():
 			_progress_status_label.text = status_text.strip_edges()
 		elif active:
-			_progress_status_label.text = "Importando arquivos em segundo plano..."
+			_progress_status_label.text = Localization.t("import.in_progress_default")
 		else:
 			_progress_status_label.text = ""
 	if _progress_bar != null:
@@ -106,49 +142,55 @@ func is_import_in_progress() -> bool:
 func show_import_result(result: ImportResult, saved_to_disk: bool = true) -> void:
 	if _import_in_progress:
 		set_import_in_progress(false)
+	_showing_default_hint = false
 	if _feedback_box == null:
 		return
 	if result == null:
-		_feedback_box.text = "ERRO: resultado de importação nulo."
+		_feedback_box.text = Localization.t("import.error_null_result")
 		return
 
 	if not result.ok:
 		var err_lines: PackedStringArray = PackedStringArray([
-			"FALHA NA IMPORTAÇÃO [%s]" % result.error_code,
+			Localization.t("import.failed_header", {"code": result.error_code}),
 			result.error_message,
 		])
 		if not result.warnings.is_empty():
 			err_lines.append("")
-			err_lines.append("Avisos:")
+			err_lines.append(Localization.t("import.warnings_header"))
 			for warning: String in result.warnings:
 				err_lines.append("• %s" % warning)
 		_feedback_box.text = "\n".join(err_lines)
 		return
 
-	var status_line: String = "Salvo em %s." % CatalogRepository.USER_CATALOG_PATH if saved_to_disk else "Nenhuma alteração nova para gravar."
+	var status_line: String = (
+		Localization.t("import.status_saved", {"path": CatalogRepository.USER_CATALOG_PATH})
+		if saved_to_disk
+		else Localization.t("import.status_no_changes")
+	)
 	var lines: PackedStringArray = PackedStringArray([
-		"IMPORTAÇÃO CONCLUÍDA — %s" % status_line,
-		"• Fontes adicionadas: %d" % result.added_sources,
-		"• Fontes atualizadas: %d" % result.updated_sources,
-		"• Âncoras adicionadas: %d" % result.added_anchors,
-		"• Itens ignorados (já existentes): %d" % result.skipped_items,
+		Localization.t("import.done_header", {"status": status_line}),
+		Localization.t("import.added_sources", {"count": result.added_sources}),
+		Localization.t("import.updated_sources", {"count": result.updated_sources}),
+		Localization.t("import.added_anchors", {"count": result.added_anchors}),
+		Localization.t("import.skipped_items", {"count": result.skipped_items}),
 	])
 	if not result.warnings.is_empty():
 		lines.append("")
-		lines.append("Avisos (%d):" % result.warnings.size())
+		lines.append(Localization.t("import.warnings_count_header", {"count": result.warnings.size()}))
 		var max_preview: int = mini(result.warnings.size(), 12)
 		for idx: int in range(max_preview):
 			lines.append("• %s" % result.warnings[idx])
 		if result.warnings.size() > max_preview:
-			lines.append("• ... (+%d avisos)" % (result.warnings.size() - max_preview))
+			lines.append(Localization.t("import.warnings_more", {"count": result.warnings.size() - max_preview}))
 
 	_feedback_box.text = "\n".join(lines)
 
 
 func show_error(message: String) -> void:
+	_showing_default_hint = false
 	if _feedback_box == null:
 		return
-	_feedback_box.text = "ERRO: %s" % message
+	_feedback_box.text = Localization.t("import.error_prefix", {"message": message})
 
 
 func _build_ui() -> void:
@@ -186,38 +228,38 @@ func _build_ui() -> void:
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	vbox.add_child(top_bar)
 
-	var header: Label = Label.new()
-	header.text = "Importar Arquivos ou Pastas"
-	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_theme_font_size_override("font_size", 17)
-	top_bar.add_child(header)
+	_header_label = Label.new()
+	_header_label.text = Localization.t("import.title")
+	_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_header_label.add_theme_font_size_override("font_size", 17)
+	top_bar.add_child(_header_label)
 
 	_close_button = Button.new()
-	_close_button.text = "Fechar (Esc)"
+	_close_button.text = Localization.t("import.close")
 	_close_button.pressed.connect(close_dialog)
 	top_bar.add_child(_close_button)
 
-	var path_label: Label = Label.new()
-	path_label.text = "Caminho da pasta ou arquivo (Windows C:\\..., res:// ou user://)"
-	vbox.add_child(path_label)
+	_path_label = Label.new()
+	_path_label.text = Localization.t("import.path_label")
+	vbox.add_child(_path_label)
 
 	var path_row: HBoxContainer = HBoxContainer.new()
 	path_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(path_row)
 
 	_path_input = LineEdit.new()
-	_path_input.placeholder_text = "Ex: C:\\MeusArquivos\\Caderno2017, export_notion.zip ou documento.pdf"
+	_path_input.placeholder_text = Localization.t("import.path_placeholder")
 	_path_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_path_input.text_submitted.connect(_on_path_submitted)
 	path_row.add_child(_path_input)
 
 	_pick_folder_button = Button.new()
-	_pick_folder_button.text = "Escolher pasta"
+	_pick_folder_button.text = Localization.t("import.pick_folder")
 	_pick_folder_button.pressed.connect(_on_pick_folder_pressed)
 	path_row.add_child(_pick_folder_button)
 
 	_pick_file_button = Button.new()
-	_pick_file_button.text = "Escolher arquivo"
+	_pick_file_button.text = Localization.t("import.pick_file")
 	_pick_file_button.pressed.connect(_on_pick_file_pressed)
 	path_row.add_child(_pick_file_button)
 
@@ -229,24 +271,24 @@ func _build_ui() -> void:
 	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	meta_row.add_child(title_col)
 
-	var title_label: Label = Label.new()
-	title_label.text = "Título da fonte (opcional)"
-	title_col.add_child(title_label)
+	_title_label = Label.new()
+	_title_label.text = Localization.t("import.title_label")
+	title_col.add_child(_title_label)
 
 	_title_input = LineEdit.new()
-	_title_input.placeholder_text = "Usa o nome da pasta/arquivo se vazio"
+	_title_input.placeholder_text = Localization.t("import.title_placeholder")
 	title_col.add_child(_title_input)
 
 	var color_col: VBoxContainer = VBoxContainer.new()
 	color_col.custom_minimum_size = Vector2(190.0, 0.0)
 	meta_row.add_child(color_col)
 
-	var color_label: Label = Label.new()
-	color_label.text = "Cor da lombada (opcional)"
-	color_col.add_child(color_label)
+	_color_label = Label.new()
+	_color_label.text = Localization.t("import.color_label")
+	color_col.add_child(_color_label)
 
 	_color_input = LineEdit.new()
-	_color_input.placeholder_text = "#8C3B2B"
+	_color_input.placeholder_text = Localization.t("import.color_placeholder")
 	color_col.add_child(_color_input)
 
 	var action_row: HBoxContainer = HBoxContainer.new()
@@ -256,7 +298,7 @@ func _build_ui() -> void:
 
 	_cancel_button = Button.new()
 	_cancel_button.name = "CancelImportButton"
-	_cancel_button.text = "Cancelar"
+	_cancel_button.text = Localization.t("import.cancel")
 	_cancel_button.custom_minimum_size = Vector2(110.0, 0.0)
 	_cancel_button.visible = false
 	_cancel_button.disabled = true
@@ -265,7 +307,7 @@ func _build_ui() -> void:
 
 	_import_button = Button.new()
 	_import_button.name = "ImportButton"
-	_import_button.text = "Importar"
+	_import_button.text = Localization.t("import.import_button")
 	_import_button.custom_minimum_size = Vector2(140.0, 0.0)
 	_import_button.pressed.connect(_on_import_pressed)
 	action_row.add_child(_import_button)
@@ -326,7 +368,7 @@ func _on_pick_folder_pressed() -> void:
 		return
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	_file_dialog.filters = PackedStringArray()
-	_file_dialog.title = "Escolher pasta para importar"
+	_file_dialog.title = Localization.t("import.dialog_folder_title")
 	_file_dialog.popup_centered_ratio(0.65)
 
 
@@ -335,11 +377,11 @@ func _on_pick_file_pressed() -> void:
 		return
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_file_dialog.filters = PackedStringArray([
-		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp, *.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; Todos os arquivos suportados",
-		"*.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; Documentos PDF e Office",
-		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp ; Textos, tabelas, imagens e Notion"
+		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp, *.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; %s" % Localization.t("import.filter_all"),
+		"*.pdf, *.docx, *.xlsx, *.xlsm, *.pptx ; %s" % Localization.t("import.filter_docs"),
+		"*.zip, *.csv, *.json, *.txt, *.md, *.png, *.jpg, *.jpeg, *.webp ; %s" % Localization.t("import.filter_text_img")
 	])
-	_file_dialog.title = "Escolher arquivo para importar"
+	_file_dialog.title = Localization.t("import.dialog_file_title")
 	_file_dialog.popup_centered_ratio(0.65)
 
 
@@ -355,7 +397,7 @@ func _on_cancel_pressed() -> void:
 	if not _import_in_progress:
 		return
 	if _progress_status_label != null:
-		_progress_status_label.text = "Cancelando importação..."
+		_progress_status_label.text = Localization.t("import.canceling")
 	import_cancel_requested.emit()
 
 
@@ -364,13 +406,13 @@ func _on_import_pressed() -> void:
 		return
 	var raw_path: String = _path_input.text.strip_edges()
 	if raw_path.is_empty():
-		show_error("Informe ou escolha uma pasta/arquivo antes de importar.")
+		show_error(Localization.t("import.error_missing_path"))
 		return
 
 	var raw_color: String = _color_input.text.strip_edges()
 	var valid_color: String = AdapterUtils.sanitize_hex_color(raw_color)
 	if not raw_color.is_empty() and valid_color.is_empty():
-		show_error("Cor inválida '%s'. Use formato hex #RRGGBB ou deixe em branco." % raw_color)
+		show_error(Localization.t("import.error_invalid_color", {"color": raw_color}))
 		return
 
 	import_requested.emit(raw_path, _title_input.text.strip_edges(), valid_color)

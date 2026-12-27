@@ -50,6 +50,10 @@ var _tags_label: Label = null
 var _excerpt_label: Label = null
 var _fade_tween: Tween = null
 var _current_key: String = ""
+var _last_item: ShelfItem = null
+var _last_item_index: int = 0
+var _last_total_items: int = 0
+var _last_page_postits: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -66,13 +70,13 @@ static func build_preview_data(
 	total_items: int = 0,
 	page_postits: Array[Dictionary] = []
 ) -> Dictionary:
-	var title: String = "Sem título"
-	var source_title: String = "Fonte desconhecida"
-	var format_label: String = "ITEM"
+	var title: String = Localization.t("preview.untitled")
+	var source_title: String = Localization.t("preview.unknown_source")
+	var format_label: String = Localization.t("preview.format_item")
 	var locator: String = ""
 	var shelf_row: String = ""
-	var tags_text: String = "Sem tags"
-	var excerpt: String = EMPTY_NOTE_TEXT
+	var tags_text: String = Localization.t("preview.no_tags")
+	var excerpt: String = Localization.t("preview.empty_note")
 	var page_postits_text: String = _format_page_postits(page_postits)
 	var item_position: String = ""
 	var accent_color: Color = SourceRecord.DEFAULT_SPINE_COLOR
@@ -159,8 +163,14 @@ func show_preview(
 		hide_preview(false)
 		return
 
+	_last_item = item
+	_last_item_index = item_index
+	_last_total_items = total_items
+	_last_page_postits = page_postits.duplicate(true)
+
 	var data: Dictionary = build_preview_data(item, item_index, total_items, page_postits)
-	var preview_key: String = "%s|%s|%s|%d|%d" % [
+	var preview_key: String = "%s|%s|%s|%s|%d|%d" % [
+		Localization.get_locale(),
 		item.source_id,
 		item.locator,
 		str(data.get("shelf_row", "")),
@@ -182,8 +192,18 @@ func show_preview(
 	tween.tween_property(self, "modulate:a", 1.0, FADE_IN_DURATION_SEC)
 
 
+func refresh_localization() -> void:
+	if not visible or _last_item == null:
+		return
+	_current_key = ""
+	var data: Dictionary = build_preview_data(_last_item, _last_item_index, _last_total_items, _last_page_postits)
+	_apply_preview_data(data)
+
+
 func hide_preview(immediate: bool = false) -> void:
 	_current_key = ""
+	_last_item = null
+	_last_page_postits.clear()
 	_kill_fade_tween()
 	if immediate or not _can_run_tween():
 		modulate.a = 0.0
@@ -241,29 +261,29 @@ static func _format_locator_token(raw_token: String) -> String:
 		var base_name: String = normalized_path.get_file()
 		return base_name if not base_name.is_empty() else body
 	if raw_token.begins_with("page:"):
-		return "Página %s" % raw_token.substr(5).strip_edges()
+		return Localization.t("preview.locator_page", {"num": raw_token.substr(5).strip_edges()})
 	if raw_token.begins_with("section:"):
-		return "Seção %s" % raw_token.substr(8).strip_edges()
+		return Localization.t("preview.locator_section", {"num": raw_token.substr(8).strip_edges()})
 	if raw_token.begins_with("sheet:"):
-		return "Planilha %s" % raw_token.substr(6).strip_edges()
+		return Localization.t("preview.locator_sheet", {"num": raw_token.substr(6).strip_edges()})
 	if raw_token.begins_with("slide:"):
-		return "Slide %s" % raw_token.substr(6).strip_edges()
+		return Localization.t("preview.locator_slide", {"num": raw_token.substr(6).strip_edges()})
 	if raw_token.begins_with("row:"):
-		return "Registro %s" % raw_token.substr(4).strip_edges()
+		return Localization.t("preview.locator_row", {"num": raw_token.substr(4).strip_edges()})
 	return raw_token
 
 
 static func _format_locator_fragment(fragment: String) -> String:
 	if fragment.begins_with("page="):
-		return "Página %s" % fragment.substr(5).strip_edges()
+		return Localization.t("preview.locator_page", {"num": fragment.substr(5).strip_edges()})
 	if fragment.begins_with("section="):
-		return "Seção %s" % fragment.substr(8).strip_edges()
+		return Localization.t("preview.locator_section", {"num": fragment.substr(8).strip_edges()})
 	if fragment.begins_with("sheet="):
-		return "Planilha %s" % fragment.substr(6).strip_edges()
+		return Localization.t("preview.locator_sheet", {"num": fragment.substr(6).strip_edges()})
 	if fragment.begins_with("slide="):
-		return "Slide %s" % fragment.substr(6).strip_edges()
+		return Localization.t("preview.locator_slide", {"num": fragment.substr(6).strip_edges()})
 	if fragment.begins_with("row="):
-		return "Registro %s" % fragment.substr(4).strip_edges()
+		return Localization.t("preview.locator_row", {"num": fragment.substr(4).strip_edges()})
 	return ""
 
 
@@ -273,9 +293,9 @@ func _apply_preview_data(data: Dictionary) -> void:
 
 	var accent: Color = data.get("accent_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
 	_accent_bar.color = accent
-	_format_label.text = str(data.get("format_label", "ITEM"))
+	_format_label.text = str(data.get("format_label", Localization.t("preview.format_item")))
 	_position_label.text = str(data.get("item_position", ""))
-	_title_label.text = str(data.get("title", "Sem título"))
+	_title_label.text = str(data.get("title", Localization.t("preview.untitled")))
 
 	var src_text: String = str(data.get("source_title", ""))
 	var loc_text: String = str(data.get("locator", ""))
@@ -284,14 +304,14 @@ func _apply_preview_data(data: Dictionary) -> void:
 
 	var row_text: String = str(data.get("shelf_row", "")).strip_edges()
 	if not row_text.is_empty():
-		_shelf_row_label.text = "Prateleira: %s" % row_text
+		_shelf_row_label.text = Localization.t("preview.shelf_row", {"row": row_text})
 		_shelf_row_label.visible = true
 	else:
 		_shelf_row_label.text = ""
 		_shelf_row_label.visible = false
 
-	_tags_label.text = str(data.get("tags_text", "Sem tags"))
-	_excerpt_label.text = str(data.get("excerpt", EMPTY_NOTE_TEXT))
+	_tags_label.text = str(data.get("tags_text", Localization.t("preview.no_tags")))
+	_excerpt_label.text = str(data.get("excerpt", Localization.t("preview.empty_note")))
 
 
 func _build_serif_font() -> SystemFont:
@@ -433,7 +453,16 @@ func _build_ui() -> void:
 static func _resolve_format_label(raw_type: String) -> String:
 	var key: String = raw_type.strip_edges().to_lower()
 	if key.is_empty():
-		return "ITEM"
+		return Localization.t("preview.format_item")
+	match key:
+		"notebook_scan":
+			return Localization.t("preview.format_notebook_scan")
+		"image_folder":
+			return Localization.t("preview.format_image_folder")
+		"image_file":
+			return Localization.t("preview.format_image_file")
+		"text_doc":
+			return Localization.t("preview.format_text_doc")
 	if FORMAT_LABELS.has(key):
 		return str(FORMAT_LABELS[key])
 	return key.to_upper()
@@ -453,18 +482,22 @@ static func _format_page_postits(page_postits: Array[Dictionary]) -> String:
 	for idx: int in range(visible_count):
 		var postit: Dictionary = page_postits[idx]
 		var color_key: String = str(postit.get("color", "")).strip_edges().to_lower()
-		var color_label: String = str(POSTIT_COLOR_LABELS.get(color_key, color_key))
+		var color_label: String = ""
+		if POSTIT_COLOR_LABELS.has(color_key):
+			color_label = Localization.t("preview.color_" + color_key)
+		else:
+			color_label = color_key
 		if color_label.is_empty():
-			color_label = "sem cor"
+			color_label = Localization.t("preview.color_none")
 		var summary: String = _collapse_whitespace(str(postit.get("note", "")))
 		if summary.is_empty():
-			summary = "Sem resumo"
-		lines.append("Post-it %s: %s" % [
-			color_label,
-			_truncate_text(summary, PAGE_POSTIT_SUMMARY_MAX_CHARS),
-		])
+			summary = Localization.t("preview.postit_no_summary")
+		lines.append(Localization.t("preview.postit_line", {
+			"color": color_label,
+			"summary": _truncate_text(summary, PAGE_POSTIT_SUMMARY_MAX_CHARS),
+		}))
 	if page_postits.size() > visible_count:
-		lines.append("+ %d outros post-its" % (page_postits.size() - visible_count))
+		lines.append(Localization.t("preview.postit_more", {"count": page_postits.size() - visible_count}))
 	return "\n".join(lines)
 
 
@@ -494,7 +527,7 @@ static func _build_meta_summary(meta: Dictionary) -> String:
 					arr_parts.append(clean_entry)
 			val_str = " / ".join(arr_parts) if key_str == "chapter_path" else ", ".join(arr_parts)
 		elif val is bool:
-			val_str = "sim" if (val as bool) else "não"
+			val_str = Localization.t("preview.bool_yes" if (val as bool) else "preview.bool_no")
 		else:
 			val_str = _collapse_whitespace(str(val))
 		if not val_str.is_empty():

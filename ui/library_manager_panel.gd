@@ -21,6 +21,11 @@ var _snapshot: CatalogSnapshot = null
 var _filtered_sources: Array[SourceRecord] = []
 var _selected_source_id: String = ""
 
+var _title_label: Label = null
+var _insp_title_label: Label = null
+var _rename_label: Label = null
+var _color_label: Label = null
+
 var _filter_input: LineEdit = null
 var _source_list: ItemList = null
 var _empty_label: Label = null
@@ -54,29 +59,29 @@ static func format_source_type_label(raw_type: String) -> String:
 	var key: String = raw_type.strip_edges().to_lower()
 	match key:
 		"pdf_doc":
-			return "PDF"
+			return Localization.t("library.type_pdf_doc")
 		"docx_doc":
-			return "DOCX"
+			return Localization.t("library.type_docx_doc")
 		"xlsx_doc", "xlsx_workbook":
-			return "Planilha"
+			return Localization.t("library.type_xlsx_doc")
 		"pptx_doc", "pptx_deck":
-			return "Apresentação"
+			return Localization.t("library.type_pptx_doc")
 		"image_folder":
-			return "Pasta de Imagens"
+			return Localization.t("library.type_image_folder")
 		"image_file":
-			return "Imagem"
+			return Localization.t("library.type_image_file")
 		"notebook_scan":
-			return "Caderno"
+			return Localization.t("library.type_notebook_scan")
 		"notion_table", "notion_zip":
-			return "Notion"
+			return Localization.t("library.type_notion_table")
 		"text_file", "text_doc":
-			return "Texto"
+			return Localization.t("library.type_text_file")
 		"csv_table":
-			return "CSV"
+			return Localization.t("library.type_csv_table")
 		"folder_shelf", "shelf_folder":
-			return "Estante"
+			return Localization.t("library.type_folder_shelf")
 		"":
-			return "Desconhecido"
+			return Localization.t("library.type_unknown")
 		_:
 			return key.replace("_", " ").capitalize()
 
@@ -106,6 +111,34 @@ func open_manager(snapshot: CatalogSnapshot) -> void:
 
 func refresh_sources(snapshot: CatalogSnapshot) -> void:
 	_snapshot = snapshot
+	_rebuild_source_list()
+
+
+func refresh_localization() -> void:
+	if _title_label != null:
+		_title_label.text = Localization.t("library.title")
+	if _close_button != null:
+		_close_button.text = Localization.t("library.close")
+	if _filter_input != null:
+		_filter_input.placeholder_text = Localization.t("library.filter_placeholder")
+	if _empty_label != null:
+		_empty_label.text = Localization.t("library.empty")
+	if _insp_title_label != null:
+		_insp_title_label.text = Localization.t("library.details_title")
+	if _rename_label != null:
+		_rename_label.text = Localization.t("library.rename_label")
+	if _rename_button != null:
+		_rename_button.text = Localization.t("library.rename_button")
+	if _color_label != null:
+		_color_label.text = Localization.t("library.color_label")
+	if _recolor_button != null:
+		_recolor_button.text = Localization.t("library.recolor_button")
+	if _sync_button != null:
+		_sync_button.text = Localization.t("library.sync_button")
+	if _export_button != null:
+		_export_button.text = Localization.t("library.export_button")
+	if _remove_button != null:
+		_remove_button.text = Localization.t("library.remove_button")
 	_rebuild_source_list()
 
 
@@ -148,11 +181,11 @@ func select_source_by_id(source_id: String) -> bool:
 
 func request_rename_selected(new_title: String) -> bool:
 	if _selected_source_id.is_empty():
-		show_feedback("Selecione uma fonte para renomear.", true)
+		show_feedback(Localization.t("library.err_select_rename"), true)
 		return false
 	var clean_title: String = new_title.strip_edges()
 	if clean_title.is_empty():
-		show_feedback("O novo título da fonte não pode ficar vazio.", true)
+		show_feedback(Localization.t("library.err_empty_title"), true)
 		return false
 	rename_source_requested.emit(_selected_source_id, clean_title)
 	return true
@@ -160,11 +193,11 @@ func request_rename_selected(new_title: String) -> bool:
 
 func request_recolor_selected(hex_color: String) -> bool:
 	if _selected_source_id.is_empty():
-		show_feedback("Selecione uma fonte para alterar a cor.", true)
+		show_feedback(Localization.t("library.err_select_recolor"), true)
 		return false
 	var sanitized: String = AdapterUtils.sanitize_hex_color(hex_color)
 	if sanitized.is_empty():
-		show_feedback("Cor inválida '%s'. Use formato hex #RRGGBB." % hex_color.strip_edges(), true)
+		show_feedback(Localization.t("library.err_invalid_color", {"color": hex_color.strip_edges()}), true)
 		return false
 	if _color_input != null:
 		_color_input.text = sanitized
@@ -175,7 +208,7 @@ func request_recolor_selected(hex_color: String) -> bool:
 
 func request_sync_selected() -> bool:
 	if _selected_source_id.is_empty():
-		show_feedback("Selecione uma fonte para sincronizar.", true)
+		show_feedback(Localization.t("library.err_select_sync"), true)
 		return false
 	sync_source_requested.emit(_selected_source_id)
 	return true
@@ -183,7 +216,7 @@ func request_sync_selected() -> bool:
 
 func request_export_selected() -> bool:
 	if _selected_source_id.is_empty():
-		show_feedback("Selecione uma fonte para exportar post-its.", true)
+		show_feedback(Localization.t("library.err_select_export"), true)
 		return false
 	export_source_requested.emit(_selected_source_id)
 	return true
@@ -191,7 +224,7 @@ func request_export_selected() -> bool:
 
 func request_remove_selected() -> bool:
 	if _selected_source_id.is_empty():
-		show_feedback("Selecione uma fonte para remover.", true)
+		show_feedback(Localization.t("library.err_select_remove"), true)
 		return false
 	remove_source_requested.emit(_selected_source_id)
 	return true
@@ -205,7 +238,7 @@ func _rebuild_source_list() -> void:
 	if _snapshot == null:
 		_selected_source_id = ""
 		if _count_label != null:
-			_count_label.text = "0 fontes"
+			_count_label.text = format_count_label(0, Localization.t("library.source_singular"), Localization.t("library.source_plural"))
 		if _empty_label != null:
 			_empty_label.visible = true
 		_populate_inspector(null)
@@ -233,8 +266,8 @@ func _rebuild_source_list() -> void:
 		var label: String = "%s  [%s · %s · %s]" % [
 			src.title if not src.title.is_empty() else src.id,
 			format_source_type_label(src.type),
-			format_count_label(n_items, "item", "itens"),
-			format_count_label(n_postits, "post-it", "post-its"),
+			format_count_label(n_items, Localization.t("library.item_singular"), Localization.t("library.item_plural")),
+			format_count_label(n_postits, Localization.t("library.postit_singular"), Localization.t("library.postit_plural")),
 		]
 		if _source_list != null:
 			var row_idx: int = _source_list.add_item(label)
@@ -245,7 +278,7 @@ func _rebuild_source_list() -> void:
 			preserved_idx = idx
 
 	if _count_label != null:
-		_count_label.text = format_count_label(_filtered_sources.size(), "fonte", "fontes")
+		_count_label.text = format_count_label(_filtered_sources.size(), Localization.t("library.source_singular"), Localization.t("library.source_plural"))
 	if _empty_label != null:
 		_empty_label.visible = _filtered_sources.is_empty()
 
@@ -284,29 +317,32 @@ func _populate_inspector(source: SourceRecord) -> void:
 
 	if not has_source:
 		if _info_id_label != null:
-			_info_id_label.text = "ID: —"
+			_info_id_label.text = Localization.t("library.info_id", {"value": "—"})
 		if _info_type_label != null:
-			_info_type_label.text = "Tipo: —"
+			_info_type_label.text = Localization.t("library.info_type", {"value": "—"})
 		if _info_path_label != null:
-			_info_path_label.text = "Caminho: —"
+			_info_path_label.text = Localization.t("library.info_path", {"value": "—"})
 		if _info_counts_label != null:
-			_info_counts_label.text = "0 itens · 0 post-its"
+			_info_counts_label.text = Localization.t("library.counts_pair", {
+				"items": format_count_label(0, Localization.t("library.item_singular"), Localization.t("library.item_plural")),
+				"postits": format_count_label(0, Localization.t("library.postit_singular"), Localization.t("library.postit_plural")),
+			})
 		_update_color_preview("")
 		return
 
 	var n_items: int = int(_count_items_by_source(_snapshot).get(source.id, source.item_count))
 	var n_postits: int = int(_count_postits_by_source(_snapshot).get(source.id, 0))
 	if _info_id_label != null:
-		_info_id_label.text = "ID: %s" % source.id
+		_info_id_label.text = Localization.t("library.info_id", {"value": source.id})
 	if _info_type_label != null:
-		_info_type_label.text = "Tipo: %s" % format_source_type_label(source.type)
+		_info_type_label.text = Localization.t("library.info_type", {"value": format_source_type_label(source.type)})
 	if _info_path_label != null:
-		_info_path_label.text = "Caminho: %s" % source.path
+		_info_path_label.text = Localization.t("library.info_path", {"value": source.path})
 	if _info_counts_label != null:
-		_info_counts_label.text = "%s · %s" % [
-			format_count_label(n_items, "item", "itens"),
-			format_count_label(n_postits, "post-it", "post-its"),
-		]
+		_info_counts_label.text = Localization.t("library.counts_pair", {
+			"items": format_count_label(n_items, Localization.t("library.item_singular"), Localization.t("library.item_plural")),
+			"postits": format_count_label(n_postits, Localization.t("library.postit_singular"), Localization.t("library.postit_plural")),
+		})
 	_update_color_preview(source.dominant_color)
 
 
@@ -391,20 +427,20 @@ func _build_ui() -> void:
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	root_vbox.add_child(top_bar)
 
-	var title_lbl: Label = Label.new()
-	title_lbl.text = "Gerenciar Acervo"
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 18)
-	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
-	top_bar.add_child(title_lbl)
+	_title_label = Label.new()
+	_title_label.text = Localization.t("library.title")
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", 18)
+	_title_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
+	top_bar.add_child(_title_label)
 
 	_count_label = Label.new()
-	_count_label.text = "0 fontes"
+	_count_label.text = format_count_label(0, Localization.t("library.source_singular"), Localization.t("library.source_plural"))
 	_count_label.add_theme_color_override("font_color", Color(0.76, 0.68, 0.56, 1.0))
 	top_bar.add_child(_count_label)
 
 	_close_button = Button.new()
-	_close_button.text = "Fechar (Esc)"
+	_close_button.text = Localization.t("library.close")
 	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_manager)
 	top_bar.add_child(_close_button)
@@ -425,7 +461,7 @@ func _build_ui() -> void:
 
 	_filter_input = LineEdit.new()
 	_filter_input.name = "SourceFilterInput"
-	_filter_input.placeholder_text = "Filtrar por título, tipo ou caminho..."
+	_filter_input.placeholder_text = Localization.t("library.filter_placeholder")
 	_filter_input.text_changed.connect(func(_text: String) -> void: _rebuild_source_list())
 	left_col.add_child(_filter_input)
 
@@ -461,7 +497,7 @@ func _build_ui() -> void:
 	left_col.add_child(_source_list)
 
 	_empty_label = Label.new()
-	_empty_label.text = "Nenhuma fonte encontrada."
+	_empty_label.text = Localization.t("library.empty")
 	_empty_label.add_theme_font_size_override("font_size", 12)
 	_empty_label.add_theme_color_override("font_color", Color(0.72, 0.65, 0.55, 1.0))
 	left_col.add_child(_empty_label)
@@ -486,41 +522,44 @@ func _build_ui() -> void:
 	insp_col.add_theme_constant_override("separation", 8)
 	right_panel.add_child(insp_col)
 
-	var insp_title: Label = Label.new()
-	insp_title.text = "Detalhes da fonte"
-	insp_title.add_theme_font_size_override("font_size", 15)
-	insp_title.add_theme_color_override("font_color", Color(0.95, 0.89, 0.78, 1.0))
-	insp_col.add_child(insp_title)
+	_insp_title_label = Label.new()
+	_insp_title_label.text = Localization.t("library.details_title")
+	_insp_title_label.add_theme_font_size_override("font_size", 15)
+	_insp_title_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.78, 1.0))
+	insp_col.add_child(_insp_title_label)
 
 	_info_id_label = Label.new()
-	_info_id_label.text = "ID: —"
+	_info_id_label.text = Localization.t("library.info_id", {"value": "—"})
 	_info_id_label.add_theme_font_size_override("font_size", 12)
 	_info_id_label.add_theme_color_override("font_color", Color(0.84, 0.77, 0.67, 1.0))
 	insp_col.add_child(_info_id_label)
 
 	_info_type_label = Label.new()
-	_info_type_label.text = "Tipo: —"
+	_info_type_label.text = Localization.t("library.info_type", {"value": "—"})
 	_info_type_label.add_theme_font_size_override("font_size", 12)
 	_info_type_label.add_theme_color_override("font_color", Color(0.84, 0.77, 0.67, 1.0))
 	insp_col.add_child(_info_type_label)
 
 	_info_path_label = Label.new()
-	_info_path_label.text = "Caminho: —"
+	_info_path_label.text = Localization.t("library.info_path", {"value": "—"})
 	_info_path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_info_path_label.add_theme_font_size_override("font_size", 12)
 	_info_path_label.add_theme_color_override("font_color", Color(0.84, 0.77, 0.67, 1.0))
 	insp_col.add_child(_info_path_label)
 
 	_info_counts_label = Label.new()
-	_info_counts_label.text = "0 itens · 0 post-its"
+	_info_counts_label.text = Localization.t("library.counts_pair", {
+		"items": format_count_label(0, Localization.t("library.item_singular"), Localization.t("library.item_plural")),
+		"postits": format_count_label(0, Localization.t("library.postit_singular"), Localization.t("library.postit_plural")),
+	})
 	_info_counts_label.add_theme_font_size_override("font_size", 12)
 	_info_counts_label.add_theme_color_override("font_color", Color(0.92, 0.84, 0.68, 1.0))
 	insp_col.add_child(_info_counts_label)
 
-	var rename_lbl: Label = Label.new()
-	rename_lbl.text = "Título da fonte"
-	rename_lbl.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78, 1.0))
-	insp_col.add_child(rename_lbl)
+	_rename_label = Label.new()
+	_rename_label.text = Localization.t("library.rename_label")
+	_rename_label.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78, 1.0))
+	insp_col.add_child(_rename_label)
 
 	var rename_row: HBoxContainer = HBoxContainer.new()
 	rename_row.add_theme_constant_override("separation", 6)
@@ -534,14 +573,14 @@ func _build_ui() -> void:
 
 	_rename_button = Button.new()
 	_rename_button.name = "RenameButton"
-	_rename_button.text = "Renomear"
+	_rename_button.text = Localization.t("library.rename_button")
 	_rename_button.pressed.connect(func() -> void: request_rename_selected(_rename_input.text))
 	rename_row.add_child(_rename_button)
 
-	var color_lbl: Label = Label.new()
-	color_lbl.text = "Cor da lombada (#RRGGBB)"
-	color_lbl.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78, 1.0))
-	insp_col.add_child(color_lbl)
+	_color_label = Label.new()
+	_color_label.text = Localization.t("library.color_label")
+	_color_label.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78, 1.0))
+	insp_col.add_child(_color_label)
 
 	var presets_row: HBoxContainer = HBoxContainer.new()
 	presets_row.add_theme_constant_override("separation", 6)
@@ -580,7 +619,7 @@ func _build_ui() -> void:
 
 	_recolor_button = Button.new()
 	_recolor_button.name = "RecolorButton"
-	_recolor_button.text = "Aplicar cor"
+	_recolor_button.text = Localization.t("library.recolor_button")
 	_recolor_button.pressed.connect(func() -> void: request_recolor_selected(_color_input.text))
 	color_row.add_child(_recolor_button)
 
@@ -590,21 +629,21 @@ func _build_ui() -> void:
 
 	_sync_button = Button.new()
 	_sync_button.name = "SyncButton"
-	_sync_button.text = "Sincronizar pasta"
+	_sync_button.text = Localization.t("library.sync_button")
 	_sync_button.focus_mode = Control.FOCUS_NONE
 	_sync_button.pressed.connect(func() -> void: request_sync_selected())
 	insp_col.add_child(_sync_button)
 
 	_export_button = Button.new()
 	_export_button.name = "ExportButton"
-	_export_button.text = "Exportar post-its (.md)"
+	_export_button.text = Localization.t("library.export_button")
 	_export_button.focus_mode = Control.FOCUS_NONE
 	_export_button.pressed.connect(func() -> void: request_export_selected())
 	insp_col.add_child(_export_button)
 
 	_remove_button = Button.new()
 	_remove_button.name = "RemoveButton"
-	_remove_button.text = "Remover do catálogo"
+	_remove_button.text = Localization.t("library.remove_button")
 	_remove_button.focus_mode = Control.FOCUS_NONE
 	_remove_button.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
 	_remove_button.pressed.connect(func() -> void: request_remove_selected())

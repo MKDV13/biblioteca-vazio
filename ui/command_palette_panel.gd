@@ -8,57 +8,15 @@ signal action_selected(action_id: String)
 const MAX_SEARCH_RESULTS: int = 30
 const MAX_DISPLAY_TAGS: int = 4
 
-const QUICK_ACTIONS: Array[Dictionary] = [
-	{
-		"action_id": "raise_all",
-		"command": "/erguer",
-		"title": "Erguer todas as estantes",
-		"description": "Exibe todas as fontes no vazio",
-	},
-	{
-		"action_id": "collapse_all",
-		"command": "/recolher",
-		"title": "Recolher estantes",
-		"description": "Limpa as estantes ao redor da mesa",
-	},
-	{
-		"action_id": "return_to_desk",
-		"command": "/mesa",
-		"title": "Voltar à mesa (R)",
-		"description": "Centraliza o leitor diante da mesa",
-	},
-	{
-		"action_id": "open_import",
-		"command": "/importar",
-		"title": "Importar arquivos ou pastas",
-		"description": "Abre o importador assíncrono",
-	},
-	{
-		"action_id": "open_manager",
-		"command": "/acervo",
-		"title": "Gerenciar acervo (M)",
-		"description": "Renomear, recolorir, sincronizar ou remover",
-	},
-	{
-		"action_id": "open_settings",
-		"command": "/config",
-		"title": "Configurações",
-		"description": "Humor, eventos, tema, áudio, FOV e escala 3D",
-	},
-	{
-		"action_id": "open_help",
-		"command": "/ajuda",
-		"title": "Ajuda e atalhos (F1)",
-		"description": "Resumo de controles 3D, mesa e Leitor 2D",
-	},
+const QUICK_ACTION_IDS: Array[String] = [
+	"raise_all",
+	"collapse_all",
+	"return_to_desk",
+	"open_import",
+	"open_manager",
+	"open_settings",
+	"open_help",
 ]
-
-const KIND_LABELS: Dictionary = {
-	"source": "FONTE",
-	"page": "PÁGINA",
-	"postit": "POST-IT",
-	"fulltext": "TEXTO",
-}
 
 var _snapshot: CatalogSnapshot = null
 var _reading_state: ReadingStateStore = null
@@ -70,6 +28,7 @@ var _entries: Array[Dictionary] = []
 var _last_search_results: Array[Dictionary] = []
 var _selected_index: int = -1
 
+var _title_label: Label = null
 var _search_input: LineEdit = null
 var _result_list: ItemList = null
 var _empty_label: Label = null
@@ -117,6 +76,16 @@ func close_palette() -> void:
 		return
 	visible = false
 	closed.emit()
+
+
+func refresh_localization() -> void:
+	if _title_label != null:
+		_title_label.text = Localization.t("palette.title")
+	if _close_button != null:
+		_close_button.text = Localization.t("palette.close")
+	if _search_input != null:
+		_search_input.placeholder_text = Localization.t("palette.placeholder")
+	_refresh_entries()
 
 
 func set_query_text(text: String) -> void:
@@ -241,11 +210,11 @@ func _refresh_entries() -> void:
 		var needle: String = ""
 		if clean_query.begins_with("/"):
 			needle = CatalogSearch.normalize_text(clean_query.substr(1))
-		for action_def: Dictionary in QUICK_ACTIONS:
-			var cmd: String = str(action_def.get("command", ""))
-			var title: String = str(action_def.get("title", ""))
-			var desc: String = str(action_def.get("description", ""))
-			var action_id: String = str(action_def.get("action_id", ""))
+		for action_id: String in QUICK_ACTION_IDS:
+			var prefix: String = "palette.action_" + action_id
+			var cmd: String = Localization.t(prefix + "_cmd")
+			var title: String = Localization.t(prefix + "_title")
+			var desc: String = Localization.t(prefix + "_desc")
 			if not needle.is_empty():
 				var hay: String = CatalogSearch.normalize_text("%s %s %s %s" % [cmd, title, desc, action_id])
 				if not hay.contains(needle):
@@ -259,10 +228,10 @@ func _refresh_entries() -> void:
 				var row_idx: int = _result_list.add_item(row_text)
 				_result_list.set_item_tooltip(row_idx, desc)
 		if _hint_label != null:
-			_hint_label.text = "%d ação(ões) rápida(s) · digite texto ou #tag para buscar no acervo" % _entries.size()
+			_hint_label.text = Localization.t("palette.hint_actions", {"count": _entries.size()})
 		if _empty_label != null:
 			_empty_label.visible = _entries.is_empty()
-			_empty_label.text = "Nenhuma ação correspondente para '%s'." % clean_query
+			_empty_label.text = Localization.t("palette.empty_actions", {"query": clean_query})
 	else:
 		_last_search_results = CatalogSearch.search(_snapshot, clean_query, MAX_SEARCH_RESULTS)
 		for res: Dictionary in _last_search_results:
@@ -277,10 +246,10 @@ func _refresh_entries() -> void:
 				if not tip.is_empty():
 					_result_list.set_item_tooltip(row_idx, tip)
 		if _hint_label != null:
-			_hint_label.text = "%d resultado(s) · ↑/↓ navegar · Enter abrir · Esc fechar" % _entries.size()
+			_hint_label.text = Localization.t("palette.hint_results", {"count": _entries.size()})
 		if _empty_label != null:
 			_empty_label.visible = _entries.is_empty()
-			_empty_label.text = "Nenhum resultado para '%s'." % clean_query
+			_empty_label.text = Localization.t("palette.empty_results", {"query": clean_query})
 
 	if _entries.is_empty():
 		_selected_index = -1
@@ -292,7 +261,10 @@ func _format_search_result(res: Dictionary) -> String:
 	var source_id: String = str(res.get("source_id", ""))
 	var anchor_id: String = str(res.get("anchor_id", ""))
 	var match_kind: String = str(res.get("match_kind", "source"))
-	var kind_label: String = str(KIND_LABELS.get(match_kind, match_kind.to_upper()))
+	var kind_key: String = "palette.kind_" + match_kind
+	var kind_label: String = Localization.t(kind_key)
+	if kind_label == kind_key:
+		kind_label = match_kind.to_upper()
 	var title: String = str(res.get("title", source_id)).strip_edges()
 	var subtitle: String = str(res.get("subtitle", "")).strip_edges()
 	var snippet: String = str(res.get("snippet", "")).strip_edges()
@@ -414,22 +386,22 @@ func _build_ui() -> void:
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	root_vbox.add_child(top_bar)
 
-	var title_lbl: Label = Label.new()
-	title_lbl.text = "Busca Global e Ações (Ctrl+K)"
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 17)
-	title_lbl.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
-	top_bar.add_child(title_lbl)
+	_title_label = Label.new()
+	_title_label.text = Localization.t("palette.title")
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", 17)
+	_title_label.add_theme_color_override("font_color", Color(0.95, 0.89, 0.80, 1.0))
+	top_bar.add_child(_title_label)
 
 	_close_button = Button.new()
-	_close_button.text = "Fechar (Esc)"
+	_close_button.text = Localization.t("palette.close")
 	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_palette)
 	top_bar.add_child(_close_button)
 
 	_search_input = LineEdit.new()
 	_search_input.name = "PaletteSearchInput"
-	_search_input.placeholder_text = "Buscar título, #tag, cor:amarelo, tipo:pdf ou /ação..."
+	_search_input.placeholder_text = Localization.t("palette.placeholder")
 	_search_input.clear_button_enabled = true
 	var input_style: StyleBoxFlat = StyleBoxFlat.new()
 	input_style.bg_color = Color(0.175, 0.148, 0.122, 1.0)
@@ -488,7 +460,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(_empty_label)
 
 	_hint_label = Label.new()
-	_hint_label.text = "↑/↓ navegar · Enter executar · Esc fechar"
+	_hint_label.text = Localization.t("palette.hint_default")
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	_hint_label.add_theme_color_override("font_color", Color(0.72, 0.65, 0.55, 1.0))
 	root_vbox.add_child(_hint_label)

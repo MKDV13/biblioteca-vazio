@@ -36,12 +36,18 @@ var _master_volume: float = 0.8
 var _events_enabled: bool = true
 var _audio_muted: bool = false
 var _tag_values: Array[String] = []
-var _catalog_summary_text: String = "0 estantes · 0 itens · carregando..."
-var _catalog_display_summary_text: String = "0 estantes · 0 itens"
+var _catalog_summary_text: String = ""
+var _catalog_display_summary_text: String = ""
+var _has_catalog_summary: bool = false
+var _last_origin_label: String = ""
+var _last_shelf_count: int = 0
+var _last_item_count: int = 0
 
 var _scroll_container: ScrollContainer = null
 var _content_vbox: VBoxContainer = null
 var _action_buttons: Array[Button] = []
+var _title_label: Label = null
+var _tag_header_label: Label = null
 var _summary_label: Label = null
 var _resume_button: Button = null
 var _raise_all_button: Button = null
@@ -82,11 +88,66 @@ func _ensure_ui_built() -> void:
 	if _ui_built:
 		return
 	_ui_built = true
+	_catalog_summary_text = Localization.t("pause.summary_loading")
+	_catalog_display_summary_text = Localization.t("pause.summary_display", {
+		"shelves": 0,
+		"shelf_word": Localization.t("pause.shelf_plural"),
+		"items": 0,
+		"item_word": Localization.t("pause.item_plural"),
+	})
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_styles()
 	_build_ui()
 	_apply_button_selection(0, false)
+
+
+func refresh_localization() -> void:
+	_ensure_ui_built()
+	if _title_label != null:
+		_title_label.text = Localization.t("pause.title")
+	_set_menu_button_text(_resume_button, "pause.resume", "")
+	_set_menu_button_text(_raise_all_button, "pause.raise_all", "")
+	_set_menu_button_text(_collapse_button, "pause.collapse_all", "")
+	_set_menu_button_text(_search_button, "pause.search", "Ctrl+K")
+	_set_menu_button_text(_return_desk_button, "pause.return_to_desk", "R")
+	_set_menu_button_text(_import_button, "pause.import", "")
+	_set_menu_button_text(_manager_button, "pause.library_manager", "M")
+	_set_menu_button_text(_settings_button, "pause.settings", "")
+	_set_menu_button_text(_help_button, "pause.help", "F1")
+	_set_menu_button_text(_quit_button, "pause.quit", "")
+
+	if _tag_header_label != null:
+		_tag_header_label.text = Localization.t("pause.tag_filter_header")
+	if _tag_input != null:
+		_tag_input.placeholder_text = Localization.t("pause.tag_placeholder")
+	if _filter_button != null:
+		_filter_button.text = Localization.t("pause.filter_button")
+
+	if _has_catalog_summary:
+		set_catalog_summary(_last_origin_label, _last_shelf_count, _last_item_count)
+	else:
+		_catalog_summary_text = Localization.t("pause.summary_loading")
+		_catalog_display_summary_text = Localization.t("pause.summary_display", {
+			"shelves": 0,
+			"shelf_word": Localization.t("pause.shelf_plural"),
+			"items": 0,
+			"item_word": Localization.t("pause.item_plural"),
+		})
+		if _summary_label != null:
+			_summary_label.text = _catalog_display_summary_text
+
+	set_available_tags(_tag_values)
+	set_events_enabled(_events_enabled)
+	set_audio_muted(_audio_muted)
+	set_has_active_shelves(_has_active_shelves)
+
+
+func _set_menu_button_text(btn: Button, key: String, shortcut_hint: String) -> void:
+	if btn == null:
+		return
+	var label_text: String = Localization.t(key)
+	btn.text = label_text if shortcut_hint.is_empty() else "%s   (%s)" % [label_text, shortcut_hint]
 
 
 func _build_serif_font() -> SystemFont:
@@ -195,13 +256,13 @@ func _build_ui() -> void:
 	_scroll_container.add_child(root_vbox)
 
 	# Cabeçalho serifado
-	var title_label: Label = Label.new()
-	title_label.name = "PauseTitleLabel"
-	title_label.text = "A BIBLIOTECA DO VAZIO"
-	title_label.add_theme_font_override("font", _build_serif_font())
-	title_label.add_theme_font_size_override("font_size", 19)
-	title_label.add_theme_color_override("font_color", COLOR_TITLE)
-	root_vbox.add_child(title_label)
+	_title_label = Label.new()
+	_title_label.name = "PauseTitleLabel"
+	_title_label.text = Localization.t("pause.title")
+	_title_label.add_theme_font_override("font", _build_serif_font())
+	_title_label.add_theme_font_size_override("font_size", 19)
+	_title_label.add_theme_color_override("font_color", COLOR_TITLE)
+	root_vbox.add_child(_title_label)
 
 	_summary_label = Label.new()
 	_summary_label.name = "CatalogSummaryLabel"
@@ -217,7 +278,7 @@ func _build_ui() -> void:
 	# Coluna vertical de ações principais
 	_action_buttons.clear()
 
-	_resume_button = _create_menu_button("ResumeButton", "Continuar", "")
+	_resume_button = _create_menu_button("ResumeButton", Localization.t("pause.resume"), "")
 	_resume_button.pressed.connect(_on_resume_pressed)
 	root_vbox.add_child(_resume_button)
 	_register_action_button(_resume_button)
@@ -226,49 +287,49 @@ func _build_ui() -> void:
 	shelves_row.add_theme_constant_override("separation", 6)
 	root_vbox.add_child(shelves_row)
 
-	_raise_all_button = _create_menu_button("RaiseAllButton", "Erguer Estantes", "")
+	_raise_all_button = _create_menu_button("RaiseAllButton", Localization.t("pause.raise_all"), "")
 	_raise_all_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_raise_all_button.pressed.connect(_on_raise_all_pressed)
 	shelves_row.add_child(_raise_all_button)
 	_register_action_button(_raise_all_button)
 
-	_collapse_button = _create_menu_button("CollapseButton", "Recolher Estantes", "")
+	_collapse_button = _create_menu_button("CollapseButton", Localization.t("pause.collapse_all"), "")
 	_collapse_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_collapse_button.pressed.connect(_on_collapse_pressed)
 	shelves_row.add_child(_collapse_button)
 	_register_action_button(_collapse_button)
 
-	_search_button = _create_menu_button("SearchPaletteButton", "Buscar no Acervo", "Ctrl+K")
+	_search_button = _create_menu_button("SearchPaletteButton", Localization.t("pause.search"), "Ctrl+K")
 	_search_button.pressed.connect(_on_search_pressed)
 	root_vbox.add_child(_search_button)
 	_register_action_button(_search_button)
 
-	_return_desk_button = _create_menu_button("ReturnToDeskButton", "Voltar à Mesa", "R")
+	_return_desk_button = _create_menu_button("ReturnToDeskButton", Localization.t("pause.return_to_desk"), "R")
 	_return_desk_button.pressed.connect(_on_return_to_desk_pressed)
 	root_vbox.add_child(_return_desk_button)
 	_register_action_button(_return_desk_button)
 
-	_import_button = _create_menu_button("ImportButton", "Importar Arquivos", "")
+	_import_button = _create_menu_button("ImportButton", Localization.t("pause.import"), "")
 	_import_button.pressed.connect(_on_import_pressed)
 	root_vbox.add_child(_import_button)
 	_register_action_button(_import_button)
 
-	_manager_button = _create_menu_button("LibraryManagerButton", "Gerenciar Acervo", "M")
+	_manager_button = _create_menu_button("LibraryManagerButton", Localization.t("pause.library_manager"), "M")
 	_manager_button.pressed.connect(_on_manager_pressed)
 	root_vbox.add_child(_manager_button)
 	_register_action_button(_manager_button)
 
-	_settings_button = _create_menu_button("SettingsButton", "Configurações", "")
+	_settings_button = _create_menu_button("SettingsButton", Localization.t("pause.settings"), "")
 	_settings_button.pressed.connect(_on_settings_pressed)
 	root_vbox.add_child(_settings_button)
 	_register_action_button(_settings_button)
 
-	_help_button = _create_menu_button("HelpButton", "Controles & Ajuda", "F1")
+	_help_button = _create_menu_button("HelpButton", Localization.t("pause.help"), "F1")
 	_help_button.pressed.connect(_on_help_pressed)
 	root_vbox.add_child(_help_button)
 	_register_action_button(_help_button)
 
-	_quit_button = _create_menu_button("QuitButton", "Sair da Biblioteca", "", true)
+	_quit_button = _create_menu_button("QuitButton", Localization.t("pause.quit"), "", true)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	root_vbox.add_child(_quit_button)
 	_register_action_button(_quit_button)
@@ -276,11 +337,11 @@ func _build_ui() -> void:
 	root_vbox.add_child(_make_divider())
 
 	# Filtro rápido por tag
-	var tag_header: Label = Label.new()
-	tag_header.text = "FILTRO RÁPIDO POR TAG"
-	tag_header.add_theme_font_size_override("font_size", 11)
-	tag_header.add_theme_color_override("font_color", COLOR_ACCENT)
-	root_vbox.add_child(tag_header)
+	_tag_header_label = Label.new()
+	_tag_header_label.text = Localization.t("pause.tag_filter_header")
+	_tag_header_label.add_theme_font_size_override("font_size", 11)
+	_tag_header_label.add_theme_color_override("font_color", COLOR_ACCENT)
+	root_vbox.add_child(_tag_header_label)
 
 	var tag_row: HBoxContainer = HBoxContainer.new()
 	tag_row.add_theme_constant_override("separation", 6)
@@ -296,7 +357,7 @@ func _build_ui() -> void:
 
 	_tag_input = LineEdit.new()
 	_tag_input.name = "PauseTagInput"
-	_tag_input.placeholder_text = "#tag"
+	_tag_input.placeholder_text = Localization.t("pause.tag_placeholder")
 	_tag_input.custom_minimum_size = Vector2(110.0, 0.0)
 	_tag_input.add_theme_font_size_override("font_size", 12)
 	_tag_input.add_theme_color_override("font_color", COLOR_TITLE)
@@ -305,7 +366,7 @@ func _build_ui() -> void:
 	_tag_input.text_submitted.connect(_on_tag_input_submitted)
 	tag_row.add_child(_tag_input)
 
-	_filter_button = _create_secondary_button("PauseFilterButton", "Filtrar")
+	_filter_button = _create_secondary_button("PauseFilterButton", Localization.t("pause.filter_button"))
 	_filter_button.pressed.connect(_on_filter_pressed)
 	tag_row.add_child(_filter_button)
 
@@ -322,7 +383,7 @@ func _build_ui() -> void:
 	footer_row.add_theme_constant_override("separation", 8)
 	root_vbox.add_child(footer_row)
 
-	_audio_button = _create_secondary_button("PauseAudioButton", "Som: ON")
+	_audio_button = _create_secondary_button("PauseAudioButton", Localization.t("pause.sound_on"))
 	_audio_button.custom_minimum_size = Vector2(80.0, 0.0)
 	_audio_button.pressed.connect(_on_audio_mute_pressed)
 	footer_row.add_child(_audio_button)
@@ -349,7 +410,7 @@ func _build_ui() -> void:
 	_volume_value_label.add_theme_color_override("font_color", COLOR_SECONDARY)
 	footer_row.add_child(_volume_value_label)
 
-	_events_button = _create_secondary_button("PauseEventsButton", "Eventos: ON")
+	_events_button = _create_secondary_button("PauseEventsButton", Localization.t("pause.events_on"))
 	_events_button.custom_minimum_size = Vector2(96.0, 0.0)
 	_events_button.pressed.connect(_on_events_toggle_pressed)
 	footer_row.add_child(_events_button)
@@ -519,13 +580,28 @@ func is_menu_open() -> bool:
 
 func set_catalog_summary(origin_label: String, shelf_count: int, item_count: int) -> void:
 	_ensure_ui_built()
-	var shelf_word: String = "estante" if shelf_count == 1 else "estantes"
-	var item_word: String = "item" if item_count == 1 else "itens"
+	_has_catalog_summary = true
+	_last_origin_label = origin_label
+	_last_shelf_count = shelf_count
+	_last_item_count = item_count
+	var shelf_word: String = Localization.t("pause.shelf_singular" if shelf_count == 1 else "pause.shelf_plural")
+	var item_word: String = Localization.t("pause.item_singular" if item_count == 1 else "pause.item_plural")
 	var clean_origin: String = origin_label.strip_edges()
 	if clean_origin.is_empty():
-		clean_origin = "desconhecida"
-	_catalog_summary_text = "%d %s · %d %s · %s" % [shelf_count, shelf_word, item_count, item_word, clean_origin]
-	_catalog_display_summary_text = "%d %s · %d %s" % [shelf_count, shelf_word, item_count, item_word]
+		clean_origin = Localization.t("pause.unknown_origin")
+	_catalog_summary_text = Localization.t("pause.summary_full", {
+		"shelves": shelf_count,
+		"shelf_word": shelf_word,
+		"items": item_count,
+		"item_word": item_word,
+		"origin": clean_origin,
+	})
+	_catalog_display_summary_text = Localization.t("pause.summary_display", {
+		"shelves": shelf_count,
+		"shelf_word": shelf_word,
+		"items": item_count,
+		"item_word": item_word,
+	})
 	if _summary_label != null:
 		_summary_label.text = _catalog_display_summary_text
 
@@ -549,7 +625,7 @@ func set_available_tags(tags: Array[String]) -> void:
 
 	_tag_selector.clear()
 	if _tag_values.is_empty():
-		_tag_selector.add_item("(sem tags)")
+		_tag_selector.add_item(Localization.t("pause.no_tags"))
 		_tag_selector.disabled = true
 		return
 
@@ -567,14 +643,14 @@ func set_events_enabled(enabled: bool) -> void:
 	_ensure_ui_built()
 	_events_enabled = enabled
 	if _events_button != null:
-		_events_button.text = "Eventos: ON" if enabled else "Eventos: OFF"
+		_events_button.text = Localization.t("pause.events_on" if enabled else "pause.events_off")
 
 
 func set_audio_muted(muted: bool) -> void:
 	_ensure_ui_built()
 	_audio_muted = muted
 	if _audio_button != null:
-		_audio_button.text = "Som: OFF" if muted else "Som: ON"
+		_audio_button.text = Localization.t("pause.sound_off" if muted else "pause.sound_on")
 
 
 func set_master_volume(volume: float) -> void:
@@ -597,7 +673,7 @@ func set_has_active_shelves(active: bool) -> void:
 	_has_active_shelves = active
 	if _collapse_button != null:
 		_collapse_button.add_theme_color_override("font_color", COLOR_TITLE if active else COLOR_MUTED_TEXT)
-		_collapse_button.tooltip_text = "" if active else "Nenhuma estante erguida"
+		_collapse_button.tooltip_text = "" if active else Localization.t("pause.no_active_shelves_tooltip")
 
 
 func _on_resume_pressed() -> void:
