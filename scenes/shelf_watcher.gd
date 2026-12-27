@@ -6,13 +6,19 @@ signal retreated()
 const PEEK_OFFSET_X: float = 0.25
 const APPEAR_DURATION_SEC: float = 0.48
 const RETREAT_DURATION_SEC: float = 0.26
-const MAX_LIFETIME_SEC: float = 5.5
+const MAX_LIFETIME_SEC: float = 12.0
+const STARE_HOLD_SEC: float = 0.40
+const EYE_COLOR: Color = Color(0.84, 0.82, 0.76, 1.0)
 
 var _side_sign: float = 1.0
 var _hidden_x: float = 0.0
 var _peek_x: float = 0.0
+var _pivot_hidden_x: float = 0.0
+var _pivot_peek_x: float = 0.0
 var _age_sec: float = 0.0
 var _retreating: bool = false
+var _spotted_staring: bool = false
+var _stare_remaining: float = 0.0
 var _active_tween: Tween = null
 var _head_pivot: Node3D = null
 
@@ -21,6 +27,8 @@ func configure(side_sign: float, shelf_half_width: float, shelf_depth: float, pe
 	_side_sign = -1.0 if side_sign < 0.0 else 1.0
 	_hidden_x = _side_sign * (shelf_half_width - 0.16)
 	_peek_x = _side_sign * (shelf_half_width + PEEK_OFFSET_X)
+	_pivot_hidden_x = 0.0
+	_pivot_peek_x = _side_sign * (PEEK_OFFSET_X + 0.16)
 	position = Vector3(_hidden_x, peek_y, shelf_depth * 0.5 + 0.07)
 	_build_silhouette()
 
@@ -29,17 +37,49 @@ func appear() -> void:
 	_kill_tween()
 	_age_sec = 0.0
 	_retreating = false
-	var tween: Tween = create_tween()
-	_active_tween = tween
-	tween.set_trans(Tween.TRANS_CUBIC)
-	tween.set_ease(Tween.EASE_OUT)
-	tween.tween_property(self, "position:x", _peek_x, APPEAR_DURATION_SEC)
+	_spotted_staring = false
+	_stare_remaining = 0.0
+	if _head_pivot == null or not is_instance_valid(_head_pivot):
+		return
+	_head_pivot.position.x = _pivot_hidden_x
+	if is_inside_tree():
+		var tween: Tween = create_tween()
+		_active_tween = tween
+		tween.set_trans(Tween.TRANS_CUBIC)
+		tween.set_ease(Tween.EASE_OUT)
+		tween.tween_property(_head_pivot, "position:x", _pivot_peek_x, APPEAR_DURATION_SEC)
+	else:
+		_head_pivot.position.x = _pivot_peek_x
+
+
+func notify_spotted(immediate_retreat: bool = false) -> void:
+	if _retreating:
+		return
+	if immediate_retreat:
+		retreat_and_free()
+		return
+	if not _spotted_staring:
+		_spotted_staring = true
+		_stare_remaining = STARE_HOLD_SEC
+
+
+func is_spotted_staring() -> bool:
+	return _spotted_staring and not _retreating
 
 
 func advance_lifetime(delta: float) -> bool:
 	if _retreating:
 		return false
-	_age_sec += delta
+	var safe_delta: float = maxf(delta, 0.0)
+	_age_sec += safe_delta
+	if _spotted_staring:
+		_stare_remaining -= safe_delta
+		if _stare_remaining <= 0.0:
+			_spotted_staring = false
+			_stare_remaining = 0.0
+			retreat_and_free()
+			return true
+		return false
 	return _age_sec >= MAX_LIFETIME_SEC
 
 
@@ -49,25 +89,39 @@ func is_retreating() -> bool:
 
 func get_peek_world_position() -> Vector3:
 	if _head_pivot != null and is_instance_valid(_head_pivot):
-		return _head_pivot.global_position
-	return global_position
+		if _head_pivot.is_inside_tree():
+			return _head_pivot.global_position
+		return position + (Basis.from_euler(rotation) * _head_pivot.position)
+	if is_inside_tree():
+		return global_position
+	return position
 
 
 func retreat_and_free() -> void:
 	if _retreating:
 		return
+	_spotted_staring = false
+	_stare_remaining = 0.0
 	_retreating = true
 	_kill_tween()
 	retreated.emit()
-	var tween: Tween = create_tween()
-	_active_tween = tween
-	tween.set_trans(Tween.TRANS_CUBIC)
-	tween.set_ease(Tween.EASE_IN)
-	tween.tween_property(self, "position:x", _hidden_x, RETREAT_DURATION_SEC)
-	tween.tween_callback(queue_free)
+	if is_inside_tree():
+		if _head_pivot != null and is_instance_valid(_head_pivot):
+			var tween: Tween = create_tween()
+			_active_tween = tween
+			tween.set_trans(Tween.TRANS_CUBIC)
+			tween.set_ease(Tween.EASE_IN)
+			tween.tween_property(_head_pivot, "position:x", _pivot_hidden_x, RETREAT_DURATION_SEC)
+			tween.tween_callback(queue_free)
+		else:
+			queue_free()
+	elif _head_pivot != null and is_instance_valid(_head_pivot):
+		_head_pivot.position.x = _pivot_hidden_x
 
 
 func cancel_immediately() -> void:
+	_spotted_staring = false
+	_stare_remaining = 0.0
 	_retreating = true
 	_kill_tween()
 	queue_free()
@@ -82,6 +136,7 @@ func _kill_tween() -> void:
 func _build_silhouette() -> void:
 	_head_pivot = Node3D.new()
 	_head_pivot.name = "SilhouetteHead"
+	_head_pivot.position = Vector3(_pivot_hidden_x, 0.0, 0.0)
 	# Leve inclinação curiosa para fora da borda da estante
 	_head_pivot.rotation = Vector3(0.0, 0.0, -_side_sign * deg_to_rad(10.0))
 	add_child(_head_pivot)
@@ -92,7 +147,7 @@ func _build_silhouette() -> void:
 
 	var eye_mat: StandardMaterial3D = StandardMaterial3D.new()
 	eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	eye_mat.albedo_color = Color(0.56, 0.55, 0.50, 1.0)
+	eye_mat.albedo_color = EYE_COLOR
 
 	# Cabeça oval discreta (sem luz dinâmica)
 	var head_node: MeshInstance3D = MeshInstance3D.new()

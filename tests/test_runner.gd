@@ -136,6 +136,9 @@ func _initialize() -> void:
 	var lote29a_suite: TestLote29aAdminDebugPanel = TestLote29aAdminDebugPanel.new()
 	_run_suite("TestLote29aAdminDebugPanel", lote29a_suite.get_tests())
 
+	var lote29b_suite: TestLote29bDiegeticEventPolish = TestLote29bDiegeticEventPolish.new()
+	_run_suite("TestLote29bDiegeticEventPolish", lote29b_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

@@ -19,6 +19,8 @@ const ALL_EVENT_TYPES: Array[String] = [
 const DEFAULT_SEED: int = 1337
 const DEFAULT_MIN_INTERVAL_SEC: float = 18.0
 const DEFAULT_MAX_INTERVAL_SEC: float = 34.0
+const PSYCH_DEFAULT_MIN_INTERVAL_SEC: float = 34.0
+const PSYCH_DEFAULT_MAX_INTERVAL_SEC: float = 60.0
 const BOOK_FALL_WEIGHT: float = 0.55
 
 const DEFAULT_TYPE_COOLDOWNS: Dictionary = {
@@ -169,6 +171,13 @@ func get_rng() -> RandomNumberGenerator:
 
 func pick_next_seed() -> int:
 	return _rng.randi()
+
+
+func randomize_seed() -> void:
+	_rng.randomize()
+	_psych_rng.randomize()
+	reset_timer()
+	_reset_psych_timer()
 
 
 func set_type_cooldown(event_type: String, cooldown_sec: float) -> void:
@@ -340,11 +349,19 @@ func _reset_psych_timer() -> void:
 	if _profile == PROFILE_OFF:
 		_psych_cooldown_remaining = 0.0
 		return
+	var psych_min: float = _min_interval_sec
+	var psych_max: float = _max_interval_sec
+	if (
+		is_equal_approx(_min_interval_sec, DEFAULT_MIN_INTERVAL_SEC)
+		and is_equal_approx(_max_interval_sec, DEFAULT_MAX_INTERVAL_SEC)
+	):
+		psych_min = PSYCH_DEFAULT_MIN_INTERVAL_SEC
+		psych_max = PSYCH_DEFAULT_MAX_INTERVAL_SEC
 	var scale: float = _get_interval_scale()
 	var tension_speedup: float = lerpf(1.0, 0.72, clampf(_tension, 0.0, 1.0))
 	_psych_cooldown_remaining = _psych_rng.randf_range(
-		_min_interval_sec * scale * tension_speedup,
-		_max_interval_sec * scale * tension_speedup
+		psych_min * scale * tension_speedup,
+		psych_max * scale * tension_speedup
 	)
 
 

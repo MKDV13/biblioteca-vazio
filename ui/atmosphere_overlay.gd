@@ -60,9 +60,9 @@ void fragment() {
 
 	float ign = interleaved_gradient_noise(FRAGCOORD.xy);
 	float ign_deband = (ign - 0.5) / 255.0;
-	float alpha = vig * (vignette_intensity + tunnel_squeeze * 0.26) + pulse_vig + grain * (grain_strength + tremor_osc * 0.08) + cold_flash * 0.20 + (ign - 0.5) * dither_strength + ign_deband;
+	float alpha = vig * (vignette_intensity + tunnel_squeeze * 0.26) + pulse_vig + grain * (grain_strength + tremor_osc * 0.08) + cold_flash * 0.09 + (ign - 0.5) * dither_strength + ign_deband;
 	vec3 cold_rgb = vec3(0.46, 0.58, 0.74);
-	vec3 base_rgb = mix(mood_tint.rgb, cold_rgb, clamp(cold_flash * 0.55, 0.0, 0.55));
+	vec3 base_rgb = mix(mood_tint.rgb, cold_rgb, clamp(cold_flash * 0.32, 0.0, 0.32));
 	vec3 rgb = clamp(base_rgb + vec3(ign_deband), vec3(0.0), vec3(1.0));
 	COLOR = vec4(rgb, clamp(alpha, 0.0, 0.90));
 }

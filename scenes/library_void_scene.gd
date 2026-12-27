@@ -156,8 +156,9 @@ const DEFAULT_IDLE_STATUS: String = "WASD anda · Tab alterna mira · clique em 
 
 signal apocrypha_last_page_action_triggered(book_id: String, action_id: String)
 
+const APOCRYPHA_AUTO_SPAWN_INITIAL_COOLDOWN_SEC: float = 90.0
 const APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC: float = 240.0
-const APOCRYPHA_AUTO_SPAWN_MIN_TENSION: float = 0.72
+const APOCRYPHA_AUTO_SPAWN_MIN_TENSION: float = 0.52
 const APOCRYPHA_DROP_OFFSET_FROM_DESK: Vector3 = Vector3(-1.38, 0.0, 0.22)
 const MENGER_EDGE_PUSH_TRIGGER_SEC: float = 3.5
 const MENGER_EDGE_REENTRY_COOLDOWN_SEC: float = 300.0
@@ -175,7 +176,7 @@ var _settings_path: String = UserSettings.DEFAULT_PATH
 var _reading_state_path: String = ReadingStateStore.DEFAULT_PATH
 var _apocrypha_state_path: String = ApocryphaStateStore.DEFAULT_PATH
 var _auto_save_enabled: bool = true
-var _apocrypha_auto_spawn_cooldown_remaining: float = APOCRYPHA_AUTO_SPAWN_COOLDOWN_SEC
+var _apocrypha_auto_spawn_cooldown_remaining: float = APOCRYPHA_AUTO_SPAWN_INITIAL_COOLDOWN_SEC
 var _active_apocrypha_drop_node: Node3D = null
 var _active_apocrypha_drop_book_id: String = ""
 var _active_apocrypha_drop_size: Vector3 = Vector3(
@@ -551,6 +552,8 @@ func get_active_arena_radius() -> float:
 
 func _ready() -> void:
 	_event_rng.randomize()
+	if DisplayServer.get_name() != "headless":
+		_scheduler.randomize_seed()
 	_user_settings = UserSettings.new()
 	if not _settings_path.is_empty():
 		_user_settings.load_from_path(_settings_path)
@@ -1860,6 +1863,37 @@ func _perform_reversible_lectern_creep(side_sign: float, duration_sec: float, so
 		_audio_player.play_lectern_slide_3d(_desk_lectern_root.position, true)
 
 
+func _can_auto_spawn_apocrypha_for_event(event_def: Dictionary, modal_open: bool) -> bool:
+	if modal_open or event_def.is_empty():
+		return false
+	var ev_intensity: int = int(event_def.get("intensity", 1))
+	if ev_intensity < 2:
+		return false
+	var tension_at_trigger: float = float(event_def.get("tension_at_trigger", _scheduler.get_tension()))
+	if tension_at_trigger < APOCRYPHA_AUTO_SPAWN_MIN_TENSION:
+		return false
+	if _apocrypha_auto_spawn_cooldown_remaining > 0.0:
+		return false
+	if has_active_apocryphal_drop():
+		return false
+	if _apocrypha_store == null or _apocrypha_store.get_undiscovered_book_ids().is_empty():
+		return false
+	return true
+
+
+func _get_watcher_world_position(watcher: ShelfWatcher) -> Vector3:
+	if watcher == null or not is_instance_valid(watcher):
+		return Vector3.ZERO
+	if watcher.is_inside_tree():
+		return watcher.get_peek_world_position()
+	var local_peek: Vector3 = watcher.get_peek_world_position()
+	var parent_node: Node = watcher.get_parent()
+	if parent_node is Node3D:
+		var parent_3d: Node3D = parent_node as Node3D
+		return parent_3d.position + (Basis.from_euler(parent_3d.rotation) * local_peek)
+	return local_peek
+
+
 func _update_temporal_events(delta: float) -> void:
 	_menger_edge_cooldown_sec = maxf(0.0, _menger_edge_cooldown_sec - maxf(delta, 0.0))
 	if _in_menger_noclip:
@@ -1880,27 +1914,44 @@ func _update_temporal_events(delta: float) -> void:
 		elif modal_open or not _scheduler.is_enabled():
 			_clear_active_watcher()
 		elif not _active_watcher.is_retreating():
+			var was_staring: bool = _active_watcher.is_spotted_staring()
 			var expired: bool = _active_watcher.advance_lifetime(delta)
-			var spotted: bool = false
-			if _camera != null:
-				var cam_forward: Vector3 = -_get_safe_camera_world_basis().z
-				var cone_angle: float = WATCHER_CONE_ANGLE_DEG + (18.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
-				var cone_dist: float = WATCHER_CONE_DISTANCE + (8.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
-				spotted = AtmosphereScheduler.is_point_in_camera_cone(
-					_get_safe_camera_world_pos(),
-					cam_forward,
-					_get_safe_node_world_pos(_active_watcher),
-					cone_angle,
-					cone_dist
-				)
-			if spotted or expired:
+			if _active_watcher.is_retreating():
 				_psych_watcher_zoom_vanish = false
 				if _audio_player != null:
 					_audio_player.play_watcher_retreat()
-				if _active_watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
-					_active_watcher.retreat_and_free()
-				else:
+				if not _active_watcher.is_inside_tree() or DisplayServer.get_name() == "headless":
 					_clear_active_watcher()
+			else:
+				var spotted: bool = false
+				if _camera != null and not was_staring:
+					var cam_forward: Vector3 = -_get_safe_camera_world_basis().z
+					var cone_angle: float = WATCHER_CONE_ANGLE_DEG + (18.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
+					var cone_dist: float = WATCHER_CONE_DISTANCE + (8.0 if (_psych_watcher_zoom_vanish and _current_zoom_level > 0.08) else 0.0)
+					spotted = AtmosphereScheduler.is_point_in_camera_cone(
+						_get_safe_camera_world_pos(),
+						cam_forward,
+						_get_watcher_world_position(_active_watcher),
+						cone_angle,
+						cone_dist
+					)
+				if spotted:
+					var immediate: bool = _psych_watcher_zoom_vanish or DisplayServer.get_name() == "headless"
+					_active_watcher.notify_spotted(immediate)
+					if _active_watcher.is_retreating():
+						_psych_watcher_zoom_vanish = false
+						if _audio_player != null:
+							_audio_player.play_watcher_retreat()
+						if not _active_watcher.is_inside_tree() or DisplayServer.get_name() == "headless":
+							_clear_active_watcher()
+				elif expired:
+					_psych_watcher_zoom_vanish = false
+					if _audio_player != null:
+						_audio_player.play_watcher_retreat()
+					if _active_watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
+						_active_watcher.retreat_and_free()
+					else:
+						_clear_active_watcher()
 		return
 
 	var pacing_delta: float = maxf(delta, 0.0) * _debug_pacing_multiplier
@@ -1910,17 +1961,7 @@ func _update_temporal_events(delta: float) -> void:
 	var event_def: Dictionary = _scheduler.step_psychological(pacing_delta, context)
 	if not event_def.is_empty():
 		_execute_psychological_event(event_def)
-		var ev_intensity: int = int(event_def.get("intensity", 1))
-		if (
-			not modal_open
-			and ev_intensity >= 2
-			and _scheduler.get_tension() >= APOCRYPHA_AUTO_SPAWN_MIN_TENSION
-			and _apocrypha_auto_spawn_cooldown_remaining <= 0.0
-			and not has_active_apocryphal_drop()
-			and _apocrypha_store != null
-			and not _apocrypha_store.get_undiscovered_book_ids().is_empty()
-			and _event_rng.randf() < 0.25
-		):
+		if _can_auto_spawn_apocrypha_for_event(event_def, modal_open) and _event_rng.randf() < 0.25:
 			spawn_apocryphal_book()
 
 
@@ -2064,6 +2105,8 @@ func _trigger_shelf_watcher_event(zoom_vanish: bool = false, elevated_gallery: b
 		if gallery_watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
 			gallery_watcher.appear()
 		_active_watcher = gallery_watcher
+		if _audio_player != null and not _audio_player.is_muted():
+			_audio_player.play_psychological_sfx_3d("wood_creak", _get_watcher_world_position(_active_watcher), 0.35)
 		return
 
 	if _active_shelves.is_empty():
@@ -2114,6 +2157,8 @@ func _trigger_shelf_watcher_event(zoom_vanish: bool = false, elevated_gallery: b
 	if watcher.is_inside_tree() and DisplayServer.get_name() != "headless":
 		watcher.appear()
 	_active_watcher = watcher
+	if _audio_player != null and not _audio_player.is_muted():
+		_audio_player.play_psychological_sfx_3d("wood_creak", _get_watcher_world_position(_active_watcher), 0.35)
 
 
 func _clear_active_watcher() -> void:
