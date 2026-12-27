@@ -417,6 +417,11 @@ var _command_palette: CommandPalettePanel = null
 var _settings_panel: SettingsPanel = null
 var _help_overlay: HelpOverlay = null
 var _pause_menu: PauseMenuPanel = null
+var _admin_panel: AdminDebugPanel = null
+var _debug_pacing_multiplier: float = 1.0
+
+const DEBUG_PACING_MIN: float = 1.0
+const DEBUG_PACING_MAX: float = 20.0
 
 
 static func map_mood_preset_to_atmosphere_id(mood_preset: String) -> String:
@@ -591,6 +596,7 @@ func _ready() -> void:
 	_build_settings_overlay()
 	_build_help_overlay()
 	_build_pause_menu_overlay()
+	_build_admin_debug_overlay()
 	_apply_user_settings()
 	_restore_desk_tactile_state()
 	_load_initial_catalog()
@@ -647,6 +653,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if key_event.pressed and not key_event.echo:
 			if not _is_modal_open():
 				_idle_elapsed_sec = 0.0
+			if key_event.keycode == KEY_F9:
+				toggle_admin_panel()
+				_mark_input_handled()
+				return
 			if key_event.keycode == KEY_F1:
 				_on_help_toggle_requested()
 				_mark_input_handled()
@@ -1857,9 +1867,10 @@ func _update_temporal_events(delta: float) -> void:
 		return
 	_update_behavioral_telemetry(delta)
 	var modal_open: bool = _is_modal_open()
+	var non_admin_modal_open: bool = modal_open and not is_admin_panel_open()
 	if modal_open or not _scheduler.is_enabled():
 		_restore_lamp_flicker()
-		if modal_open:
+		if non_admin_modal_open:
 			_reset_psychological_transients()
 	_sync_atmosphere_overlay_intensity()
 
@@ -1892,10 +1903,11 @@ func _update_temporal_events(delta: float) -> void:
 					_clear_active_watcher()
 		return
 
-	_apocrypha_auto_spawn_cooldown_remaining = maxf(0.0, _apocrypha_auto_spawn_cooldown_remaining - maxf(delta, 0.0))
-	var need_shelf_scan: bool = _scheduler._psych_cooldown_remaining <= maxf(delta, 0.0) + 0.1
+	var pacing_delta: float = maxf(delta, 0.0) * _debug_pacing_multiplier
+	_apocrypha_auto_spawn_cooldown_remaining = maxf(0.0, _apocrypha_auto_spawn_cooldown_remaining - pacing_delta)
+	var need_shelf_scan: bool = _scheduler._psych_cooldown_remaining <= pacing_delta + 0.1
 	var context: Dictionary = _update_psychological_context(need_shelf_scan)
-	var event_def: Dictionary = _scheduler.step_psychological(delta, context)
+	var event_def: Dictionary = _scheduler.step_psychological(pacing_delta, context)
 	if not event_def.is_empty():
 		_execute_psychological_event(event_def)
 		var ev_intensity: int = int(event_def.get("intensity", 1))
@@ -2149,7 +2161,8 @@ func _is_modal_open() -> bool:
 	var settings_open: bool = _settings_panel != null and _settings_panel.visible
 	var help_open: bool = _help_overlay != null and _help_overlay.visible
 	var pause_open: bool = _pause_menu != null and _pause_menu.visible
-	return reader_open or import_open or manager_open or palette_open or settings_open or help_open or pause_open
+	var admin_open: bool = _admin_panel != null and _admin_panel.is_panel_open()
+	return reader_open or import_open or manager_open or palette_open or settings_open or help_open or pause_open or admin_open
 
 
 func _sync_modal_ui_state() -> void:
@@ -2160,6 +2173,9 @@ func _sync_modal_ui_state() -> void:
 
 
 func _close_topmost_modal() -> bool:
+	if _admin_panel != null and _admin_panel.is_panel_open():
+		_admin_panel.close_panel()
+		return true
 	if _help_overlay != null and _help_overlay.visible:
 		_help_overlay.close_help()
 		return true
@@ -2202,7 +2218,11 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 		_help_overlay.close_help()
 	if _pause_menu != null and _pause_menu != target_modal and _pause_menu.visible:
 		_pause_menu.close_menu()
-	_clear_active_watcher()
+	if _admin_panel != null and _admin_panel != target_modal and _admin_panel.is_panel_open():
+		_admin_panel.close_panel()
+	var is_admin_target: bool = (_admin_panel != null and target_modal == _admin_panel)
+	if not is_admin_target:
+		_clear_active_watcher()
 	_set_mouse_captured(false)
 	_is_looking = false
 	_left_pressing = false
@@ -2211,8 +2231,9 @@ func _prepare_for_modal(target_modal: Control = null) -> void:
 	_cancel_postit_pad_drag(true)
 	_clear_hover_highlight(true)
 	_reset_walk_state()
-	_restore_lamp_flicker()
-	_reset_psychological_transients()
+	if not is_admin_target:
+		_restore_lamp_flicker()
+		_reset_psychological_transients()
 	if _hud != null and target_modal != null:
 		_hud.set_gameplay_hud_visible(false)
 	_sync_atmosphere_overlay_intensity()
@@ -3056,6 +3077,282 @@ func _on_quit_requested() -> void:
 			_user_settings_dirty = false
 	if is_inside_tree():
 		get_tree().quit()
+
+
+func _build_admin_debug_overlay() -> void:
+	var admin_layer: CanvasLayer = CanvasLayer.new()
+	admin_layer.name = "AdminDebugLayer"
+	admin_layer.layer = 17
+	add_child(admin_layer)
+
+	_admin_panel = AdminDebugPanel.new()
+	_admin_panel.name = "AdminDebugPanel"
+	_admin_panel.visible = false
+	_admin_panel.set_process(false)
+	admin_layer.add_child(_admin_panel)
+	_admin_panel.close_requested.connect(_on_admin_panel_closed)
+	_admin_panel.telemetry_refresh_requested.connect(_refresh_admin_panel_state)
+	_admin_panel.trigger_event_requested.connect(_on_admin_trigger_event_requested)
+	_admin_panel.force_next_event_requested.connect(_on_admin_force_next_event_requested)
+	_admin_panel.clear_transients_requested.connect(_on_admin_clear_transients_requested)
+	_admin_panel.tension_changed.connect(set_psychological_tension)
+	_admin_panel.horror_intensity_changed.connect(_on_admin_horror_intensity_changed)
+	_admin_panel.pacing_multiplier_changed.connect(set_debug_pacing_multiplier)
+	_admin_panel.spawn_apocrypha_requested.connect(_on_admin_spawn_apocrypha_requested)
+	_admin_panel.open_apocrypha_requested.connect(_on_admin_open_apocrypha_requested)
+	_admin_panel.unlock_all_apocrypha_requested.connect(_on_admin_unlock_all_apocrypha_requested)
+	_admin_panel.reset_apocrypha_requested.connect(_on_admin_reset_apocrypha_requested)
+	_admin_panel.enter_menger_requested.connect(_on_admin_enter_menger_requested)
+	_admin_panel.exit_menger_requested.connect(_on_admin_exit_menger_requested)
+	_admin_panel.scene_action_requested.connect(_on_admin_scene_action_requested)
+
+
+func get_admin_debug_panel() -> AdminDebugPanel:
+	return _admin_panel
+
+
+func is_admin_panel_open() -> bool:
+	return _admin_panel != null and _admin_panel.is_panel_open()
+
+
+func toggle_admin_panel() -> bool:
+	if _admin_panel == null:
+		return false
+	if _admin_panel.is_panel_open():
+		_admin_panel.close_panel()
+		return false
+	_prepare_for_modal(_admin_panel)
+	_admin_panel.open_panel(_build_admin_state_snapshot())
+	_sync_modal_ui_state()
+	return true
+
+
+func set_psychological_tension(value: float) -> void:
+	_scheduler.set_tension(value)
+	if is_admin_panel_open():
+		_refresh_admin_panel_state()
+
+
+func set_debug_pacing_multiplier(multiplier: float) -> void:
+	if is_nan(multiplier) or is_inf(multiplier):
+		_debug_pacing_multiplier = 1.0
+	else:
+		_debug_pacing_multiplier = clampf(multiplier, DEBUG_PACING_MIN, DEBUG_PACING_MAX)
+	if is_admin_panel_open():
+		_refresh_admin_panel_state()
+
+
+func get_debug_pacing_multiplier() -> float:
+	return _debug_pacing_multiplier
+
+
+func force_trigger_next_psychological_event() -> String:
+	var context: Dictionary = _build_psychological_context()
+	context["modal_open"] = false
+	var chosen: Dictionary = _scheduler.force_pick_psychological_event(context)
+	if chosen.is_empty():
+		return ""
+	_execute_psychological_event(chosen)
+	return str(chosen.get("id", "")).strip_edges()
+
+
+func unlock_all_apocrypha_for_debug() -> int:
+	if _apocrypha_store == null:
+		return 0
+	var all_books: Array[Dictionary] = ApocryphaCatalog.get_all_books()
+	for book: Dictionary in all_books:
+		var bid: String = str(book.get("id", "")).strip_edges()
+		if not bid.is_empty():
+			_apocrypha_store.mark_discovered(bid)
+	_save_apocrypha_state_if_configured()
+	_sync_apocryphal_shelves_if_raised()
+	return _apocrypha_store.get_discovered_count()
+
+
+func reset_apocrypha_for_debug() -> void:
+	if not _active_apocryphal_book_id.is_empty():
+		_cancel_book_interaction(false)
+	_clear_active_apocrypha_drop()
+	if _apocrypha_store != null:
+		_apocrypha_store.clear()
+		_save_apocrypha_state_if_configured()
+	_remove_all_apocryphal_shelves_immediate()
+	_sync_shelves_raised_ui()
+
+
+func _remove_all_apocryphal_shelves_immediate() -> void:
+	var remaining_active: Array[ShelfBlock] = []
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and shelf.projection != null and shelf.projection.query_kind == "apocrypha":
+			if shelf.is_inside_tree():
+				shelf.cancel_and_free_immediately()
+			else:
+				var parent_node: Node = shelf.get_parent()
+				if parent_node != null:
+					parent_node.remove_child(shelf)
+				shelf.free()
+		elif is_instance_valid(shelf):
+			remaining_active.append(shelf)
+	_active_shelves = remaining_active
+
+	if not _shelf_cascade_projections.is_empty():
+		var kept_projs: Array[ShelfProjection] = []
+		var kept_slots: Array[Transform3D] = []
+		var kept_descs: Array[Dictionary] = []
+		for i: int in range(_shelf_cascade_projections.size()):
+			var proj: ShelfProjection = _shelf_cascade_projections[i]
+			if proj != null and proj.query_kind == "apocrypha":
+				continue
+			kept_projs.append(proj)
+			if i < _shelf_cascade_slots.size():
+				kept_slots.append(_shelf_cascade_slots[i])
+			if i < _shelf_cascade_slot_descriptors.size():
+				kept_descs.append(_shelf_cascade_slot_descriptors[i])
+		_shelf_cascade_projections = kept_projs
+		_shelf_cascade_slots = kept_slots
+		_shelf_cascade_slot_descriptors = kept_descs
+		if _shelf_cascade_next_index > _shelf_cascade_projections.size():
+			_shelf_cascade_next_index = _shelf_cascade_projections.size()
+
+
+func _build_admin_state_snapshot() -> Dictionary:
+	return {
+		"tension": get_psychological_tension(),
+		"horror_intensity": _scheduler.get_horror_intensity(),
+		"pacing_multiplier": _debug_pacing_multiplier,
+		"last_event_id": _last_psych_event_id,
+		"active_apocrypha_id": _active_apocryphal_book_id,
+		"active_apocrypha_profile": _active_apocrypha_reading_profile,
+		"in_menger": _in_menger_noclip,
+		"apocrypha_shelf_count": get_apocryphal_shelf_count(),
+		"discovered_apocrypha_ids": _apocrypha_store.get_discovered_book_ids() if _apocrypha_store != null else [],
+		"psych_context": _build_psychological_context(),
+	}
+
+
+func _refresh_admin_panel_state() -> void:
+	if _admin_panel != null and _admin_panel.is_panel_open():
+		_admin_panel.refresh_state(_build_admin_state_snapshot())
+
+
+func _maybe_auto_close_admin_panel() -> void:
+	if _admin_panel != null and _admin_panel.is_panel_open() and _admin_panel.is_auto_close_enabled():
+		_admin_panel.close_panel()
+
+
+func _on_admin_panel_closed() -> void:
+	_is_looking = false
+	_left_pressing = false
+	_sync_modal_ui_state()
+
+
+func _on_admin_trigger_event_requested(event_id: String) -> void:
+	_maybe_auto_close_admin_panel()
+	trigger_psychological_event_by_id(event_id)
+	_refresh_admin_panel_state()
+
+
+func _on_admin_force_next_event_requested() -> void:
+	_maybe_auto_close_admin_panel()
+	force_trigger_next_psychological_event()
+	_refresh_admin_panel_state()
+
+
+func _on_admin_clear_transients_requested() -> void:
+	_clear_active_watcher()
+	_restore_lamp_flicker()
+	_reset_psychological_transients()
+	_refresh_admin_panel_state()
+
+
+func _on_admin_horror_intensity_changed(intensity: int) -> void:
+	var clamped: int = clampi(intensity, 1, 3)
+	_scheduler.set_horror_intensity(clamped)
+	if _user_settings != null:
+		_user_settings.horror_intensity = clamped
+		_user_settings_dirty = true
+	_refresh_admin_panel_state()
+
+
+func _on_admin_spawn_apocrypha_requested(book_id: String) -> void:
+	_maybe_auto_close_admin_panel()
+	if has_active_apocryphal_drop():
+		_clear_active_apocrypha_drop()
+	spawn_apocryphal_book(book_id)
+	_refresh_admin_panel_state()
+
+
+func _on_admin_open_apocrypha_requested(book_id: String) -> void:
+	_maybe_auto_close_admin_panel()
+	open_apocryphal_book_on_desk(book_id)
+	_refresh_admin_panel_state()
+
+
+func _on_admin_unlock_all_apocrypha_requested() -> void:
+	unlock_all_apocrypha_for_debug()
+	_refresh_admin_panel_state()
+
+
+func _on_admin_reset_apocrypha_requested() -> void:
+	reset_apocrypha_for_debug()
+	_refresh_admin_panel_state()
+
+
+func _on_admin_enter_menger_requested() -> void:
+	_maybe_auto_close_admin_panel()
+	enter_menger_noclip("admin_debug")
+	_refresh_admin_panel_state()
+
+
+func _on_admin_exit_menger_requested() -> void:
+	_maybe_auto_close_admin_panel()
+	exit_menger_noclip()
+	if is_admin_panel_open():
+		if _player_body != null:
+			_player_body.position = PLAYER_START_POS
+			_player_body.velocity = Vector3.ZERO
+		_target_yaw = 0.0
+		_target_pitch = CAMERA_INITIAL_PITCH_RAD
+		_current_yaw = 0.0
+		_current_pitch = CAMERA_INITIAL_PITCH_RAD
+		if _camera_pivot != null:
+			_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
+	_refresh_admin_panel_state()
+
+
+func _on_admin_scene_action_requested(action_id: String) -> void:
+	match action_id:
+		"toggle_lamp":
+			if not _in_menger_noclip:
+				toggle_lamp(true)
+		"toggle_shelves":
+			if not _in_menger_noclip and not _book_anim_state.is_animating() and _snapshot != null:
+				if _has_raised_shelves():
+					_on_collapse_requested()
+				else:
+					_on_raise_all_requested()
+		"toggle_walk":
+			if not _mouse_captured:
+				if _admin_panel != null and _admin_panel.is_panel_open():
+					_admin_panel.close_panel()
+				_set_mouse_captured(true)
+			else:
+				_set_mouse_captured(false)
+		"return_to_desk":
+			_maybe_auto_close_admin_panel()
+			if _is_modal_open():
+				if _player_body != null:
+					_player_body.position = PLAYER_START_POS
+					_player_body.velocity = Vector3.ZERO
+				_target_yaw = 0.0
+				_target_pitch = CAMERA_INITIAL_PITCH_RAD
+				_current_yaw = 0.0
+				_current_pitch = CAMERA_INITIAL_PITCH_RAD
+				if _camera_pivot != null:
+					_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
+			else:
+				_return_to_desk()
+	_refresh_admin_panel_state()
 
 
 func _apply_environment_atmosphere() -> void:
@@ -7283,7 +7580,7 @@ func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
 func enter_menger_noclip(reason: String = "manual") -> bool:
 	if _in_menger_noclip:
 		return false
-	if _is_modal_open() and reason != "apocrypha_gate":
+	if _is_modal_open() and reason != "apocrypha_gate" and reason != "admin_debug":
 		return false
 	if _menger_rig == null:
 		return false
