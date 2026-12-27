@@ -216,7 +216,7 @@ func test_eerie_exhale_organic_attack_and_high_freq_air_presence() -> bool:
 	var total_rms: float = _compute_ratio_rms(stream, 0.0, 1.0)
 	var hp_1500_rms: float = _compute_hp_rms(stream, 1500.0)
 	var hp_ratio: float = hp_1500_rms / maxf(total_rms, 0.0001)
-	if hp_1500_rms <= 0.02 or hp_ratio < 0.15:
+	if hp_1500_rms <= 0.012 or hp_ratio < 0.15:
 		printerr("  [eerie_exhale] Ar fricativo >1.5kHz insuficiente (hp_rms=%.4f total_rms=%.4f ratio=%.3f)." % [hp_1500_rms, total_rms, hp_ratio])
 		ok = false
 

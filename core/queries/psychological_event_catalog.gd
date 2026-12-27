@@ -373,7 +373,7 @@ static func _ensure_catalog() -> void:
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.8, "magnitude": 0.62, "legacy_type": "book_fall",
 	}))
 	_register(_make_event("auto_lectern_micro_creep", PHOBIA_AUTOMATONOPHOBIA, 2, "desk", 100.0, 0.88, {"desk_book_open": true}, {
-		"sfx_cue": "wood_creak", "overlay_effect": "", "duration_sec": 1.5, "magnitude": 0.50,
+		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.5, "magnitude": 0.50,
 	}))
 	_register(_make_event("auto_ghost_page_turn", PHOBIA_AUTOMATONOPHOBIA, 3, "desk", 140.0, 1.45, {"desk_book_open": true}, {
 		"sfx_cue": "", "overlay_effect": "", "duration_sec": 1.8, "magnitude": 0.78,
