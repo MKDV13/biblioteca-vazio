@@ -15,6 +15,13 @@ uniform vec3 fog_color = vec3(0.008, 0.008, 0.012);
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -39,7 +46,8 @@ void fragment() {
 
 	float d_player = length(v_world_pos - player_world_pos);
 	float fog_t = smoothstep(9.0, 24.0, d_player);
-	ALBEDO = mix(lit, fog_color, fog_t);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = max(mix(lit, fog_color, fog_t) + vec3(dither), vec3(0.0));
 }
 """
 
@@ -51,6 +59,13 @@ uniform vec3 fog_color = vec3(0.008, 0.008, 0.012);
 
 varying vec3 v_world_pos;
 varying float v_local_y;
+
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
 
 void vertex() {
 	v_local_y = VERTEX.y;
@@ -65,7 +80,8 @@ void fragment() {
 	vec3 col = mix(base_col, lamp_col, lamp_mask);
 	float d_player = length(v_world_pos - player_world_pos);
 	float fog_t = smoothstep(18.0, 32.0, d_player);
-	ALBEDO = mix(col, fog_color, fog_t);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = max(mix(col, fog_color, fog_t) + vec3(dither), vec3(0.0));
 }
 """
 

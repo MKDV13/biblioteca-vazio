@@ -361,6 +361,15 @@ var _last_recent_books_craft_sig: String = ""
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
 var _desk_bounce_material: ShaderMaterial = null
+var _lectern_bounce_material: ShaderMaterial = null
+var _lamp_brass_fresnel_material: ShaderMaterial = null
+var _lamp_metal_fresnel_material: ShaderMaterial = null
+var _shader_sync_initialized: bool = false
+var _last_synced_lamp_world_pos: Vector3 = Vector3.ZERO
+var _last_synced_book_bounce_pos: Vector3 = Vector3.ZERO
+var _last_synced_book_open_factor: float = -1.0
+var _last_synced_lamp_lit_factor: float = -1.0
+var _shader_uniform_sync_writes: int = 0
 var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
 var _desk_light: OmniLight3D = null
@@ -1158,6 +1167,90 @@ func _apply_effective_lamp_lighting() -> void:
 	if _taygeta_rig != null:
 		_taygeta_rig.set_lamp_factor(eff * clampf(_psych_taygeta_dim_factor, 0.0, 2.0))
 	_sync_desk_page_lamp_bounce()
+	_sync_desk_visual_shader_uniforms()
+
+
+func get_shader_uniform_sync_write_count() -> int:
+	return _shader_uniform_sync_writes
+
+
+func _compute_lamp_world_pos() -> Vector3:
+	if _desk_light != null and is_instance_valid(_desk_light):
+		return _desk_light.global_position if _desk_light.is_inside_tree() else _desk_light.position
+	return Vector3(LAMP_POS_XZ.x - 0.34, 1.34, LAMP_POS_XZ.y + 0.34)
+
+
+func _compute_book_bounce_world_pos() -> Vector3:
+	if _desk_book_rig != null and is_instance_valid(_desk_book_rig):
+		var base_pos: Vector3 = _desk_book_rig.global_position if _desk_book_rig.is_inside_tree() else _desk_book_rig.position
+		return base_pos + Vector3(0.0, 0.05, 0.0)
+	return DESK_BOOK_FLAT_POS + Vector3(0.0, 0.05, 0.0)
+
+
+func _sync_desk_visual_shader_uniforms() -> void:
+	var eff: float = (
+		clampf(_lamp_switch_factor, 0.0, 1.0)
+		* clampf(_lamp_flicker_factor, 0.0, 2.0)
+		* clampf(_psych_lamp_override_factor, 0.0, 2.0)
+	)
+	var is_book_open: bool = (
+		_book_anim_state.is_open_on_desk()
+		or _book_anim_state.state == BookAnimationState.State.OPENING
+		or _book_anim_state.state == BookAnimationState.State.READER_2D
+	)
+	var target_book_open: float = clampf(eff, 0.0, 1.0) if (is_book_open and eff > 0.005) else 0.0
+	var lamp_pos: Vector3 = _compute_lamp_world_pos()
+	var book_pos: Vector3 = _compute_book_bounce_world_pos()
+
+	var lamp_pos_changed: bool = (not _shader_sync_initialized) or (lamp_pos.distance_squared_to(_last_synced_lamp_world_pos) > 0.000001)
+	var book_pos_changed: bool = (not _shader_sync_initialized) or (book_pos.distance_squared_to(_last_synced_book_bounce_pos) > 0.000001)
+	var book_open_changed: bool = (not _shader_sync_initialized) or (absf(target_book_open - _last_synced_book_open_factor) > 0.0005)
+	var lamp_lit_changed: bool = (not _shader_sync_initialized) or (absf(eff - _last_synced_lamp_lit_factor) > 0.0005)
+
+	if not (lamp_pos_changed or book_pos_changed or book_open_changed or lamp_lit_changed):
+		return
+
+	_shader_sync_initialized = true
+	if lamp_pos_changed:
+		_last_synced_lamp_world_pos = lamp_pos
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _lectern_bounce_material != null:
+			_lectern_bounce_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _lamp_brass_fresnel_material != null:
+			_lamp_brass_fresnel_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _lamp_metal_fresnel_material != null:
+			_lamp_metal_fresnel_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		_shader_uniform_sync_writes += 1
+
+	if book_pos_changed:
+		_last_synced_book_bounce_pos = book_pos
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("book_bounce_pos", book_pos)
+		if _lectern_bounce_material != null:
+			_lectern_bounce_material.set_shader_parameter("book_bounce_pos", book_pos)
+		_shader_uniform_sync_writes += 1
+
+	if book_open_changed:
+		_last_synced_book_open_factor = target_book_open
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("book_open_factor", target_book_open)
+		if _lectern_bounce_material != null:
+			_lectern_bounce_material.set_shader_parameter("book_open_factor", target_book_open)
+		_shader_uniform_sync_writes += 1
+
+	if lamp_lit_changed:
+		_last_synced_lamp_lit_factor = eff
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("lamp_lit_factor", eff)
+		if _lectern_bounce_material != null:
+			_lectern_bounce_material.set_shader_parameter("lamp_lit_factor", eff)
+			_lectern_bounce_material.set_shader_parameter("lamp_flicker", eff)
+		if _lamp_brass_fresnel_material != null:
+			_lamp_brass_fresnel_material.set_shader_parameter("lamp_lit_factor", eff)
+		if _lamp_metal_fresnel_material != null:
+			_lamp_metal_fresnel_material.set_shader_parameter("lamp_lit_factor", eff)
+		_shader_uniform_sync_writes += 1
 
 
 func _sync_desk_page_lamp_bounce() -> void:
@@ -1326,6 +1419,7 @@ func _sync_atmosphere_overlay_intensity() -> void:
 	if absf(effective - _last_applied_overlay_intensity) <= 0.0005:
 		return
 	_last_applied_overlay_intensity = effective
+	_atmosphere_overlay.set_grain_vignette_enabled(user_grain > 0.001)
 	_atmosphere_overlay.set_intensity_scale(effective)
 
 
@@ -2723,6 +2817,7 @@ func _build_desk_and_warm_light() -> void:
 	_recent_books_craft_root.add_child(_recent_books_craft_shadow)
 
 	var lamp_metal_mat: StandardMaterial3D = _material_factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
+	_lamp_metal_fresnel_material = lamp_metal_mat.next_pass as ShaderMaterial
 
 	_desk_lectern_root = Node3D.new()
 	_desk_lectern_root.name = "DeskLectern"
@@ -2733,10 +2828,17 @@ func _build_desk_and_warm_light() -> void:
 		LECTERN_BOARD_HEIGHT,
 		LECTERN_TILT_DEG
 	)
+	_lectern_bounce_material = (
+		_material_factory.get_faux_bounce_material(
+			_desk_top_material,
+			Vector3(lamp_x - 0.24, DESK_SURFACE_Y + 0.02, lamp_z + 0.16),
+			DESK_BOUNCE_STRENGTH_NORMAL
+		).duplicate() as ShaderMaterial
+	)
 	var lectern_wood: MeshInstance3D = MeshInstance3D.new()
 	lectern_wood.name = "LecternWoodMesh"
 	lectern_wood.mesh = lectern_meshes.get("wood_mesh", null) as ArrayMesh
-	lectern_wood.material_override = _desk_top_material
+	lectern_wood.material_override = _lectern_bounce_material
 	lectern_wood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_desk_lectern_root.add_child(lectern_wood)
 
@@ -2829,6 +2931,7 @@ func _build_desk_and_warm_light() -> void:
 	_lamp_root.add_child(_lamp_lean_pivot)
 
 	var lamp_brass_mat: StandardMaterial3D = _material_factory.get_lamp_brass_material(MATERIAL_TEX_SIZE)
+	_lamp_brass_fresnel_material = lamp_brass_mat.next_pass as ShaderMaterial
 	_lamp_brass_node = MeshInstance3D.new()
 	_lamp_brass_node.name = "LampBrassMesh"
 	_lamp_brass_node.mesh = lamp_parts.get("brass_mesh", null) as ArrayMesh
@@ -5024,6 +5127,7 @@ func open_apocryphal_book_on_desk(
 		_hand_book_pivot.visible = false
 
 	_sync_desk_book_mount(false)
+	_sync_desk_visual_shader_uniforms()
 	if _desk_book_rig != null:
 		_desk_book_rig.set_book_key(source_id)
 		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
@@ -6189,6 +6293,7 @@ func _on_deposit_arc_finished() -> void:
 		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
 	else:
 		_on_desk_cover_opened()
+	_sync_desk_visual_shader_uniforms()
 
 
 func _on_desk_cover_opened() -> void:
@@ -6215,6 +6320,7 @@ func _on_desk_cover_opened() -> void:
 			var open_max_visible: int = maxi(int(open_spread["left_index"]), int(open_spread["right_index"]))
 			_desk_book_rig.set_reading_progress(maxi(open_max_visible, 0), _carried_projection.items.size())
 	_sync_desk_book_ui(false)
+	_sync_desk_visual_shader_uniforms()
 
 
 func _resolve_next_spread_target_index(current_idx: int, total_pages: int, delta: int) -> int:
@@ -6441,6 +6547,7 @@ func _open_current_book_in_reader_2d() -> void:
 	if _hud != null:
 		_hud.set_carried_book("")
 		_hud.set_desk_book_mode(false)
+	_sync_desk_visual_shader_uniforms()
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 
@@ -6466,6 +6573,7 @@ func _open_current_book_in_reader_2d() -> void:
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
 	_refresh_desk_book_live_pages()
+	_sync_desk_visual_shader_uniforms()
 
 
 func _close_desk_book_animated() -> void:
@@ -6487,6 +6595,7 @@ func _close_desk_book_animated() -> void:
 		_desk_book_rig.play_close_cover(Callable(self, "_on_desk_cover_closed"))
 	else:
 		_on_desk_cover_closed()
+	_sync_desk_visual_shader_uniforms()
 
 
 func _on_desk_cover_closed() -> void:
@@ -6494,6 +6603,7 @@ func _on_desk_cover_closed() -> void:
 		return
 	_restore_and_clear_carried_refs(true)
 	_refresh_all_shelf_postit_tabs()
+	_sync_desk_visual_shader_uniforms()
 	if _hud != null:
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.book_returned"))
 
@@ -6505,6 +6615,7 @@ func _cancel_book_interaction(restore_on_shelf: bool) -> void:
 	_restore_and_clear_carried_refs(restore_on_shelf)
 	if _preview_panel != null:
 		_preview_panel.hide_preview(true)
+	_sync_desk_visual_shader_uniforms()
 
 
 func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
@@ -6536,6 +6647,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	if _hud != null:
 		_hud.set_carried_book("")
 		_hud.set_desk_book_mode(false)
+	_sync_desk_visual_shader_uniforms()
 
 
 func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
@@ -6818,6 +6930,7 @@ func _sync_desk_book_mount(animated: bool) -> void:
 		return
 	var target_xf: Transform3D = _compute_target_desk_book_mount_transform()
 	_desk_book_rig.set_reading_mount_transform(target_xf, animated)
+	_sync_desk_visual_shader_uniforms()
 
 
 func is_lectern_pulled() -> bool:
@@ -6856,6 +6969,7 @@ func _apply_lectern_pulled(
 
 	_sync_desk_book_mount(animated)
 	_sync_desk_page_lamp_bounce()
+	_sync_desk_visual_shader_uniforms()
 	if _hud != null:
 		_hud.set_desk_lectern_active(pulled)
 	if pulled:
@@ -6877,6 +6991,7 @@ func _on_lectern_tween_finished() -> void:
 	if _desk_lectern_root != null:
 		_desk_lectern_root.transform = DeskTactileMath.compute_lectern_pose(_lectern_pulled, DESK_SURFACE_Y)
 		_sync_lectern_contact_shadow()
+	_sync_desk_visual_shader_uniforms()
 
 
 func toggle_lectern() -> void:

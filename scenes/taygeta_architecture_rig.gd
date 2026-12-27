@@ -20,6 +20,13 @@ uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
 
 varying float v_world_y;
 
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
 void vertex() {
 	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
 }
@@ -32,7 +39,8 @@ void fragment() {
 	float lower_falloff = mix(0.88, 0.66, smoothstep(0.0, 0.55, h_norm));
 	vec3 tint = mix(vec3(0.18, 0.19, 0.24), vec3(1.18, 0.94, 0.70), lf);
 	vec3 lit = tex_col * tint * (clamp(COLOR.r, 0.0, 1.0) * lower_falloff);
-	ALBEDO = mix(abyss_color, lit, abyss_fade);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = max(mix(abyss_color, lit, abyss_fade) + vec3(dither), vec3(0.0));
 }
 """
 
@@ -48,6 +56,13 @@ uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
 
 varying float v_world_y;
 
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
 void vertex() {
 	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
 }
@@ -60,7 +75,8 @@ void fragment() {
 	float grain = 0.95 + 0.05 * sin(v_world_y * 7.5 + UV.x * 19.0);
 	vec3 base_col = mix(stone_dark_color, stone_lit_color, lf);
 	vec3 lit = base_col * (ao * grain);
-	ALBEDO = mix(abyss_color, lit, abyss_fade * smoothstep(0.02, 0.08, ao));
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = max(mix(abyss_color, lit, abyss_fade * smoothstep(0.02, 0.08, ao)) + vec3(dither), vec3(0.0));
 }
 """
 
@@ -76,6 +92,13 @@ uniform vec3 abyss_color = vec3(0.008, 0.008, 0.012);
 
 varying float v_world_y;
 
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
 void vertex() {
 	v_world_y = max((MODEL_MATRIX * vec4(VERTEX, 1.0)).y, 0.0);
 }
@@ -86,7 +109,8 @@ void fragment() {
 	float h_norm = clamp(v_world_y / max(tower_height, 1.0), 0.0, 1.0);
 	float abyss_fade = 1.0 - smoothstep(fade_start, 0.96, h_norm);
 	vec3 base_col = mix(wood_dark_color, wood_lit_color, lf);
-	ALBEDO = mix(abyss_color, base_col * ao, abyss_fade);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = max(mix(abyss_color, base_col * ao, abyss_fade) + vec3(dither), vec3(0.0));
 }
 """
 

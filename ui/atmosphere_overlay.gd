@@ -55,12 +55,14 @@ void fragment() {
 
 	vec2 px = floor(FRAGCOORD.xy);
 	float frame_tick = floor(TIME * 10.0);
-	float grain = hash12(px + vec2(frame_tick * 17.0, frame_tick * 31.0));
+	float grain = hash12(px + vec2(frame_tick * 17.0, frame_tick * 31.0)) - 0.5;
 	float tremor_osc = (sin(TIME * 29.0) * 0.5 + 0.5) * peripheral_tremor * vig;
 
 	float ign = interleaved_gradient_noise(FRAGCOORD.xy);
 	float ign_deband = (ign - 0.5) / 255.0;
-	float alpha = vig * (vignette_intensity + tunnel_squeeze * 0.26) + pulse_vig + grain * (grain_strength + tremor_osc * 0.08) + cold_flash * 0.09 + (ign - 0.5) * dither_strength + ign_deband;
+	float grain_term = grain * (grain_strength * mix(0.25, 1.0, vig) + tremor_osc * 0.08);
+	float vig_dither = (ign - 0.5) * dither_strength * smoothstep(0.0, 0.08, vig + pulse_vig);
+	float alpha = vig * (vignette_intensity + tunnel_squeeze * 0.26) + pulse_vig + grain_term + cold_flash * 0.09 + vig_dither + ign_deband;
 	vec3 cold_rgb = vec3(0.46, 0.58, 0.74);
 	vec3 base_rgb = mix(mood_tint.rgb, cold_rgb, clamp(cold_flash * 0.32, 0.0, 0.32));
 	vec3 rgb = clamp(base_rgb + vec3(ign_deband), vec3(0.0), vec3(1.0));
@@ -73,6 +75,15 @@ var _material: ShaderMaterial = null
 var _mood_tint: Color = DEFAULT_MOOD_TINT
 var _intensity_scale: float = 1.0
 var _pulse_states: Dictionary = {}
+
+var grain_vignette_enabled: bool = true:
+	set(value):
+		if grain_vignette_enabled == value:
+			_sync_rect_visibility()
+			return
+		grain_vignette_enabled = value
+		_apply_grain_vignette_uniforms()
+		_sync_rect_visibility()
 
 
 func _ready() -> void:
@@ -87,13 +98,31 @@ func _process(delta: float) -> void:
 	step_visual_pulses(delta)
 
 
+func set_grain_vignette_enabled(enabled: bool) -> void:
+	grain_vignette_enabled = enabled
+
+
+func is_grain_vignette_enabled() -> bool:
+	return grain_vignette_enabled
+
+
+func get_overlay_rect() -> ColorRect:
+	return _rect
+
+
+func has_active_visual_pulse() -> bool:
+	for effect_type: String in VALID_PULSE_TYPES:
+		var state: Dictionary = _pulse_states.get(effect_type, {}) as Dictionary
+		if float(state.get("current", 0.0)) > 0.001:
+			return true
+	return false
+
+
 func set_intensity_scale(scale: float) -> void:
 	var clamped: float = clampf(scale, 0.0, 1.2)
 	_intensity_scale = clamped
-	if _material == null:
-		return
-	_material.set_shader_parameter("vignette_intensity", 0.62 * clamped)
-	_material.set_shader_parameter("grain_strength", 0.045 * clamped)
+	_apply_grain_vignette_uniforms()
+	_sync_rect_visibility()
 
 
 func get_intensity_scale() -> float:
@@ -143,6 +172,7 @@ func trigger_visual_pulse(
 		"current": safe_strength,
 	}
 	_apply_pulse_uniform(clean_type, safe_strength)
+	_sync_rect_visibility()
 	set_process(true)
 
 
@@ -180,6 +210,7 @@ func step_visual_pulses(delta: float) -> void:
 
 	if not any_active:
 		set_process(false)
+	_sync_rect_visibility()
 
 
 func clear_visual_pulses() -> void:
@@ -187,6 +218,7 @@ func clear_visual_pulses() -> void:
 	for effect_type: String in VALID_PULSE_TYPES:
 		_apply_pulse_uniform(effect_type, 0.0)
 	set_process(false)
+	_sync_rect_visibility()
 
 
 func get_active_pulse_strength(effect_type: String) -> float:
@@ -215,14 +247,27 @@ func _apply_pulse_uniform(effect_type: String, value: float) -> void:
 	_material.set_shader_parameter(uniform_name, clampf(value, 0.0, 1.0))
 
 
+func _apply_grain_vignette_uniforms() -> void:
+	if _material == null:
+		return
+	var eff_scale: float = _intensity_scale if grain_vignette_enabled else 0.0
+	_material.set_shader_parameter("vignette_intensity", 0.62 * eff_scale)
+	_material.set_shader_parameter("grain_strength", 0.045 * eff_scale)
+
+
+func _sync_rect_visibility() -> void:
+	if _rect == null:
+		return
+	_rect.visible = (grain_vignette_enabled and _intensity_scale > 0.001) or has_active_visual_pulse()
+
+
 func _build_overlay() -> void:
 	var shader: Shader = Shader.new()
 	shader.code = ATMOSPHERE_SHADER_CODE
 
 	_material = ShaderMaterial.new()
 	_material.shader = shader
-	_material.set_shader_parameter("vignette_intensity", 0.62 * _intensity_scale)
-	_material.set_shader_parameter("grain_strength", 0.045 * _intensity_scale)
+	_apply_grain_vignette_uniforms()
 	_material.set_shader_parameter("mood_tint", _mood_tint)
 	for effect_type: String in VALID_PULSE_TYPES:
 		_apply_pulse_uniform(effect_type, 0.0)
@@ -234,3 +279,4 @@ func _build_overlay() -> void:
 	_rect.material = _material
 	add_child(_rect)
 	_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sync_rect_visibility()

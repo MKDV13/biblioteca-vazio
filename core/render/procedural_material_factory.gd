@@ -52,6 +52,13 @@ uniform float edge_softness : hint_range(0.01, 0.5) = 0.15;
 
 varying float v_vert_fade;
 
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
 void vertex() {
 	float top_fade = smoothstep(0.0, max(edge_softness, 0.01), UV.y);
 	float bottom_fade = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.85);
@@ -66,8 +73,9 @@ void fragment() {
 	float air_density = 0.90 + 0.10 * (0.5 + 0.25 * drift_a + 0.25 * drift_b);
 	float v_grad = clamp(COLOR.a, 0.0, 1.0);
 	float alpha = v_vert_fade * fresnel * air_density * mix(0.65, 1.0, v_grad) * cone_intensity * flicker_multiplier;
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
 	ALBEDO = cone_color.rgb;
-	ALPHA = clamp(alpha, 0.0, 0.85);
+	ALPHA = clamp(alpha + dither * step(0.001, alpha), 0.0, 0.85);
 }
 """
 
@@ -154,6 +162,7 @@ void fragment() {
 	float rough_val = orm.r;
 	float metal_val = mix(orm.g, 0.0, is_pages);
 	vec3 label_emission = vec3(0.0);
+	float gold_mask = 0.0;
 
 	if (has_spine_atlas && is_spine > 0.5) {
 		vec2 inv_grid = 1.0 / max(atlas_grid_size, vec2(1.0));
@@ -165,18 +174,26 @@ void fragment() {
 		base_col = mix(base_col, label_sample.rgb * fiber_mod * mix(0.84, 1.0, ao), label_sample.a);
 		label_emission = label_sample.rgb * (label_sample.a * 0.022);
 		if (v_style_index < 0.5) {
-			float gold_mask = label_sample.a * smoothstep(0.25, 0.55, dot(label_sample.rgb, vec3(0.333)));
+			gold_mask = label_sample.a * smoothstep(0.25, 0.55, dot(label_sample.rgb, vec3(0.333)));
 			rough_val = mix(rough_val, 0.38, gold_mask * 0.75);
 			metal_val = mix(metal_val, 0.45, gold_mask * 0.7);
 		}
 	}
+
+	vec3 v_dir = normalize(VIEW);
+	vec3 n_dir = normalize(NORMAL);
+	float fresnel_grazing = pow(1.0 - max(dot(n_dir, v_dir), 0.0), 4.0);
+	float leather_mask = (v_style_index < 0.5) ? (1.0 - is_pages) : 0.0;
+	float effective_gold = max(gold_mask, orm.g * (1.0 - is_pages));
+	vec3 gold_half = normalize(v_dir + normalize(vec3(0.22, 0.58, 0.78)));
+	vec3 spec_sheen = base_col * (fresnel_grazing * 0.14 * leather_mask) + vec3(1.0, 0.84, 0.48) * (pow(max(dot(n_dir, gold_half), 0.0), 28.0) * effective_gold * 0.24);
 
 	ALBEDO = base_col;
 	ROUGHNESS = clamp(rough_val, 0.18, 0.99);
 	METALLIC = clamp(metal_val, 0.0, 1.0);
 	NORMAL_MAP = n_map;
 	NORMAL_MAP_DEPTH = mix(0.46, 0.48, is_pages);
-	EMISSION = highlight_color * (v_highlight * 0.42) + label_emission;
+	EMISSION = highlight_color * (v_highlight * 0.42) + label_emission + spec_sheen;
 }
 """
 
@@ -276,6 +293,45 @@ void fragment() {
 }
 """
 
+const METAL_SPECULAR_FRESNEL_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_back, unshaded;
+
+uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
+uniform float lamp_lit_factor : hint_range(0.0, 2.0) = 1.0;
+uniform vec3 specular_tint : source_color = vec3(1.0, 0.82, 0.48);
+uniform vec3 rim_tint : source_color = vec3(0.92, 0.72, 0.38);
+uniform float specular_strength : hint_range(0.0, 1.5) = 0.34;
+uniform float rim_strength : hint_range(0.0, 1.5) = 0.16;
+uniform float shininess : hint_range(4.0, 128.0) = 42.0;
+uniform float f0 : hint_range(0.0, 1.0) = 0.78;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_normal;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize(mat3(MODEL_MATRIX) * NORMAL);
+}
+
+void fragment() {
+	vec3 N = normalize(v_world_normal);
+	vec3 V = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	vec3 to_lamp = lamp_world_pos - v_world_pos;
+	float dist = length(to_lamp);
+	vec3 L = to_lamp / max(dist, 0.0001);
+	vec3 H = normalize(L + V);
+	float ndotl = max(dot(N, L), 0.0);
+	float ndoth = max(dot(N, H), 0.0);
+	float ndotv = max(dot(N, V), 0.0);
+	float att = 1.0 / (1.0 + dist * dist * 1.4);
+	float schlick_h = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+	float spec = pow(ndoth, shininess) * ndotl * schlick_h * att * specular_strength * clamp(lamp_lit_factor, 0.0, 2.0);
+	float fresnel_rim = pow(1.0 - ndotv, 4.0) * mix(0.18, 1.0, clamp(lamp_lit_factor, 0.0, 1.0)) * att * rim_strength;
+	ALBEDO = specular_tint * spec + rim_tint * fresnel_rim;
+	ALPHA = 1.0;
+}
+"""
+
 const FAUX_BOUNCE_SHADER_CODE: String = """shader_type spatial;
 render_mode cull_back;
 
@@ -296,10 +352,22 @@ uniform vec3 bounce_origin = vec3(0.64, 0.84, -0.14);
 uniform float bounce_strength : hint_range(0.0, 1.5) = 0.16;
 uniform float bounce_falloff : hint_range(0.05, 8.0) = 1.6;
 uniform float lamp_flicker : hint_range(0.0, 2.0) = 1.0;
+uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
+uniform float lamp_lit_factor : hint_range(0.0, 2.0) = 1.0;
+uniform float varnish_spec_strength : hint_range(0.0, 0.5) = 0.09;
+uniform vec3 book_bounce_pos = vec3(0.04, 0.86, 0.05);
+uniform float book_open_factor : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec3 v_vert_color;
+
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -328,12 +396,38 @@ void fragment() {
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
 
+	vec3 N = normalize(v_world_normal);
+	vec3 V = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 to_bounce = bounce_origin - v_world_pos;
 	float dist = length(to_bounce);
 	vec3 bounce_dir = to_bounce / max(dist, 0.0001);
 	float att = 1.0 / (1.0 + dist * dist * bounce_falloff);
-	float hemi = clamp(dot(normalize(v_world_normal), bounce_dir) * 0.5 + 0.5, 0.0, 1.0);
-	EMISSION = ALBEDO * vec3(1.0, 0.59, 0.24) * bounce_strength * att * hemi * lamp_flicker;
+	float hemi = clamp(dot(N, bounce_dir) * 0.5 + 0.5, 0.0, 1.0);
+	vec3 lamp_bounce = ALBEDO * vec3(1.0, 0.59, 0.24) * bounce_strength * att * hemi * lamp_flicker;
+
+	float lit_gate = min(clamp(lamp_lit_factor, 0.0, 2.0), clamp(lamp_flicker, 0.0, 2.0));
+	vec3 to_lamp = lamp_world_pos - v_world_pos;
+	float lamp_dist = length(to_lamp);
+	vec3 L = to_lamp / max(lamp_dist, 0.0001);
+	vec3 H = normalize(L + V);
+	float lamp_att = 1.0 / (1.0 + lamp_dist * lamp_dist * 1.45);
+	float ndotl = max(dot(N, L), 0.0);
+	float ndoth = max(dot(N, H), 0.0);
+	float ndotv = max(dot(N, V), 0.0);
+	float gloss = clamp(1.0 - rough * 0.72, 0.15, 1.0);
+	float fresnel_wood = 0.04 + 0.96 * pow(1.0 - ndotv, 4.0);
+	float varnish_spec = (pow(ndoth, 28.0) * ndotl * 0.85 + fresnel_wood * 0.22 * ndotl) * gloss * lamp_att * varnish_spec_strength * lit_gate;
+	vec3 varnish_col = vec3(1.0, 0.80, 0.50) * varnish_spec;
+
+	vec3 to_book = book_bounce_pos - v_world_pos;
+	float book_dist = length(to_book);
+	vec3 book_dir = to_book / max(book_dist, 0.0001);
+	float book_att = 1.0 / (1.0 + book_dist * book_dist * 10.5);
+	float book_hemi = clamp(dot(N, book_dir) * 0.45 + 0.55, 0.0, 1.0);
+	vec3 book_bounce = ALBEDO * vec3(1.0, 0.93, 0.78) * (0.12 * book_att * book_hemi * clamp(book_open_factor, 0.0, 1.0) * lit_gate);
+
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	EMISSION = max(lamp_bounce + book_bounce + varnish_col + vec3(dither), vec3(0.0));
 }
 """
 
@@ -386,6 +480,7 @@ const BOOK_COVER_VARIANTS: Array[Dictionary] = [
 ]
 
 var _material_cache: Dictionary = {}
+var _aux_shader_pass_cache: Dictionary = {}
 var _shelf_book_arrays_cache: Dictionary = {}
 
 var _prewarm_mutex: Mutex = Mutex.new()
@@ -421,6 +516,7 @@ func _notification(what: int) -> void:
 func clear_cache() -> void:
 	shutdown_prewarm()
 	_material_cache.clear()
+	_aux_shader_pass_cache.clear()
 	_shelf_book_arrays_cache.clear()
 
 
@@ -704,6 +800,37 @@ func create_live_page_material(
 	return live_mat
 
 
+func get_metal_specular_fresnel_pass_material(is_brass: bool = true) -> ShaderMaterial:
+	var cache_key: String = "metal_spec_fresnel:brass" if is_brass else "metal_spec_fresnel:metal"
+	if _aux_shader_pass_cache.has(cache_key):
+		return _aux_shader_pass_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = METAL_SPECULAR_FRESNEL_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
+	mat.set_shader_parameter("lamp_lit_factor", 1.0)
+	if is_brass:
+		mat.set_shader_parameter("specular_tint", Color(1.0, 0.82, 0.48))
+		mat.set_shader_parameter("rim_tint", Color(0.92, 0.72, 0.38))
+		mat.set_shader_parameter("specular_strength", 0.34)
+		mat.set_shader_parameter("rim_strength", 0.16)
+		mat.set_shader_parameter("shininess", 42.0)
+		mat.set_shader_parameter("f0", 0.78)
+	else:
+		mat.set_shader_parameter("specular_tint", Color(0.95, 0.76, 0.46))
+		mat.set_shader_parameter("rim_tint", Color(0.76, 0.60, 0.36))
+		mat.set_shader_parameter("specular_strength", 0.24)
+		mat.set_shader_parameter("rim_strength", 0.12)
+		mat.set_shader_parameter("shininess", 32.0)
+		mat.set_shader_parameter("f0", 0.68)
+
+	_aux_shader_pass_cache[cache_key] = mat
+	return mat
+
+
 func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMaterial3D:
 	var safe_size: int = ProceduralTextureBakery.clamp_tex_size(tex_size)
 	var cache_key: String = "lamp_metal:%d" % safe_size
@@ -719,6 +846,7 @@ func get_lamp_metal_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
+	mat.next_pass = get_metal_specular_fresnel_pass_material(false)
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -784,6 +912,7 @@ func get_lamp_brass_material(tex_size: int = DEFAULT_TEX_SIZE) -> StandardMateri
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
+	mat.next_pass = get_metal_specular_fresnel_pass_material(true)
 	_material_cache[cache_key] = mat
 	return mat
 
@@ -1198,6 +1327,11 @@ func get_faux_bounce_material(
 	mat.set_shader_parameter("bounce_strength", safe_strength)
 	mat.set_shader_parameter("bounce_falloff", 1.6)
 	mat.set_shader_parameter("lamp_flicker", 1.0)
+	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
+	mat.set_shader_parameter("lamp_lit_factor", 1.0)
+	mat.set_shader_parameter("varnish_spec_strength", 0.09)
+	mat.set_shader_parameter("book_bounce_pos", Vector3(0.04, 0.86, 0.05))
+	mat.set_shader_parameter("book_open_factor", 0.0)
 
 	if base_mat != null:
 		mat.set_shader_parameter("albedo_color", base_mat.albedo_color)
