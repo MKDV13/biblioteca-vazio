@@ -613,29 +613,17 @@ func _refresh_key_guide() -> void:
 func _refresh_hint_layout() -> void:
 	if _interaction_hint_banner == null:
 		return
-	if _mouse_captured:
-		_interaction_hint_banner.anchor_left = 0.5
-		_interaction_hint_banner.anchor_right = 0.5
-		_interaction_hint_banner.anchor_top = 0.5
-		_interaction_hint_banner.anchor_bottom = 0.5
-		_interaction_hint_banner.offset_left = -220.0
-		_interaction_hint_banner.offset_right = 220.0
-		_interaction_hint_banner.offset_top = 22.0
-		_interaction_hint_banner.offset_bottom = 48.0
-		_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_END
-	else:
-		_interaction_hint_banner.anchor_left = 0.5
-		_interaction_hint_banner.anchor_right = 0.5
-		_interaction_hint_banner.anchor_top = 1.0
-		_interaction_hint_banner.anchor_bottom = 1.0
-		_interaction_hint_banner.offset_left = -220.0
-		_interaction_hint_banner.offset_right = 220.0
-		var bottom_y: float = -78.0 if _has_desk_book else -24.0
-		_interaction_hint_banner.offset_top = bottom_y - 26.0
-		_interaction_hint_banner.offset_bottom = bottom_y
-		_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_interaction_hint_banner.anchor_left = 0.5
+	_interaction_hint_banner.anchor_right = 0.5
+	_interaction_hint_banner.anchor_top = 1.0
+	_interaction_hint_banner.anchor_bottom = 1.0
+	_interaction_hint_banner.offset_left = -220.0
+	_interaction_hint_banner.offset_right = 220.0
+	var bottom_y: float = -78.0 if _has_desk_book else -24.0
+	_interaction_hint_banner.offset_top = bottom_y - 26.0
+	_interaction_hint_banner.offset_bottom = bottom_y
+	_interaction_hint_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_interaction_hint_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
 func _refresh_shelf_action_visibility() -> void:
