@@ -506,8 +506,8 @@ uniform float normal_scale : hint_range(0.0, 2.0) = 1.05;
 uniform vec2 uv_scale = vec2(106.4, 106.4);
 uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
 uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
-uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.74;
-uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.44;
+uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.86;
+uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.38;
 
 varying vec3 v_world_pos;
 
@@ -518,13 +518,45 @@ float bayer4(ivec2 p) {
 	return (float(b) + 0.5) / 16.0 - 0.5;
 }
 
-float eval_desk_leg_shadow(vec3 p, vec3 d, float d_xz_sq, float t_leg_max, vec2 leg_xz, float light_radius) {
-	float t_leg = (d_xz_sq > 0.00001) ? clamp(dot(leg_xz - p.xz, d.xz) / d_xz_sq, 0.0, t_leg_max) : 0.0;
-	vec2 ray_xz = p.xz + d.xz * t_leg;
-	vec2 q_leg = abs(ray_xz - leg_xz) - vec2(0.040, 0.040);
-	float leg_sdf = length(max(q_leg, vec2(0.0))) + min(max(q_leg.x, q_leg.y), 0.0);
-	float penumbra = light_radius * t_leg + 0.006;
-	return 1.0 - smoothstep(-penumbra * 0.5, penumbra, leg_sdf);
+float area_erf01(float u) {
+	float x = clamp(u, -4.0, 4.0);
+	float x2 = x * x;
+	float a = 0.147;
+	float e = sqrt(max(1.0 - exp(-x2 * (1.27323954 + a * x2) / (1.0 + a * x2)), 0.0));
+	float s = (x >= 0.0) ? e : -e;
+	return clamp(0.5 * (1.0 + s), 0.0, 1.0);
+}
+
+float eval_area_box_occ(vec2 p_rel, vec2 half_ext, float sigma) {
+	float inv_s = 1.0 / max(sigma, 0.01);
+	float ox = area_erf01((half_ext.x - p_rel.x) * inv_s) - area_erf01((-half_ext.x - p_rel.x) * inv_s);
+	float oz = area_erf01((half_ext.y - p_rel.y) * inv_s) - area_erf01((-half_ext.y - p_rel.y) * inv_s);
+	return clamp(ox * oz, 0.0, 1.0);
+}
+
+vec2 eval_desk_leg_shadow(vec2 p_xz, vec2 lamp_xz, vec2 leg_xz) {
+	vec2 rel = p_xz - leg_xz;
+	float leg_dist = length(rel);
+	float foot_raw = 1.0 - smoothstep(0.042, 0.26, leg_dist);
+	float foot_contact = foot_raw * foot_raw;
+
+	vec2 away_raw = leg_xz - lamp_xz;
+	float away_len = length(away_raw);
+	vec2 away_dir = (away_len > 0.0001) ? (away_raw / away_len) : vec2(0.0, 1.0);
+	vec2 side_dir = vec2(-away_dir.y, away_dir.x);
+	float along = dot(rel, away_dir);
+	float along_pos = max(along, 0.0);
+	float perp = abs(dot(rel, side_dir));
+
+	float half_w = 0.048 + along_pos * 0.44;
+	float cross_mask = 1.0 - smoothstep(half_w * 0.22, half_w, perp);
+	float forward_mask = smoothstep(-0.04, 0.05, along);
+	float len_fade_raw = 1.0 - smoothstep(0.08, 0.74, along_pos);
+	float len_fade = len_fade_raw * len_fade_raw;
+	float dilution = 0.090 / (0.090 + along_pos * 0.58);
+	float leg_tail = clamp(cross_mask * forward_mask * len_fade * dilution, 0.0, 1.0);
+
+	return vec2(leg_tail, foot_contact);
 }
 
 vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
@@ -532,7 +564,7 @@ vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
 	if (d.y <= 0.05) {
 		return vec3(0.0);
 	}
-	float light_radius = 0.15;
+	float light_radius = 0.29;
 	float top_occ = 0.0;
 	float leg_occ = 0.0;
 	float foot_contact_occ = 0.0;
@@ -540,32 +572,36 @@ vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
 	float t_top = (0.79 - p.y) / d.y;
 	if (t_top > 0.0 && t_top < 1.0) {
 		vec2 hit_xz = p.xz + d.xz * t_top;
-		vec2 q_top = abs(hit_xz) - vec2(1.10, 0.525);
-		float top_sdf = length(max(q_top, vec2(0.0))) + min(max(q_top.x, q_top.y), 0.0);
-		float penumbra_top = clamp(light_radius * t_top + length(hit_xz) * 0.10 + 0.015, 0.02, 0.65);
-		top_occ = 1.0 - smoothstep(-penumbra_top, penumbra_top, top_sdf);
+		float horiz_dist = length(hit_xz - p.xz);
+		float sigma_plane = clamp(light_radius * t_top + horiz_dist * 0.055 + 0.045, 0.14, 0.52);
+		float proj_occ = eval_area_box_occ(hit_xz, vec2(1.10, 0.525), sigma_plane);
+		float under_desk_core = eval_area_box_occ(p.xz, vec2(1.00, 0.46), 0.38);
 
 		vec2 q_fragment = abs(p.xz) - vec2(1.10, 0.525);
-		float outside_distance = length(max(q_fragment, vec2(0.0)));
-		float distance_fade = 1.0 - smoothstep(0.6, 2.4, outside_distance);
-		top_occ *= distance_fade;
+		float outside_dist = length(max(q_fragment, vec2(0.0)));
+		float far_raw = 1.0 - smoothstep(0.95, 3.35, outside_dist);
+		float far_fade = far_raw * far_raw;
+		top_occ = clamp((proj_occ * mix(0.58, 1.0, under_desk_core) + under_desk_core * 0.16) * far_fade, 0.0, 1.0);
 	}
 
-	float t_leg_max = clamp((0.74 - p.y) / d.y, 0.0, 1.0);
-	if (t_leg_max > 0.001) {
-		float d_xz_sq = dot(d.xz, d.xz);
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, -0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, -0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, 0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, 0.420), light_radius));
-		float foot_distance = min(
-			min(distance(p.xz, vec2(-0.985, -0.420)), distance(p.xz, vec2(0.985, -0.420))),
-			min(distance(p.xz, vec2(-0.985, 0.420)), distance(p.xz, vec2(0.985, 0.420)))
-		);
-		foot_contact_occ = leg_occ * (1.0 - smoothstep(0.10, 0.22, foot_distance));
-	}
+	vec2 l0 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(-0.985, -0.420));
+	vec2 l1 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(0.985, -0.420));
+	vec2 l2 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(-0.985, 0.420));
+	vec2 l3 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(0.985, 0.420));
+	leg_occ = max(max(l0.x, l1.x), max(l2.x, l3.x));
+	foot_contact_occ = max(max(l0.y, l1.y), max(l2.y, l3.y));
 
 	return vec3(clamp(top_occ, 0.0, 1.0), clamp(leg_occ, 0.0, 1.0), clamp(foot_contact_occ, 0.0, 1.0));
+}
+
+float compute_desk_shadow_attenuation(vec3 desk_shadow, float lit_factor, float intensity, float ambient_floor) {
+	float lit = clamp(lit_factor, 0.0, 1.0);
+	float eff_floor = clamp(ambient_floor, 0.05, 1.0);
+	float body_occ = 1.0 - (1.0 - desk_shadow.x) * (1.0 - desk_shadow.y * 0.72);
+	float body_atten = mix(1.0, eff_floor, clamp(body_occ * lit * intensity, 0.0, 1.0));
+	float foot_floor = max(eff_floor * 0.74, 0.30);
+	float foot_atten = mix(1.0, foot_floor, clamp(desk_shadow.z * lit * intensity, 0.0, 1.0));
+	return clamp(min(body_atten, foot_atten), foot_floor, 1.0);
 }
 
 void vertex() {
@@ -582,22 +618,50 @@ void fragment() {
 	if (has_roughness_texture) {
 		rough = texture(roughness_texture, scaled_uv).r;
 	}
-	vec3 desk_shadow = compute_desk_floor_shadow(v_world_pos, lamp_world_pos);
-	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
-	float shadow_amt = max(desk_shadow.x, desk_shadow.y) * lit * shadow_intensity;
-	float top_atten = max(1.0 - shadow_amt, min_ambient_floor);
-	float foot_atten = max(1.0 - desk_shadow.z * lit * shadow_intensity, 0.28);
-	float atten = min(top_atten, foot_atten);
-	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
-
-	ALBEDO = max(col * atten + vec3(dither * 0.5), vec3(0.0));
-	ROUGHNESS = clamp(mix(rough, 0.96, shadow_amt * 0.55), 0.08, 1.0);
-	SPECULAR = mix(0.5, 0.04, clamp(max(max(desk_shadow.x, desk_shadow.y), desk_shadow.z) * lit, 0.0, 1.0));
+	ALBEDO = col;
+	ROUGHNESS = clamp(rough, 0.08, 1.0);
+	SPECULAR = 0.5;
 	METALLIC = 0.0;
 	if (has_normal_texture) {
 		NORMAL_MAP = texture(normal_texture, scaled_uv).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
+}
+
+void light() {
+	vec3 N = normalize(NORMAL);
+	vec3 L = normalize(LIGHT);
+	vec3 V = normalize(VIEW);
+	vec3 H = normalize(L + V);
+	float ndotl = max(dot(N, L), 0.0);
+	float ndotv = max(dot(N, V), 0.0001);
+	float ndoth = max(dot(N, H), 0.0);
+	float vdoth = max(dot(V, H), 0.0);
+
+	vec3 desk_shadow = compute_desk_floor_shadow(v_world_pos, lamp_world_pos);
+	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
+	float body_occ = 1.0 - (1.0 - desk_shadow.x) * (1.0 - desk_shadow.y * 0.72);
+	float atten = compute_desk_shadow_attenuation(desk_shadow, lit, shadow_intensity, min_ambient_floor);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	float atten_dithered = clamp(atten + dither * 0.5, 0.28, 1.0);
+	float occ_eff = clamp(max(body_occ, desk_shadow.z) * lit * shadow_intensity, 0.0, 1.0);
+
+	float bounce_fill = occ_eff * 0.085 * (0.35 + 0.65 * ndotl);
+	DIFFUSE_LIGHT += (ndotl * atten_dithered + bounce_fill) * (LIGHT_COLOR / PI) * ATTENUATION;
+
+	float eff_rough = clamp(mix(ROUGHNESS, min(ROUGHNESS + 0.10, 0.94), occ_eff * 0.45), 0.08, 1.0);
+	float alpha = max(eff_rough * eff_rough, 0.0064);
+	float a2 = alpha * alpha;
+	float d_denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+	float D = a2 / max(PI * d_denom * d_denom, 0.0001);
+	float k = alpha * 0.5;
+	float vis = 0.25 / max((ndotv * (1.0 - k) + k) * (ndotl * (1.0 - k) + k), 0.0001);
+	float F = 0.04 + 0.96 * pow(1.0 - vdoth, 5.0);
+	float spec_brdf = D * vis * F * ndotl;
+
+	float spec_atten = mix(1.0, max(min_ambient_floor * 0.92, 0.36), occ_eff);
+	float foot_spec_atten = mix(1.0, 0.26, clamp(desk_shadow.z * lit * shadow_intensity, 0.0, 1.0));
+	SPECULAR_LIGHT += spec_brdf * LIGHT_COLOR * ATTENUATION * min(spec_atten, foot_spec_atten);
 }
 """
 
@@ -606,8 +670,8 @@ render_mode blend_mul, depth_draw_never, cull_back, unshaded, fog_disabled;
 
 uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
 uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
-uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.74;
-uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.48;
+uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.86;
+uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.38;
 
 varying vec3 v_world_pos;
 
@@ -618,13 +682,45 @@ float bayer4(ivec2 p) {
 	return (float(b) + 0.5) / 16.0 - 0.5;
 }
 
-float eval_desk_leg_shadow(vec3 p, vec3 d, float d_xz_sq, float t_leg_max, vec2 leg_xz, float light_radius) {
-	float t_leg = (d_xz_sq > 0.00001) ? clamp(dot(leg_xz - p.xz, d.xz) / d_xz_sq, 0.0, t_leg_max) : 0.0;
-	vec2 ray_xz = p.xz + d.xz * t_leg;
-	vec2 q_leg = abs(ray_xz - leg_xz) - vec2(0.040, 0.040);
-	float leg_sdf = length(max(q_leg, vec2(0.0))) + min(max(q_leg.x, q_leg.y), 0.0);
-	float penumbra = light_radius * t_leg + 0.006;
-	return 1.0 - smoothstep(-penumbra * 0.5, penumbra, leg_sdf);
+float area_erf01(float u) {
+	float x = clamp(u, -4.0, 4.0);
+	float x2 = x * x;
+	float a = 0.147;
+	float e = sqrt(max(1.0 - exp(-x2 * (1.27323954 + a * x2) / (1.0 + a * x2)), 0.0));
+	float s = (x >= 0.0) ? e : -e;
+	return clamp(0.5 * (1.0 + s), 0.0, 1.0);
+}
+
+float eval_area_box_occ(vec2 p_rel, vec2 half_ext, float sigma) {
+	float inv_s = 1.0 / max(sigma, 0.01);
+	float ox = area_erf01((half_ext.x - p_rel.x) * inv_s) - area_erf01((-half_ext.x - p_rel.x) * inv_s);
+	float oz = area_erf01((half_ext.y - p_rel.y) * inv_s) - area_erf01((-half_ext.y - p_rel.y) * inv_s);
+	return clamp(ox * oz, 0.0, 1.0);
+}
+
+vec2 eval_desk_leg_shadow(vec2 p_xz, vec2 lamp_xz, vec2 leg_xz) {
+	vec2 rel = p_xz - leg_xz;
+	float leg_dist = length(rel);
+	float foot_raw = 1.0 - smoothstep(0.042, 0.26, leg_dist);
+	float foot_contact = foot_raw * foot_raw;
+
+	vec2 away_raw = leg_xz - lamp_xz;
+	float away_len = length(away_raw);
+	vec2 away_dir = (away_len > 0.0001) ? (away_raw / away_len) : vec2(0.0, 1.0);
+	vec2 side_dir = vec2(-away_dir.y, away_dir.x);
+	float along = dot(rel, away_dir);
+	float along_pos = max(along, 0.0);
+	float perp = abs(dot(rel, side_dir));
+
+	float half_w = 0.048 + along_pos * 0.44;
+	float cross_mask = 1.0 - smoothstep(half_w * 0.22, half_w, perp);
+	float forward_mask = smoothstep(-0.04, 0.05, along);
+	float len_fade_raw = 1.0 - smoothstep(0.08, 0.74, along_pos);
+	float len_fade = len_fade_raw * len_fade_raw;
+	float dilution = 0.090 / (0.090 + along_pos * 0.58);
+	float leg_tail = clamp(cross_mask * forward_mask * len_fade * dilution, 0.0, 1.0);
+
+	return vec2(leg_tail, foot_contact);
 }
 
 vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
@@ -632,7 +728,7 @@ vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
 	if (d.y <= 0.05) {
 		return vec3(0.0);
 	}
-	float light_radius = 0.15;
+	float light_radius = 0.29;
 	float top_occ = 0.0;
 	float leg_occ = 0.0;
 	float foot_contact_occ = 0.0;
@@ -640,32 +736,36 @@ vec3 compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
 	float t_top = (0.79 - p.y) / d.y;
 	if (t_top > 0.0 && t_top < 1.0) {
 		vec2 hit_xz = p.xz + d.xz * t_top;
-		vec2 q_top = abs(hit_xz) - vec2(1.10, 0.525);
-		float top_sdf = length(max(q_top, vec2(0.0))) + min(max(q_top.x, q_top.y), 0.0);
-		float penumbra_top = clamp(light_radius * t_top + length(hit_xz) * 0.10 + 0.015, 0.02, 0.65);
-		top_occ = 1.0 - smoothstep(-penumbra_top, penumbra_top, top_sdf);
+		float horiz_dist = length(hit_xz - p.xz);
+		float sigma_plane = clamp(light_radius * t_top + horiz_dist * 0.055 + 0.045, 0.14, 0.52);
+		float proj_occ = eval_area_box_occ(hit_xz, vec2(1.10, 0.525), sigma_plane);
+		float under_desk_core = eval_area_box_occ(p.xz, vec2(1.00, 0.46), 0.38);
 
 		vec2 q_fragment = abs(p.xz) - vec2(1.10, 0.525);
-		float outside_distance = length(max(q_fragment, vec2(0.0)));
-		float distance_fade = 1.0 - smoothstep(0.6, 2.4, outside_distance);
-		top_occ *= distance_fade;
+		float outside_dist = length(max(q_fragment, vec2(0.0)));
+		float far_raw = 1.0 - smoothstep(0.95, 3.35, outside_dist);
+		float far_fade = far_raw * far_raw;
+		top_occ = clamp((proj_occ * mix(0.58, 1.0, under_desk_core) + under_desk_core * 0.16) * far_fade, 0.0, 1.0);
 	}
 
-	float t_leg_max = clamp((0.74 - p.y) / d.y, 0.0, 1.0);
-	if (t_leg_max > 0.001) {
-		float d_xz_sq = dot(d.xz, d.xz);
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, -0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, -0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, 0.420), light_radius));
-		leg_occ = max(leg_occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, 0.420), light_radius));
-		float foot_distance = min(
-			min(distance(p.xz, vec2(-0.985, -0.420)), distance(p.xz, vec2(0.985, -0.420))),
-			min(distance(p.xz, vec2(-0.985, 0.420)), distance(p.xz, vec2(0.985, 0.420)))
-		);
-		foot_contact_occ = leg_occ * (1.0 - smoothstep(0.10, 0.22, foot_distance));
-	}
+	vec2 l0 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(-0.985, -0.420));
+	vec2 l1 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(0.985, -0.420));
+	vec2 l2 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(-0.985, 0.420));
+	vec2 l3 = eval_desk_leg_shadow(p.xz, lamp_pos.xz, vec2(0.985, 0.420));
+	leg_occ = max(max(l0.x, l1.x), max(l2.x, l3.x));
+	foot_contact_occ = max(max(l0.y, l1.y), max(l2.y, l3.y));
 
 	return vec3(clamp(top_occ, 0.0, 1.0), clamp(leg_occ, 0.0, 1.0), clamp(foot_contact_occ, 0.0, 1.0));
+}
+
+float compute_desk_shadow_attenuation(vec3 desk_shadow, float lit_factor, float intensity, float ambient_floor) {
+	float lit = clamp(lit_factor, 0.0, 1.0);
+	float eff_floor = clamp(ambient_floor, 0.05, 1.0);
+	float body_occ = 1.0 - (1.0 - desk_shadow.x) * (1.0 - desk_shadow.y * 0.72);
+	float body_atten = mix(1.0, eff_floor, clamp(body_occ * lit * intensity, 0.0, 1.0));
+	float foot_floor = max(eff_floor * 0.74, 0.30);
+	float foot_atten = mix(1.0, foot_floor, clamp(desk_shadow.z * lit * intensity, 0.0, 1.0));
+	return clamp(min(body_atten, foot_atten), foot_floor, 1.0);
 }
 
 void vertex() {
@@ -674,11 +774,7 @@ void vertex() {
 
 void fragment() {
 	vec3 desk_shadow = compute_desk_floor_shadow(v_world_pos, lamp_world_pos);
-	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
-	float shadow_amt = max(desk_shadow.x, desk_shadow.y) * lit * shadow_intensity;
-	float top_atten = max(1.0 - shadow_amt, min_ambient_floor);
-	float foot_atten = max(1.0 - desk_shadow.z * lit * shadow_intensity, 0.28);
-	float atten = min(top_atten, foot_atten);
+	float atten = compute_desk_shadow_attenuation(desk_shadow, lamp_lit_factor, shadow_intensity, min_ambient_floor);
 	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
 	ALBEDO = vec3(clamp(atten + dither * 0.5, 0.28, 1.0));
 }
@@ -1710,8 +1806,8 @@ func get_floor_analytical_shadow_material(base_mat: StandardMaterial3D) -> Shade
 	mat.shader = shader
 	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
 	mat.set_shader_parameter("lamp_lit_factor", 1.0)
-	mat.set_shader_parameter("shadow_intensity", 0.74)
-	mat.set_shader_parameter("min_ambient_floor", 0.44)
+	mat.set_shader_parameter("shadow_intensity", 0.86)
+	mat.set_shader_parameter("min_ambient_floor", 0.38)
 
 	if base_mat != null:
 		mat.set_shader_parameter("normal_scale", base_mat.normal_scale)
@@ -1751,8 +1847,8 @@ func get_desk_shadow_multiply_pass_material() -> ShaderMaterial:
 	mat.shader = shader
 	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
 	mat.set_shader_parameter("lamp_lit_factor", 1.0)
-	mat.set_shader_parameter("shadow_intensity", 0.74)
-	mat.set_shader_parameter("min_ambient_floor", 0.48)
+	mat.set_shader_parameter("shadow_intensity", 0.86)
+	mat.set_shader_parameter("min_ambient_floor", 0.38)
 
 	_aux_shader_pass_cache[cache_key] = mat
 	return mat
