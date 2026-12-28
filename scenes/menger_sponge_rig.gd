@@ -4,6 +4,12 @@ extends Node3D
 const FOG_COLOR: Vector3 = Vector3(0.008, 0.008, 0.012)
 const BEACON_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.72, 0.0)
 const BEACON_HIT_RADIUS: float = 0.65
+const RELIC_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.90, 0.0)
+const RELIC_HIT_RADIUS: float = 0.62
+
+const PULSE_DURATION_SEC: float = 1.65
+const PILLAR_SKEW_RAD: float = 0.0610865238 # ~3.5 graus
+const PILLAR_SKEW_OFFSET: Vector3 = Vector3(0.06, 0.0, 0.06)
 
 const SPONGE_SHADER_CODE: String = """shader_type spatial;
 render_mode unshaded, fog_disabled, cull_back;
@@ -11,6 +17,13 @@ render_mode unshaded, fog_disabled, cull_back;
 uniform vec3 player_world_pos = vec3(0.0, -2.85, 0.0);
 uniform vec3 beacon_world_pos = vec3(0.0, -4.5, -10.5);
 uniform vec3 fog_color = vec3(0.008, 0.008, 0.012);
+uniform float u_beacon_glow_strength = 1.0;
+uniform float u_slate_inversion = 0.0;
+uniform float u_dead_glow = 0.0;
+uniform vec3 u_pulse_origin = vec3(0.0);
+uniform float u_pulse_radius = 0.0;
+uniform float u_pulse_strength = 0.0;
+uniform float u_loupe_highlight = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -22,6 +35,12 @@ float bayer4(ivec2 p) {
 	return (float(b) + 0.5) / 16.0 - 0.5;
 }
 
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -29,20 +48,125 @@ void vertex() {
 
 void fragment() {
 	vec3 n = normalize(v_world_normal);
-	float up_bias = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-	float face_shade = mix(0.62, 1.04, abs(n.y)) * (0.82 + 0.18 * max(n.z, -n.x * 0.5));
-	face_shade *= mix(0.84, 1.08, up_bias);
+	vec3 view_dir = normalize(player_world_pos - v_world_pos);
+	float ndv = clamp(dot(n, view_dir), 0.0, 1.0);
+	float h_from_floor = v_world_pos.y + 4.5;
 
+	// Grade estrutural dos blocos de 3.0 m para AO sutil nas quinas.
 	vec3 cell_uv = abs(fract(v_world_pos / 3.0 + vec3(0.5)) - vec3(0.5));
-	float seam_dist = min(min(cell_uv.x, cell_uv.y), cell_uv.z);
-	float seam = smoothstep(0.0, 0.045, seam_dist);
+	float corner_ao = 1.0;
+	if (n.y > 0.7) {
+		float edge_x = smoothstep(0.0, 0.14, cell_uv.x);
+		float edge_z = smoothstep(0.0, 0.14, cell_uv.z);
+		corner_ao = mix(0.76, 1.0, min(edge_x, edge_z));
+	} else if (n.y < -0.7) {
+		corner_ao = mix(0.72, 1.0, min(smoothstep(0.0, 0.16, cell_uv.x), smoothstep(0.0, 0.16, cell_uv.z)));
+	} else {
+		float horiz = abs(n.x) > 0.5 ? cell_uv.z : cell_uv.x;
+		corner_ao = mix(0.74, 1.0, min(smoothstep(0.0, 0.14, horiz), smoothstep(0.0, 0.14, cell_uv.y)));
+	}
+
 	float micro_grain = 0.94 + 0.06 * sin(v_world_pos.x * 5.7 + v_world_pos.y * 7.3 + v_world_pos.z * 6.1);
+	float seam_mask = 1.0;
+	vec3 surface_base = vec3(0.13, 0.125, 0.118);
 
-	vec3 stone_base = vec3(0.14, 0.135, 0.128) * face_shade * mix(0.58, 1.0, seam) * micro_grain;
+	if (n.y > 0.7) {
+		// Piso: lajes de ardosia escura (1.5 m x 1.5 m) com juntas finas e leve brilho rasante.
+		vec2 inv_shift = vec2(0.37, 0.19) * u_slate_inversion;
+		vec2 tile_coord = (v_world_pos.xz + inv_shift) / 1.5;
+		float row_idx = floor(tile_coord.y);
+		tile_coord.x += mod(row_idx, 2.0) * 0.5;
+		vec2 tile_id = floor(tile_coord);
+		vec2 tile_f = abs(fract(tile_coord) - vec2(0.5));
+		float seam_d = min(0.5 - tile_f.x, 0.5 - tile_f.y);
+		float tile_seam = smoothstep(0.012, 0.038, seam_d);
+		seam_mask = tile_seam;
+		float tile_var = 0.88 + 0.22 * hash21(tile_id);
+		vec3 normal_slate = vec3(0.088, 0.090, 0.096) * tile_var;
+		vec3 anomaly_slate = vec3(0.068, 0.095, 0.132) * (1.18 - 0.34 * tile_var);
+		vec3 slate_col = mix(normal_slate, anomaly_slate, u_slate_inversion);
+		float seam_tone = mix(0.42, 1.0, tile_seam);
+		float inv_seam = mix(seam_tone, mix(1.45, 0.82, tile_seam), u_slate_inversion);
+		float grazing = pow(1.0 - ndv, 3.0) * 0.065;
+		surface_base = slate_col * inv_seam * micro_grain + vec3(grazing * mix(0.85, 1.15, u_slate_inversion));
+	} else if (n.y < -0.7) {
+		// Teto: paineis/caixotoes rebaixados mais escuros.
+		vec2 c_uv = abs(fract(v_world_pos.xz / 3.0) - vec2(0.5));
+		float frame_d = max(c_uv.x, c_uv.y);
+		float coffer_rib = smoothstep(0.37, 0.42, frame_d);
+		float inner_bevel = smoothstep(0.28, 0.35, frame_d) * (1.0 - coffer_rib);
+		float ceiling_seam = 1.0 - smoothstep(0.46, 0.50, frame_d);
+		seam_mask = mix(0.55, 1.0, ceiling_seam);
+		vec3 panel_col = vec3(0.064, 0.062, 0.060);
+		vec3 rib_col = vec3(0.098, 0.094, 0.088);
+		surface_base = mix(panel_col, rib_col, coffer_rib * 0.9 + inner_bevel * 0.35) * micro_grain;
+	} else {
+		// Paredes: silharia de pedra fosca + rodape escuro + friso/cornija perto do teto.
+		float u_wall = abs(n.x) > 0.5 ? v_world_pos.z : v_world_pos.x;
+		float row_h = 0.75;
+		float row_id = floor((h_from_floor + 0.001) / row_h);
+		vec2 block_uv = vec2((u_wall + mod(row_id, 2.0) * 0.75) / 1.5, h_from_floor / row_h);
+		vec2 b_id = floor(block_uv);
+		vec2 b_f = abs(fract(block_uv) - vec2(0.5));
+		float b_seam = smoothstep(0.015, 0.045, min(0.5 - b_f.x, 0.5 - b_f.y));
+		seam_mask = b_seam;
+		float b_var = 0.90 + 0.16 * hash21(b_id);
+		float dir_shade = 0.80 + 0.20 * max(n.z, -n.x * 0.5);
+		vec3 ashlar = vec3(0.145, 0.138, 0.128) * b_var * dir_shade * mix(0.58, 1.0, b_seam);
 
-	float d_beacon = length(v_world_pos - (beacon_world_pos + vec3(0.0, 0.72, 0.0)));
-	float beacon_glow = exp(-d_beacon * 0.22) * 0.48;
-	vec3 lit = stone_base + vec3(0.95, 0.66, 0.34) * beacon_glow;
+		// Rodape escuro junto a FLOOR_Y = -4.5 (afetado por u_slate_inversion).
+		float baseboard = 1.0 - smoothstep(0.36, 0.44, h_from_floor);
+		vec3 bb_normal = vec3(0.058, 0.056, 0.054);
+		vec3 bb_anom = vec3(0.055, 0.088, 0.124);
+		vec3 bb_col = mix(bb_normal, bb_anom, u_slate_inversion);
+		float bb_lip = exp(-pow((h_from_floor - 0.41) * 26.0, 2.0)) * 0.04;
+		ashlar = mix(ashlar, bb_col + vec3(bb_lip), baseboard);
+
+		// Friso/cornija perto do teto (FLOOR_Y + 9.0).
+		float cornice = smoothstep(8.42, 8.55, h_from_floor);
+		float frieze_band = exp(-pow((h_from_floor - 8.32) * 18.0, 2.0)) * 0.045;
+		vec3 cornice_col = vec3(0.105, 0.098, 0.088) * dir_shade;
+		ashlar = mix(ashlar, cornice_col, cornice) + vec3(frieze_band);
+
+		surface_base = ashlar * micro_grain;
+	}
+
+	surface_base *= corner_ao;
+
+	// Iluminacao quente analitica (N.L + atenuacao radial) da lanterna ou nicho.
+	vec3 light_pos = beacon_world_pos + vec3(0.0, 0.88, 0.0);
+	vec3 to_light = light_pos - v_world_pos;
+	float d_beacon = length(to_light);
+	vec3 light_dir = to_light / max(d_beacon, 0.0001);
+	float ndl = max(dot(n, light_dir), 0.0);
+	float beacon_glow = exp(-d_beacon * 0.21) * (0.28 + 0.72 * ndl) * 0.62 * u_beacon_glow_strength;
+	vec3 lit = surface_base + vec3(0.96, 0.66, 0.34) * beacon_glow;
+
+	// Sombra de contato suave no chao sob beacon_world_pos.
+	if (n.y > 0.7) {
+		float d_base_xz = length(v_world_pos.xz - beacon_world_pos.xz);
+		float contact = smoothstep(0.18, 0.75, d_base_xz);
+		lit *= mix(1.0, mix(0.42, 1.0, contact), clamp(u_beacon_glow_strength, 0.0, 1.0));
+	}
+
+	// Anomalia de claridade difusa morta sem fonte fisica.
+	if (u_dead_glow > 0.001) {
+		lit += vec3(0.13, 0.16, 0.19) * u_dead_glow * (0.55 + 0.45 * abs(n.y));
+	}
+
+	// Faixa luminosa em anel do pulso acustico [F].
+	if (u_pulse_strength > 0.001) {
+		float d_pulse = length(v_world_pos - u_pulse_origin);
+		float ring = exp(-pow((d_pulse - u_pulse_radius) * 1.65, 2.0)) * u_pulse_strength;
+		float seam_edge = 1.0 - seam_mask;
+		float wall_seam_boost = mix(0.28 + 0.72 * seam_edge, 0.18 + 1.65 * seam_edge, u_loupe_highlight);
+		vec3 pulse_col = mix(vec3(0.58, 0.74, 0.86), vec3(0.96, 0.74, 0.32), u_loupe_highlight);
+		lit += pulse_col * ring * wall_seam_boost * 0.72;
+		if (u_loupe_highlight > 0.5 && d_pulse < u_pulse_radius) {
+			float trail = exp(-(u_pulse_radius - d_pulse) * 0.28) * u_pulse_strength;
+			lit += vec3(0.88, 0.66, 0.26) * seam_edge * trail * 0.28;
+		}
+	}
 
 	float d_player = length(v_world_pos - player_world_pos);
 	float fog_t = smoothstep(9.0, 24.0, d_player);
@@ -56,9 +180,11 @@ render_mode unshaded, fog_disabled, cull_back;
 
 uniform vec3 player_world_pos = vec3(0.0, -2.85, 0.0);
 uniform vec3 fog_color = vec3(0.008, 0.008, 0.012);
+uniform float u_beacon_mode = 0.0;
 
 varying vec3 v_world_pos;
-varying float v_local_y;
+varying vec3 v_world_normal;
+varying float v_mat_id;
 
 float bayer4(ivec2 p) {
 	int x = p.x & 3;
@@ -68,16 +194,37 @@ float bayer4(ivec2 p) {
 }
 
 void vertex() {
-	v_local_y = VERTEX.y;
+	v_mat_id = UV.x;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 void fragment() {
-	float pulse = 0.86 + 0.14 * sin(TIME * 2.4);
-	float lamp_mask = smoothstep(0.62, 0.72, v_local_y);
-	vec3 base_col = vec3(0.26, 0.19, 0.12);
-	vec3 lamp_col = vec3(0.98, 0.74, 0.38) * pulse;
-	vec3 col = mix(base_col, lamp_col, lamp_mask);
+	vec3 n = normalize(v_world_normal);
+	vec3 view_dir = normalize(player_world_pos - v_world_pos);
+	float ndv = clamp(dot(n, view_dir), 0.0, 1.0);
+	float dir_light = 0.62 + 0.38 * max(dot(n, normalize(vec3(0.35, 0.85, 0.42))), 0.0);
+
+	vec3 col;
+	if (v_mat_id < 0.25) {
+		// Pedra fosca do pedestal / nicho.
+		col = vec3(0.16, 0.15, 0.14) * dir_light;
+	} else if (v_mat_id < 0.75) {
+		// Latao quente envelhecido da moldura / filetes / selo.
+		float rim = pow(1.0 - ndv, 2.5) * 0.28;
+		col = vec3(0.54, 0.40, 0.20) * (0.72 + 0.48 * dir_light) + vec3(0.32, 0.24, 0.12) * rim;
+	} else {
+		// Nucleo iluminado: lanterna quente pulsante vs. artefato ambar discreto.
+		if (u_beacon_mode < 0.5) {
+			float pulse = 0.88 + 0.12 * sin(TIME * 2.4);
+			float core = 0.78 + 0.22 * ndv;
+			col = vec3(0.99, 0.76, 0.42) * pulse * core;
+		} else {
+			float subtle = 0.84 + 0.16 * sin(TIME * 1.9);
+			col = vec3(0.84, 0.58, 0.24) * subtle * (0.68 + 0.32 * dir_light);
+		}
+	}
+
 	float d_player = length(v_world_pos - player_world_pos);
 	float fog_t = smoothstep(18.0, 32.0, d_player);
 	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
@@ -93,10 +240,24 @@ var _active: bool = false
 var _sponge_mm: MultiMeshInstance3D = null
 var _beacon_mesh: MeshInstance3D = null
 var _floor_bridge_mesh: MeshInstance3D = null
+var _lantern_mesh: ArrayMesh = null
+var _relic_niche_mesh: ArrayMesh = null
+var _lantern_tri_count: int = 0
+var _relic_niche_tri_count: int = 0
 var _sponge_material: ShaderMaterial = null
 var _beacon_material: ShaderMaterial = null
 var _instance_count: int = 0
 var _beacon_triangle_count: int = 0
+var _canonical_transforms: Array[Transform3D] = []
+var _skewed_instance_index: int = -1
+var _beacon_mode_is_relic: bool = false
+var _pulse_active: bool = false
+var _pulse_origin: Vector3 = Vector3.ZERO
+var _pulse_radius: float = 0.0
+var _pulse_max_radius: float = 18.0
+var _pulse_strength: float = 0.0
+var _pulse_elapsed: float = 0.0
+var _pulse_highlight_seams: bool = false
 
 
 func _ready() -> void:
@@ -126,6 +287,13 @@ func _ensure_nodes() -> void:
 	)
 	_sponge_material.set_shader_parameter("beacon_world_pos", beacon_local_pos)
 	_sponge_material.set_shader_parameter("fog_color", FOG_COLOR)
+	_sponge_material.set_shader_parameter("u_beacon_glow_strength", 1.0)
+	_sponge_material.set_shader_parameter("u_slate_inversion", 0.0)
+	_sponge_material.set_shader_parameter("u_dead_glow", 0.0)
+	_sponge_material.set_shader_parameter("u_pulse_origin", Vector3.ZERO)
+	_sponge_material.set_shader_parameter("u_pulse_radius", 0.0)
+	_sponge_material.set_shader_parameter("u_pulse_strength", 0.0)
+	_sponge_material.set_shader_parameter("u_loupe_highlight", 0.0)
 
 	_beacon_material = ShaderMaterial.new()
 	_beacon_material.shader = _beacon_shader
@@ -134,9 +302,12 @@ func _ensure_nodes() -> void:
 		MengerSpongeMath.get_spawn_position() + Vector3(0.0, MengerSpongeMath.PLAYER_EYE_HEIGHT, 0.0)
 	)
 	_beacon_material.set_shader_parameter("fog_color", FOG_COLOR)
+	_beacon_material.set_shader_parameter("u_beacon_mode", 0.0)
 
 	var transforms: Array[Transform3D] = MengerSpongeMath.build_render_instance_transforms(true)
+	_canonical_transforms = transforms.duplicate()
 	_instance_count = transforms.size()
+	_skewed_instance_index = -1
 
 	var unit_box: BoxMesh = BoxMesh.new()
 	unit_box.size = Vector3.ONE
@@ -157,14 +328,21 @@ func _ensure_nodes() -> void:
 	_sponge_mm.extra_cull_margin = 32.0
 	add_child(_sponge_mm)
 
-	var beacon_array_mesh: ArrayMesh = _build_beacon_mesh()
-	_beacon_triangle_count = 24
+	_lantern_mesh = _build_lantern_mesh()
+	_lantern_tri_count = _count_array_mesh_triangles(_lantern_mesh)
+	_relic_niche_mesh = _build_relic_niche_mesh()
+	_relic_niche_tri_count = _count_array_mesh_triangles(_relic_niche_mesh)
+
+	_beacon_triangle_count = _lantern_tri_count
+	_beacon_mode_is_relic = false
 	_beacon_mesh = MeshInstance3D.new()
 	_beacon_mesh.name = "ReturnBeaconMesh"
-	_beacon_mesh.mesh = beacon_array_mesh
+	_beacon_mesh.mesh = _lantern_mesh
 	_beacon_mesh.material_override = _beacon_material
 	_beacon_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_beacon_mesh.position = beacon_local_pos
+	_beacon_mesh.rotation = Vector3.ZERO
+	_beacon_mesh.visible = true
 	add_child(_beacon_mesh)
 
 	var bridge_plane: PlaneMesh = PlaneMesh.new()
@@ -182,15 +360,97 @@ func _ensure_nodes() -> void:
 	visible = _active
 
 
-func _build_beacon_mesh() -> ArrayMesh:
+static func _count_array_mesh_triangles(mesh: ArrayMesh) -> int:
+	if mesh == null or mesh.get_surface_count() <= 0:
+		return 0
+	var arrays: Array = mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return 0
+	var verts_var: Variant = arrays[Mesh.ARRAY_VERTEX]
+	if verts_var is PackedVector3Array:
+		return (verts_var as PackedVector3Array).size() / 3
+	return 0
+
+
+func _build_lantern_mesh() -> ArrayMesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_box_to_surface(st, Vector3(0.0, 0.34, 0.0), Vector3(0.46, 0.68, 0.46))
-	_append_box_to_surface(st, Vector3(0.0, 0.88, 0.0), Vector3(0.28, 0.38, 0.28))
+	# Pedestal escalonado em pedra fosca (mat_id = 0.0).
+	_append_octagonal_frustum_to_surface(st, 0.00, 0.14, 0.38, 0.34, 0.0)
+	_append_octagonal_frustum_to_surface(st, 0.14, 0.56, 0.24, 0.19, 0.0)
+	_append_octagonal_frustum_to_surface(st, 0.56, 0.66, 0.28, 0.26, 0.0)
+	# Base/colar da gaiola em latao quente (mat_id = 0.5).
+	_append_octagonal_frustum_to_surface(st, 0.66, 0.72, 0.24, 0.20, 0.5)
+	# Nucleo de vidro fosco iluminado (mat_id = 1.0).
+	_append_octagonal_frustum_to_surface(st, 0.72, 1.06, 0.15, 0.15, 1.0)
+	# Tampa / cobertura conica em latao quente (mat_id = 0.5).
+	_append_octagonal_frustum_to_surface(st, 1.06, 1.24, 0.24, 0.05, 0.5)
+	# Quatro montantes finos de latao ao redor do vidro (4 * 12 = 48 tris).
+	var strut_offset: float = 0.18
+	_append_box_to_surface(st, Vector3(strut_offset, 0.89, strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(-strut_offset, 0.89, strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(strut_offset, 0.89, -strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(-strut_offset, 0.89, -strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
 	return st.commit()
 
 
-func _append_box_to_surface(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
+func _build_relic_niche_mesh() -> ArrayMesh:
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Nicho arquivistico projetado em +Z (virado para o corredor). Total: 11 * 12 = 132 tris.
+	# Pedra fosca (mat_id = 0.0).
+	_append_box_to_surface(st, Vector3(0.0, 0.90, 0.05), Vector3(0.62, 0.86, 0.10), 0.0)
+	_append_box_to_surface(st, Vector3(0.0, 0.30, 0.12), Vector3(0.42, 0.60, 0.22), 0.0)
+	_append_box_to_surface(st, Vector3(0.0, 0.62, 0.19), Vector3(0.58, 0.08, 0.32), 0.0)
+	_append_box_to_surface(st, Vector3(-0.26, 0.94, 0.16), Vector3(0.10, 0.58, 0.22), 0.0)
+	_append_box_to_surface(st, Vector3(0.26, 0.94, 0.16), Vector3(0.10, 0.58, 0.22), 0.0)
+	_append_box_to_surface(st, Vector3(0.0, 1.27, 0.18), Vector3(0.66, 0.10, 0.28), 0.0)
+	# Filetes e suporte em latao (mat_id = 0.5).
+	_append_box_to_surface(st, Vector3(0.0, 0.668, 0.28), Vector3(0.46, 0.025, 0.04), 0.5)
+	_append_box_to_surface(st, Vector3(0.0, 1.212, 0.28), Vector3(0.48, 0.025, 0.04), 0.5)
+	_append_box_to_surface(st, Vector3(0.0, 0.72, 0.20), Vector3(0.18, 0.08, 0.08), 0.5)
+	# Ficha / artefato ambar discreto (mat_id = 1.0) e selo de latao (mat_id = 0.5).
+	_append_box_to_surface(st, Vector3(0.0, 0.93, 0.22), Vector3(0.20, 0.30, 0.035), 1.0)
+	_append_box_to_surface(st, Vector3(0.0, 0.96, 0.245), Vector3(0.075, 0.075, 0.018), 0.5)
+	return st.commit()
+
+
+func _append_octagonal_frustum_to_surface(
+	st: SurfaceTool,
+	y0: float,
+	y1: float,
+	r0: float,
+	r1: float,
+	mat_id: float = 0.0
+) -> void:
+	const SIDES: int = 8
+	var top_center: Vector3 = Vector3(0.0, y1, 0.0)
+	var bot_center: Vector3 = Vector3(0.0, y0, 0.0)
+	for i: int in range(SIDES):
+		var a0: float = TAU * float(i) / float(SIDES) + PI * 0.125
+		var a1: float = TAU * float(i + 1) / float(SIDES) + PI * 0.125
+		var c0: float = cos(a0)
+		var s0: float = sin(a0)
+		var c1: float = cos(a1)
+		var s1: float = sin(a1)
+		var b0: Vector3 = Vector3(c0 * r0, y0, s0 * r0)
+		var b1: Vector3 = Vector3(c1 * r0, y0, s1 * r0)
+		var t1: Vector3 = Vector3(c1 * r1, y1, s1 * r1)
+		var t0: Vector3 = Vector3(c0 * r1, y1, s0 * r1)
+		var side_n: Vector3 = (t0 - b0).cross(b1 - b0).normalized()
+		if side_n.dot(Vector3((c0 + c1) * 0.5, 0.0, (s0 + s1) * 0.5)) < 0.0:
+			side_n = -side_n
+		_emit_quad(st, b0, b1, t1, t0, side_n, mat_id)
+		_emit_tri(st, top_center, t0, t1, Vector3.UP, mat_id)
+		_emit_tri(st, bot_center, b1, b0, Vector3.DOWN, mat_id)
+
+
+func _append_box_to_surface(
+	st: SurfaceTool,
+	center: Vector3,
+	size: Vector3,
+	mat_id: float = 0.0
+) -> void:
 	var h: Vector3 = size * 0.5
 	var p000: Vector3 = center + Vector3(-h.x, -h.y, -h.z)
 	var p100: Vector3 = center + Vector3(h.x, -h.y, -h.z)
@@ -202,17 +462,49 @@ func _append_box_to_surface(st: SurfaceTool, center: Vector3, size: Vector3) -> 
 	var p011: Vector3 = center + Vector3(-h.x, h.y, h.z)
 
 	# Front (+Z)
-	_emit_quad(st, p001, p101, p111, p011, Vector3.BACK)
+	_emit_quad(st, p001, p101, p111, p011, Vector3.BACK, mat_id)
 	# Back (-Z)
-	_emit_quad(st, p100, p000, p010, p110, Vector3.FORWARD)
+	_emit_quad(st, p100, p000, p010, p110, Vector3.FORWARD, mat_id)
 	# Left (-X)
-	_emit_quad(st, p000, p001, p011, p010, Vector3.LEFT)
+	_emit_quad(st, p000, p001, p011, p010, Vector3.LEFT, mat_id)
 	# Right (+X)
-	_emit_quad(st, p101, p100, p110, p111, Vector3.RIGHT)
+	_emit_quad(st, p101, p100, p110, p111, Vector3.RIGHT, mat_id)
 	# Top (+Y)
-	_emit_quad(st, p011, p111, p110, p010, Vector3.UP)
+	_emit_quad(st, p011, p111, p110, p010, Vector3.UP, mat_id)
 	# Bottom (-Y)
-	_emit_quad(st, p000, p100, p101, p001, Vector3.DOWN)
+	_emit_quad(st, p000, p100, p101, p001, Vector3.DOWN, mat_id)
+
+
+func _emit_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	normal: Vector3,
+	mat_id: float = 0.0
+) -> void:
+	var uv: Vector2 = Vector2(mat_id, 0.0)
+	var tri_n: Vector3 = (c - a).cross(b - a)
+	if tri_n.dot(normal) >= 0.0:
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(a)
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(b)
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(c)
+	else:
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(a)
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(c)
+		st.set_uv(uv)
+		st.set_normal(normal)
+		st.add_vertex(b)
 
 
 func _emit_quad(
@@ -221,44 +513,195 @@ func _emit_quad(
 	b: Vector3,
 	c: Vector3,
 	d: Vector3,
-	normal: Vector3
+	normal: Vector3,
+	mat_id: float = 0.0
 ) -> void:
-	# Godot 4 usa winding horário (CW) para front-face: normal = (c - a).cross(b - a)
+	# Godot 4 usa winding horario (CW) para front-face: normal = (c - a).cross(b - a)
+	var uv: Vector2 = Vector2(mat_id, 0.0)
 	var tri_n: Vector3 = (c - a).cross(b - a)
 	if tri_n.dot(normal) >= 0.0:
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(a)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(b)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(c)
 
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(a)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(c)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(d)
 	else:
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(a)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(d)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(c)
 
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(a)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(c)
+		st.set_uv(uv)
 		st.set_normal(normal)
 		st.add_vertex(b)
+
+
+func _restore_skewed_pillar() -> void:
+	if _skewed_instance_index < 0:
+		return
+	if (
+		_sponge_mm != null
+		and _sponge_mm.multimesh != null
+		and _skewed_instance_index < _canonical_transforms.size()
+		and _skewed_instance_index < _sponge_mm.multimesh.instance_count
+	):
+		_sponge_mm.multimesh.set_instance_transform(
+			_skewed_instance_index,
+			_canonical_transforms[_skewed_instance_index]
+		)
+	_skewed_instance_index = -1
+
+
+func apply_sector_visual_state(sector_info: Dictionary) -> void:
+	_ensure_nodes()
+	_restore_skewed_pillar()
+
+	var is_anchor: bool = bool(sector_info.get("is_anchor", false))
+	var anomaly_active: bool = bool(sector_info.get("anomaly_active", false))
+	var anomaly: int = int(sector_info.get("anomaly", MengerExpeditionState.ANOMALY_NONE))
+	var has_relic: bool = bool(sector_info.get("has_relic", false))
+	var niche_index: int = int(sector_info.get("niche_anchor_index", -1))
+	var skew_index: int = int(sector_info.get("skew_pillar_index", -1))
+
+	if (
+		anomaly_active
+		and anomaly == MengerExpeditionState.AnomalyType.ANOMALY_PILLAR_SKEW
+		and _sponge_mm != null
+		and _sponge_mm.multimesh != null
+		and skew_index >= 0
+		and skew_index < _canonical_transforms.size()
+		and skew_index < _sponge_mm.multimesh.instance_count
+	):
+		var base_xf: Transform3D = _canonical_transforms[skew_index]
+		var rot_basis: Basis = Basis(Vector3.UP, PILLAR_SKEW_RAD) * base_xf.basis
+		var skewed_xf: Transform3D = Transform3D(rot_basis, base_xf.origin + PILLAR_SKEW_OFFSET)
+		_sponge_mm.multimesh.set_instance_transform(skew_index, skewed_xf)
+		_skewed_instance_index = skew_index
+
+	var slate_inv: float = 1.0 if (
+		anomaly_active and anomaly == MengerExpeditionState.AnomalyType.ANOMALY_SLATE_INVERSION
+	) else 0.0
+	var dead_glow: float = 1.0 if (
+		anomaly_active and anomaly == MengerExpeditionState.AnomalyType.ANOMALY_DEAD_GLOW
+	) else 0.0
+
+	var glow_strength: float = 0.0
+	var beacon_world_pos: Vector3 = position + MengerSpongeMath.get_return_beacon_position()
+
+	if is_anchor:
+		var anchor_pos: Vector3 = MengerSpongeMath.get_return_beacon_position()
+		_beacon_mesh.mesh = _lantern_mesh
+		_beacon_triangle_count = _lantern_tri_count
+		_beacon_mesh.position = anchor_pos
+		_beacon_mesh.rotation = Vector3.ZERO
+		_beacon_mesh.visible = true
+		_beacon_mode_is_relic = false
+		glow_strength = 1.0
+		beacon_world_pos = position + anchor_pos
+		if _beacon_material != null:
+			_beacon_material.set_shader_parameter("u_beacon_mode", 0.0)
+	elif has_relic:
+		var anchors: Array[Dictionary] = MengerSpongeMath.get_relic_niche_anchors()
+		if niche_index >= 0 and niche_index < anchors.size():
+			var anchor: Dictionary = anchors[niche_index]
+			var wall_pos: Vector3 = anchor.get("wall_pos", Vector3.ZERO) as Vector3
+			var yaw_rad: float = float(anchor.get("yaw_rad", 0.0))
+			_beacon_mesh.mesh = _relic_niche_mesh
+			_beacon_triangle_count = _relic_niche_tri_count
+			_beacon_mesh.position = wall_pos
+			_beacon_mesh.rotation = Vector3(0.0, yaw_rad, 0.0)
+			_beacon_mesh.visible = true
+			_beacon_mode_is_relic = true
+			glow_strength = 0.38
+			beacon_world_pos = position + wall_pos
+			if _beacon_material != null:
+				_beacon_material.set_shader_parameter("u_beacon_mode", 1.0)
+		else:
+			_beacon_mesh.visible = false
+			_beacon_mode_is_relic = false
+			glow_strength = 0.0
+	else:
+		_beacon_mesh.visible = false
+		_beacon_mode_is_relic = false
+		glow_strength = 0.0
+
+	if _sponge_material != null:
+		_sponge_material.set_shader_parameter("beacon_world_pos", beacon_world_pos)
+		_sponge_material.set_shader_parameter("u_beacon_glow_strength", glow_strength)
+		_sponge_material.set_shader_parameter("u_slate_inversion", slate_inv)
+		_sponge_material.set_shader_parameter("u_dead_glow", dead_glow)
+
+
+func trigger_pulse_wave(origin: Vector3, max_radius: float, highlight_seams: bool) -> void:
+	_ensure_nodes()
+	_pulse_active = true
+	_pulse_origin = origin
+	_pulse_radius = 0.4
+	_pulse_max_radius = maxf(max_radius, 4.0)
+	_pulse_strength = 1.0
+	_pulse_elapsed = 0.0
+	_pulse_highlight_seams = highlight_seams
+	if _sponge_material != null:
+		_sponge_material.set_shader_parameter("u_pulse_origin", _pulse_origin)
+		_sponge_material.set_shader_parameter("u_pulse_radius", _pulse_radius)
+		_sponge_material.set_shader_parameter("u_pulse_strength", _pulse_strength)
+		_sponge_material.set_shader_parameter("u_loupe_highlight", 1.0 if highlight_seams else 0.0)
+
+
+func tick_effects(delta: float) -> void:
+	if not _pulse_active or is_nan(delta) or is_inf(delta) or delta <= 0.0:
+		return
+	_pulse_elapsed += delta
+	var t: float = clampf(_pulse_elapsed / PULSE_DURATION_SEC, 0.0, 1.0)
+	_pulse_radius = lerpf(0.4, _pulse_max_radius, 1.0 - pow(1.0 - t, 2.0))
+	_pulse_strength = (1.0 - t) * (1.0 - t * 0.35)
+	if t >= 1.0:
+		_pulse_active = false
+		_pulse_strength = 0.0
+	if _sponge_material != null:
+		_sponge_material.set_shader_parameter("u_pulse_radius", _pulse_radius)
+		_sponge_material.set_shader_parameter("u_pulse_strength", _pulse_strength)
 
 
 func set_active(active: bool) -> void:
 	_ensure_nodes()
 	_active = active
 	visible = active
+	if not active:
+		_pulse_active = false
+		_pulse_strength = 0.0
+		_pulse_elapsed = 0.0
+		_restore_skewed_pillar()
+		if _sponge_material != null:
+			_sponge_material.set_shader_parameter("u_pulse_strength", 0.0)
+			_sponge_material.set_shader_parameter("u_loupe_highlight", 0.0)
+			_sponge_material.set_shader_parameter("u_slate_inversion", 0.0)
+			_sponge_material.set_shader_parameter("u_dead_glow", 0.0)
 
 
 func is_active() -> bool:
@@ -281,20 +724,29 @@ func get_return_beacon_world_position() -> Vector3:
 	return position + local_beacon
 
 
-func is_aiming_at_return_beacon(
+func get_active_relic_world_position() -> Vector3:
+	_ensure_nodes()
+	if not _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+		return Vector3.ZERO
+	if _beacon_mesh.is_inside_tree():
+		return _beacon_mesh.global_position
+	return position + _beacon_mesh.position
+
+
+func _intersect_target_sphere(
+	center: Vector3,
+	radius: float,
 	ray_origin: Vector3,
 	ray_dir: Vector3,
-	max_distance: float = 5.5
+	max_distance: float
 ) -> bool:
-	_ensure_nodes()
 	var dir_len_sq: float = ray_dir.length_squared()
 	if dir_len_sq <= 0.000001 or max_distance <= 0.0:
 		return false
 	var dir: Vector3 = ray_dir / sqrt(dir_len_sq)
-	var center: Vector3 = get_return_beacon_world_position() + BEACON_HIT_CENTER_OFFSET
 	var oc: Vector3 = ray_origin - center
 	var b: float = oc.dot(dir)
-	var c: float = oc.dot(oc) - BEACON_HIT_RADIUS * BEACON_HIT_RADIUS
+	var c: float = oc.dot(oc) - radius * radius
 	if c <= 0.0:
 		return true
 	if b > 0.0:
@@ -304,6 +756,30 @@ func is_aiming_at_return_beacon(
 		return false
 	var t_hit: float = -b - sqrt(disc)
 	return t_hit >= 0.0 and t_hit <= max_distance
+
+
+func is_aiming_at_return_beacon(
+	ray_origin: Vector3,
+	ray_dir: Vector3,
+	max_distance: float = 5.5
+) -> bool:
+	_ensure_nodes()
+	if _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+		return false
+	var center: Vector3 = get_return_beacon_world_position() + BEACON_HIT_CENTER_OFFSET
+	return _intersect_target_sphere(center, BEACON_HIT_RADIUS, ray_origin, ray_dir, max_distance)
+
+
+func is_aiming_at_relic_niche(
+	ray_origin: Vector3,
+	ray_dir: Vector3,
+	max_distance: float = 4.5
+) -> bool:
+	_ensure_nodes()
+	if not _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+		return false
+	var center: Vector3 = get_active_relic_world_position() + RELIC_HIT_CENTER_OFFSET
+	return _intersect_target_sphere(center, RELIC_HIT_RADIUS, ray_origin, ray_dir, max_distance)
 
 
 func get_total_triangle_count() -> int:

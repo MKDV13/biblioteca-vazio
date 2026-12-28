@@ -228,6 +228,9 @@ const MENGER_EDGE_REENTRY_COOLDOWN_SEC: float = 300.0
 const MENGER_EDGE_MARGIN_METERS: float = 0.15
 const MENGER_BEACON_INTERACT_MAX_DIST: float = 5.5
 const MENGER_BEACON_PROXIMITY_DIST: float = 1.35
+const MENGER_RELIC_INTERACT_MAX_DIST: float = 4.5
+const MENGER_RELIC_PROXIMITY_DIST: float = 1.45
+const MENGER_DESK_RELIC_BOOK_SIZE: Vector3 = Vector3(0.20, 0.28, 0.032)
 
 const USER_SETTINGS_SAVE_DEBOUNCE_SEC: float = 1.5
 
@@ -308,12 +311,24 @@ var _floor_body: StaticBody3D = null
 var _desk_root: StaticBody3D = null
 var _taygeta_rig: TaygetaArchitectureRig = null
 var _menger_rig: MengerSpongeRig = null
+var _menger_store_path: String = MengerExpeditionStore.DEFAULT_STORE_PATH
+var _menger_store: MengerExpeditionStore = null
+var _menger_expedition: MengerExpeditionState = MengerExpeditionState.new()
 var _in_menger_noclip: bool = false
 var _pre_menger_walking: bool = false
 var _pre_menger_lamp_on: bool = true
+var _pre_menger_shelves_raised: bool = false
 var _menger_edge_push_sec: float = 0.0
 var _menger_edge_cooldown_sec: float = 0.0
 var _hovered_menger_beacon: bool = false
+var _hovered_menger_relic_niche: bool = false
+var _hovered_desk_relic_id: String = ""
+var _menger_desk_relics_root: Node3D = null
+var _menger_desk_slip_nodes: Array[MeshInstance3D] = []
+var _menger_desk_codex_node: MeshInstance3D = null
+var _menger_desk_fork_node: MeshInstance3D = null
+var _menger_desk_loupe_node: MeshInstance3D = null
+var _menger_slip_cycle_index: int = 0
 var _current_architecture_tier_info: Dictionary = {}
 var _active_arena_radius: float = TaygetaArchitecture.TIER_0_ARENA_RADIUS
 var _active_shelves: Array[ShelfBlock] = []
@@ -628,6 +643,13 @@ func configure_persistence_paths(
 		_apocrypha_state_path = clean_apoc
 	elif not auto_save:
 		_apocrypha_state_path = ""
+	if not _reading_state_path.is_empty():
+		if _reading_state_path.to_lower().ends_with(".json"):
+			_menger_store_path = _reading_state_path.substr(0, _reading_state_path.length() - 5) + "_menger.json"
+		else:
+			_menger_store_path = _reading_state_path + "_menger.json"
+	elif not auto_save:
+		_menger_store_path = ""
 
 
 func configure_apocrypha_state_path(path: String) -> void:
@@ -732,10 +754,15 @@ func _ready() -> void:
 	_apocrypha_store.set_storage_path(_apocrypha_state_path)
 	if not _apocrypha_state_path.is_empty():
 		_apocrypha_store.load_from_file(_apocrypha_state_path)
+	_menger_store = MengerExpeditionStore.new()
+	if not _menger_store_path.is_empty() and FileAccess.file_exists(_menger_store_path):
+		_menger_store.load_from_path(_menger_store_path)
 	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
 	_build_floor()
 	_build_desk_and_warm_light()
+	_build_menger_desk_relics()
+	_refresh_menger_desk_relics_visuals()
 	_build_player_and_camera()
 
 	_shelves_root = Node3D.new()
@@ -897,6 +924,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_handle_primary_interact(_get_viewport_center())
 				_mark_input_handled()
 				return
+			if key_event.keycode == KEY_F:
+				if _in_menger_noclip:
+					_trigger_menger_acoustic_pulse()
+					_mark_input_handled()
+					return
 			if key_event.keycode == KEY_TAB:
 				_set_mouse_captured(not _preferred_aim_locked)
 				_mark_input_handled()
@@ -1023,6 +1055,10 @@ func _process(delta: float) -> void:
 	_step_user_settings_save_debounce(delta)
 	_step_psychological_transients(delta)
 	_update_temporal_events(delta)
+	if _in_menger_noclip:
+		_menger_expedition.tick(delta)
+		if _menger_rig != null:
+			_menger_rig.tick_effects(delta)
 
 
 func _notification(what: int) -> void:
@@ -1095,14 +1131,23 @@ func _update_walk_movement(delta: float, move_input: Vector2) -> void:
 
 	if _in_menger_noclip:
 		var cur_pos: Vector3 = _player_body.position
+		var step_wrapped: bool = false
+		var step_dx: int = 0
+		var step_dz: int = 0
 		if not vel.is_zero_approx():
 			var proposed_pos: Vector3 = cur_pos + vel * safe_delta
-			_player_body.position = MengerSpongeMath.resolve_walk_position(
+			var step_res: Dictionary = MengerSpongeMath.resolve_walk_step_with_sector_delta(
 				cur_pos,
 				proposed_pos,
 				MengerSpongeMath.PLAYER_RADIUS
 			)
+			_player_body.position = step_res.get("position", cur_pos) as Vector3
+			step_wrapped = bool(step_res.get("wrapped", false))
+			step_dx = int(step_res.get("delta_x", 0))
+			step_dz = int(step_res.get("delta_z", 0))
 		_last_planar_speed = Vector2(vel.x, vel.z).length()
+		if step_wrapped:
+			_handle_menger_sector_step(step_dx, step_dz)
 		if _menger_rig != null:
 			_menger_rig.update_shader_focus(_get_safe_camera_world_pos())
 		return
@@ -3134,6 +3179,7 @@ func _return_to_desk() -> void:
 		return
 
 	if _in_menger_noclip:
+		_menger_expedition.abort_expedition()
 		exit_menger_noclip()
 		return
 
@@ -5854,7 +5900,7 @@ func _apply_apocryphal_spread_to_desk(book_id: String, spread_index: int) -> boo
 	_collect_completed_apocrypha_tasks()
 
 	var clean_id: String = book_id.strip_edges()
-	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(clean_id)
+	var book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(clean_id)
 	if book_def.is_empty():
 		return false
 	var pages_var: Variant = book_def.get("pages", [])
@@ -5990,15 +6036,19 @@ func open_apocryphal_book_on_desk(
 	host_slot_index: int = -1
 ) -> bool:
 	var clean_id: String = book_id.strip_edges()
-	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(clean_id)
+	var is_menger_relic: bool = MengerRelicCatalog.is_readable_relic(clean_id)
+	var book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(clean_id)
 	if book_def.is_empty():
 		return false
-	var book_proj: ShelfProjection = ApocryphaStateStore.build_book_projection(clean_id)
+	var book_proj: ShelfProjection = _build_readable_relic_projection(clean_id, book_def) if is_menger_relic else ApocryphaStateStore.build_book_projection(clean_id)
 	if book_proj == null or book_proj.items.is_empty():
 		return false
 
 	var newly_discovered: bool = false
-	if _apocrypha_store != null:
+	if is_menger_relic:
+		if _menger_store != null and _menger_store.mark_relic_read(clean_id):
+			_save_menger_store_if_configured()
+	elif _apocrypha_store != null:
 		newly_discovered = _apocrypha_store.mark_discovered(clean_id)
 		_apocrypha_store.mark_opened(clean_id)
 		_save_apocrypha_state_if_configured()
@@ -6010,7 +6060,7 @@ func open_apocryphal_book_on_desk(
 	_invalidate_live_page_generation(false, true)
 
 	var total_pages: int = book_proj.items.size()
-	var source_id: String = ApocryphaCatalog.make_source_id(clean_id)
+	var source_id: String = ("menger:" + clean_id) if is_menger_relic else ApocryphaCatalog.make_source_id(clean_id)
 	var src: SourceRecord = book_proj.items[0].source
 	var book_group: ShelfBookGroup = ShelfBookGroup.new(
 		"book:" + source_id,
@@ -6033,9 +6083,10 @@ func open_apocryphal_book_on_desk(
 	_active_apocrypha_reading_progress = 0.0
 	_apoc_read_osc_time = 0.0
 	_clear_desk_stack_zero_align_mutation(true)
-	_scheduler.record_dread_book_opened(clean_id, str(book_def.get("title", clean_id)), true)
+	if not is_menger_relic:
+		_scheduler.record_dread_book_opened(clean_id, str(book_def.get("title", clean_id)), true)
 	_active_page_dissonance_footnote = ""
-	if _scheduler.is_dread_enabled():
+	if not is_menger_relic and _scheduler.is_dread_enabled():
 		var fn_res: Dictionary = _scheduler.get_dread_state().resolve_page_dissonance_footnote(clean_id, true)
 		if bool(fn_res.get("active", false)):
 			_active_page_dissonance_footnote = str(fn_res.get("fallback_text", "")).strip_edges()
@@ -6044,7 +6095,7 @@ func open_apocryphal_book_on_desk(
 	_carried_book_group = book_group
 	_carried_projection = book_proj
 	_carried_item = book_proj.items[0]
-	_carried_book_size = _active_apocrypha_drop_size
+	_carried_book_size = MENGER_DESK_RELIC_BOOK_SIZE if is_menger_relic else _active_apocrypha_drop_size
 	_carried_book_rib_count = ShelfBlock.resolve_book_rib_count(clean_id)
 
 	if host_shelf != null and is_instance_valid(host_shelf) and host_slot_index >= 0:
@@ -6321,11 +6372,15 @@ func _check_apocryphal_last_page_hooks() -> void:
 
 	_apocrypha_last_page_triggered_in_open = true
 	var book_id: String = _active_apocryphal_book_id
+	if MengerRelicCatalog.is_readable_relic(book_id):
+		if _menger_store != null and _menger_store.mark_relic_read(book_id):
+			_save_menger_store_if_configured()
+		return
 	if _apocrypha_store != null:
 		_apocrypha_store.mark_completed(book_id)
 		_save_apocrypha_state_if_configured()
 
-	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(book_id)
+	var book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(book_id)
 	var last_ev: String = str(book_def.get("on_last_page_event_id", "")).strip_edges()
 	if not last_ev.is_empty():
 		trigger_psychological_event_by_id(last_ev)
@@ -6902,8 +6957,12 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 
 func _try_primary_interact(screen_pos: Vector2) -> bool:
 	if _in_menger_noclip:
-		if _is_player_targeting_menger_beacon(screen_pos):
-			exit_menger_noclip()
+		var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+		if bool(sector_info.get("is_anchor", false)) and _is_player_targeting_menger_beacon(screen_pos):
+			_extract_and_exit_menger_noclip()
+			return true
+		if bool(sector_info.get("has_relic", false)) and _is_player_targeting_menger_relic_niche(screen_pos):
+			_collect_menger_sector_relic()
 			return true
 		return false
 
@@ -6953,6 +7012,12 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
 		collect_active_apocryphal_drop()
 		return true
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING:
+		var desk_relic_slot: String = _pick_menger_desk_relic_at(screen_pos)
+		if not desk_relic_slot.is_empty():
+			_interact_menger_desk_relic(desk_relic_slot)
+			return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
 		toggle_desk_3d_page_mode()
@@ -8658,11 +8723,23 @@ func _pick_shelf_at(screen_pos: Vector2) -> ShelfBlock:
 
 func _update_hover_at(screen_pos: Vector2) -> void:
 	if _in_menger_noclip:
-		var targeting_beacon: bool = _is_player_targeting_menger_beacon(screen_pos)
-		if targeting_beacon != _hovered_menger_beacon:
-			_hovered_menger_beacon = targeting_beacon
+		var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+		var is_anchor: bool = bool(sector_info.get("is_anchor", false))
+		var has_relic: bool = bool(sector_info.get("has_relic", false))
+		var targeting_beacon: bool = is_anchor and _is_player_targeting_menger_beacon(screen_pos)
+		var targeting_relic: bool = has_relic and _is_player_targeting_menger_relic_niche(screen_pos)
+		_hovered_menger_beacon = targeting_beacon
+		_hovered_menger_relic_niche = targeting_relic
 		if _hud != null:
-			_hud.set_interaction_hint(Localization.t("status.hint_menger_return") if targeting_beacon else "")
+			if targeting_beacon:
+				if not _menger_expedition.carried_relic_ids.is_empty():
+					_hud.set_interaction_hint(Localization.t("menger.prompt.extract"))
+				else:
+					_hud.set_interaction_hint(Localization.t("status.hint_menger_return"))
+			elif targeting_relic:
+				_hud.set_interaction_hint(Localization.t("menger.prompt.collect_relic"))
+			else:
+				_hud.set_interaction_hint("")
 		return
 
 	if _book_anim_state.is_animating():
@@ -8719,6 +8796,16 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if _hud != null:
 			_hud.set_interaction_hint(Localization.t("status.hint_apocrypha_pickup"))
 		return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING:
+		var desk_relic_slot: String = _pick_menger_desk_relic_at(screen_pos)
+		if not desk_relic_slot.is_empty():
+			if _hovered_desk_relic_id != desk_relic_slot:
+				_clear_hover_highlight(false)
+				_hovered_desk_relic_id = desk_relic_slot
+				if _hud != null:
+					_hud.set_interaction_hint(_get_menger_desk_relic_hint(desk_relic_slot))
+			return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
 		if not _hovered_mode_switch:
@@ -8835,6 +8922,8 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	_hovered_mode_switch = false
 	_hovered_recent_book = false
 	_hovered_apocrypha_drop = false
+	_hovered_desk_relic_id = ""
+	_hovered_menger_relic_niche = false
 
 	if not _hovered_postit_color.is_empty():
 		_set_postit_pad_lifted(_hovered_postit_color, false)
@@ -10195,6 +10284,9 @@ func _set_library_world_visible(world_visible: bool) -> void:
 func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
 	if not _in_menger_noclip or _menger_rig == null:
 		return false
+	var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+	if not bool(sector_info.get("is_anchor", false)):
+		return false
 	var beacon_pos: Vector3 = _menger_rig.get_return_beacon_world_position()
 	if _player_body != null:
 		var flat_dist: float = Vector2(
@@ -10211,6 +10303,472 @@ func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
 	return false
 
 
+func _is_player_targeting_menger_relic_niche(screen_pos: Vector2) -> bool:
+	if not _in_menger_noclip or _menger_rig == null:
+		return false
+	var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+	if not bool(sector_info.get("has_relic", false)):
+		return false
+	var relic_pos: Vector3 = _menger_rig.get_active_relic_world_position()
+	if _player_body != null:
+		var flat_dist: float = Vector2(
+			_player_body.position.x - relic_pos.x,
+			_player_body.position.z - relic_pos.z
+		).length()
+		if flat_dist < MENGER_RELIC_PROXIMITY_DIST:
+			return true
+	if _camera != null and _camera.is_inside_tree():
+		var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+		var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+		if _menger_rig.is_aiming_at_relic_niche(ray_origin, ray_dir, MENGER_RELIC_INTERACT_MAX_DIST):
+			return true
+	return false
+
+
+func _save_menger_store_if_configured() -> void:
+	if _menger_store != null and not _menger_store_path.is_empty():
+		_menger_store.save_to_path(_menger_store_path)
+
+
+func _resolve_apocrypha_or_relic_book_def(clean_id: String) -> Dictionary:
+	var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(clean_id)
+	if not book_def.is_empty():
+		return book_def
+	if MengerRelicCatalog.is_readable_relic(clean_id):
+		return MengerRelicCatalog.build_readable_book_def(clean_id)
+	return {}
+
+
+func _build_readable_relic_projection(clean_id: String, book_def: Dictionary) -> ShelfProjection:
+	var source_id: String = "menger:" + clean_id
+	var title: String = str(book_def.get("title", clean_id))
+	var cover_hex: String = str(book_def.get("cover_color_hex", "#343A3B"))
+	var spine_color: Color = Color.from_string(cover_hex, SourceRecord.DEFAULT_SPINE_COLOR)
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	var src: SourceRecord = SourceRecord.new(
+		source_id,
+		title,
+		"menger_relic",
+		0,
+		"",
+		"",
+		pages.size(),
+		"page",
+		cover_hex,
+		str(book_def.get("description", ""))
+	)
+	var items: Array[ShelfItem] = []
+	for page_idx: int in range(pages.size()):
+		var page_dict: Dictionary = pages[page_idx] as Dictionary if pages[page_idx] is Dictionary else {}
+		var page_heading: String = str(page_dict.get("heading", title))
+		items.append(ShelfItem.new(null, src, source_id, "page:%d" % (page_idx + 1), page_heading, spine_color))
+	return ShelfProjection.new(
+		"menger_relic:" + clean_id,
+		title,
+		"menger_relic",
+		clean_id,
+		items
+	)
+
+
+func _update_menger_hud_status(extra_note: String = "") -> void:
+	if _hud == null:
+		return
+	var has_loupe: bool = _menger_store != null and _menger_store.has_amber_loupe()
+	var snap: Dictionary = _menger_expedition.get_hud_snapshot(has_loupe)
+	var parts: Array[String] = [
+		Localization.t("menger.hud.coordinate", {
+			"coord": str(snap.get("display_coord", "0·0")),
+			"depth": int(snap.get("depth", 0)),
+		}),
+		Localization.t("menger.hud.carried_relics", {
+			"count": int(snap.get("carried_count", 0)),
+		}),
+		Localization.t("menger.hud.pulse"),
+	]
+	if snap.has("distance_to_anchor"):
+		parts.append(Localization.t("menger.hud.distance_to_anchor", {
+			"distance": int(snap.get("distance_to_anchor", 0)),
+		}))
+	if not extra_note.is_empty():
+		parts.append(extra_note)
+	_hud.set_status(_origin_label, 0, 0, "  |  ".join(parts))
+
+
+func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
+	var result: Dictionary = _menger_expedition.step_sector_transition(delta_x, delta_z)
+	var outcome: String = str(result.get("outcome", "noop"))
+	var sec_info: Dictionary = result.get("sector_info", _menger_expedition.evaluate_sector(_menger_expedition.sector)) as Dictionary
+	if outcome == "entered_sector":
+		if _menger_rig != null:
+			_menger_rig.apply_sector_visual_state(sec_info)
+		_update_menger_hud_status()
+		if (
+			bool(sec_info.get("anomaly_active", false))
+			and int(sec_info.get("anomaly", MengerExpeditionState.ANOMALY_NONE)) == MengerExpeditionState.AnomalyType.ANOMALY_ACOUSTIC_DISSONANCE
+			and _audio_player != null
+		):
+			var cue_pos: Vector3 = _get_safe_camera_world_pos() + Vector3(8.5 if delta_x >= 0 else -8.5, 0.2, 6.0 if delta_z >= 0 else -6.0)
+			var cue_id: String = "triple_knock" if (_menger_expedition.sectors_visited_count % 2 == 0) else "whisper_paper"
+			_audio_player.play_psychological_sfx_3d(cue_id, cue_pos, 0.72)
+	elif outcome == "anomaly_retreat_ok":
+		if _menger_rig != null:
+			_menger_rig.apply_sector_visual_state(sec_info)
+		_update_menger_hud_status(Localization.t("menger.prompt.retreat"))
+		if _hud != null:
+			_hud.trigger_subliminal_whisper(Localization.t("menger.whisper.sector_crosscheck"), 2.4)
+	elif outcome == "rearchived":
+		var spawn_pos: Vector3 = MengerSpongeMath.get_spawn_position()
+		if _player_body != null:
+			_player_body.position = spawn_pos
+			_player_body.velocity = Vector3.ZERO
+		if _menger_rig != null:
+			_menger_rig.apply_sector_visual_state(sec_info)
+			_menger_rig.update_shader_focus(_get_safe_camera_world_pos())
+		if _menger_store != null:
+			_menger_store.record_rearchive(
+				_menger_expedition.max_depth_this_run,
+				_menger_expedition.sectors_visited_count
+			)
+			_save_menger_store_if_configured()
+		if _atmosphere_overlay != null:
+			_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.82, 1.1)
+		if _audio_player != null:
+			_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.92)
+		if _hud != null:
+			_hud.trigger_subliminal_whisper(Localization.t("menger.prompt.rearchive"), 2.8)
+		_update_menger_hud_status(Localization.t("menger.prompt.rearchive"))
+
+
+func _trigger_menger_acoustic_pulse() -> void:
+	if not _in_menger_noclip:
+		return
+	var has_fork: bool = _menger_store != null and _menger_store.has_tuning_fork()
+	var has_loupe: bool = _menger_store != null and _menger_store.has_amber_loupe()
+	var res: Dictionary = _menger_expedition.trigger_acoustic_pulse(has_fork, has_loupe)
+	if not bool(res.get("triggered", false)):
+		return
+	var pulse_origin: Vector3 = _get_safe_camera_world_pos()
+	var is_anomalous: bool = bool(res.get("is_anomalous", false))
+	var highlight_seams: bool = bool(res.get("highlight_seams", false))
+	var wave_radius: float = float(res.get("wave_radius", MengerExpeditionState.PULSE_WAVE_RADIUS_BASE))
+	if _menger_rig != null:
+		_menger_rig.trigger_pulse_wave(pulse_origin, wave_radius, highlight_seams)
+	if _audio_player != null:
+		_audio_player.play_menger_acoustic_pulse(is_anomalous, has_fork, pulse_origin)
+	if is_anomalous and _hud != null:
+		_hud.trigger_subliminal_whisper(Localization.t("menger.whisper.pulse_return"), 2.4)
+	var extra_note: String = ""
+	var dist_anchor: int = int(res.get("distance_to_anchor", -1))
+	if dist_anchor >= 0:
+		extra_note = Localization.t("menger.hud.distance_to_anchor", {"distance": dist_anchor})
+	_update_menger_hud_status(extra_note)
+
+
+func _collect_menger_sector_relic() -> void:
+	var res: Dictionary = _menger_expedition.collect_current_sector_relic()
+	if not bool(res.get("collected", false)):
+		return
+	var relic_id: String = str(res.get("relic_id", ""))
+	if _menger_rig != null:
+		_menger_rig.apply_sector_visual_state(_menger_expedition.evaluate_sector(_menger_expedition.sector))
+	if _audio_player != null:
+		_audio_player.play_menger_relic_chime(false)
+	var relic_title: String = Localization.t("menger.relic.%s.title" % relic_id)
+	if _hud != null:
+		_hud.trigger_subliminal_whisper(relic_title, 2.5)
+	_update_menger_hud_status(relic_title)
+
+
+func _extract_and_exit_menger_noclip() -> void:
+	var extract_res: Dictionary = _menger_expedition.extract_at_anchor()
+	var added_count: int = 0
+	if bool(extract_res.get("extracted", false)):
+		var raw_ids: Variant = extract_res.get("relic_ids", [])
+		var relic_ids: Array[String] = []
+		if raw_ids is Array:
+			for raw_id: Variant in raw_ids as Array:
+				relic_ids.append(str(raw_id))
+		if _menger_store != null:
+			var added: Array[String] = _menger_store.record_extraction(
+				relic_ids,
+				int(extract_res.get("max_depth", 0)),
+				int(extract_res.get("sectors_visited", 0))
+			)
+			added_count = added.size()
+			_save_menger_store_if_configured()
+		if added_count > 0 and _audio_player != null:
+			_audio_player.play_menger_relic_chime(true)
+	_refresh_menger_desk_relics_visuals()
+	exit_menger_noclip()
+	if added_count > 0 and _hud != null:
+		_hud.trigger_subliminal_whisper(
+			Localization.t("menger.prompt.extraction_complete", {"count": added_count}),
+			3.0
+		)
+
+
+func _build_menger_desk_relics() -> void:
+	if _desk_root == null or _menger_desk_relics_root != null:
+		return
+	if _material_factory == null:
+		_material_factory = ProceduralMaterialFactory.new()
+	_menger_desk_relics_root = Node3D.new()
+	_menger_desk_relics_root.name = "MengerDeskRelicsRoot"
+	_desk_root.add_child(_menger_desk_relics_root)
+
+	# 1. Maço de Fichas (1..5 folhas sutis empilhadas)
+	_menger_desk_slip_nodes.clear()
+	var slip_mat: StandardMaterial3D = StandardMaterial3D.new()
+	slip_mat.albedo_color = Color(0.84, 0.78, 0.65, 1.0)
+	slip_mat.roughness = 0.88
+	slip_mat.metallic = 0.0
+	var slip_mesh: BoxMesh = BoxMesh.new()
+	slip_mesh.size = Vector3(0.115, 0.004, 0.165)
+	for i: int in range(5):
+		var slip_node: MeshInstance3D = MeshInstance3D.new()
+		slip_node.name = "MengerSlipCard_%d" % (i + 1)
+		slip_node.mesh = slip_mesh
+		slip_node.material_override = slip_mat
+		slip_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		slip_node.position = MengerRelicCatalog.DESK_SLOT_SLIP_STACK + Vector3(
+			float(i) * 0.003 - 0.006,
+			0.002 + float(i) * 0.0045,
+			float(i % 2) * 0.003
+		)
+		slip_node.rotation = Vector3(0.0, deg_to_rad(-8.0 + float(i) * 4.5), 0.0)
+		slip_node.visible = false
+		_menger_desk_relics_root.add_child(slip_node)
+		_menger_desk_slip_nodes.append(slip_node)
+
+	# 2. Códice do Sub-Acervo (capa linho ardósia + detalhe de latão)
+	var brass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.66, 0.50, 0.24, 1.0)
+	brass_mat.roughness = 0.38
+	brass_mat.metallic = 0.72
+
+	_menger_desk_codex_node = MeshInstance3D.new()
+	_menger_desk_codex_node.name = "MengerCodexMesh"
+	var codex_mesh: BoxMesh = BoxMesh.new()
+	codex_mesh.size = Vector3(0.17, 0.032, 0.24)
+	_menger_desk_codex_node.mesh = codex_mesh
+	_menger_desk_codex_node.material_override = _material_factory.get_bound_cover_material(
+		Color.from_string("#343A3B", SourceRecord.DEFAULT_SPINE_COLOR),
+		"linen",
+		MATERIAL_TEX_SIZE
+	)
+	_menger_desk_codex_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_menger_desk_codex_node.position = MengerRelicCatalog.DESK_SLOT_CODEX + Vector3(0.0, 0.016, 0.0)
+	_menger_desk_codex_node.rotation = Vector3(0.0, deg_to_rad(10.0), 0.0)
+	_menger_desk_codex_node.visible = false
+	var codex_clasp: MeshInstance3D = MeshInstance3D.new()
+	codex_clasp.name = "MengerCodexClasp"
+	var clasp_mesh: BoxMesh = BoxMesh.new()
+	clasp_mesh.size = Vector3(0.025, 0.012, 0.06)
+	codex_clasp.mesh = clasp_mesh
+	codex_clasp.material_override = brass_mat
+	codex_clasp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	codex_clasp.position = Vector3(0.088, 0.002, 0.0)
+	_menger_desk_codex_node.add_child(codex_clasp)
+	_menger_desk_relics_root.add_child(_menger_desk_codex_node)
+
+	# 3. Diapasão de Latão
+	_menger_desk_fork_node = MeshInstance3D.new()
+	_menger_desk_fork_node.name = "MengerTuningForkMesh"
+	var fork_st: SurfaceTool = SurfaceTool.new()
+	fork_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box_surface(fork_st, Vector3(0.0, 0.0, -0.055), Vector3(0.010, 0.010, 0.055))
+	_append_box_surface(fork_st, Vector3(0.0, 0.0, -0.022), Vector3(0.044, 0.010, 0.012))
+	_append_box_surface(fork_st, Vector3(-0.018, 0.0, 0.032), Vector3(0.009, 0.010, 0.098))
+	_append_box_surface(fork_st, Vector3(0.018, 0.0, 0.032), Vector3(0.009, 0.010, 0.098))
+	_menger_desk_fork_node.mesh = fork_st.commit()
+	_menger_desk_fork_node.material_override = brass_mat
+	_menger_desk_fork_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_menger_desk_fork_node.position = MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(0.0, 0.006, 0.0)
+	_menger_desk_fork_node.rotation = Vector3(0.0, deg_to_rad(-24.0), 0.0)
+	_menger_desk_fork_node.visible = false
+	_menger_desk_relics_root.add_child(_menger_desk_fork_node)
+
+	# 4. Lupa Âmbar (cabo + aro de latão + lente âmbar)
+	_menger_desk_loupe_node = MeshInstance3D.new()
+	_menger_desk_loupe_node.name = "MengerAmberLoupeMesh"
+	var rim_mesh: TorusMesh = TorusMesh.new()
+	rim_mesh.inner_radius = 0.036
+	rim_mesh.outer_radius = 0.048
+	rim_mesh.rings = 16
+	rim_mesh.ring_segments = 8
+	_menger_desk_loupe_node.mesh = rim_mesh
+	_menger_desk_loupe_node.material_override = brass_mat
+	_menger_desk_loupe_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_menger_desk_loupe_node.position = MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE + Vector3(0.0, 0.007, 0.0)
+	_menger_desk_loupe_node.rotation = Vector3(0.0, deg_to_rad(28.0), 0.0)
+	_menger_desk_loupe_node.visible = false
+
+	var handle_node: MeshInstance3D = MeshInstance3D.new()
+	handle_node.name = "MengerLoupeHandle"
+	var handle_mesh: BoxMesh = BoxMesh.new()
+	handle_mesh.size = Vector3(0.014, 0.010, 0.092)
+	handle_node.mesh = handle_mesh
+	handle_node.material_override = brass_mat
+	handle_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	handle_node.position = Vector3(0.0, 0.0, 0.088)
+	_menger_desk_loupe_node.add_child(handle_node)
+
+	var lens_node: MeshInstance3D = MeshInstance3D.new()
+	lens_node.name = "MengerLoupeLens"
+	var lens_mesh: CylinderMesh = CylinderMesh.new()
+	lens_mesh.top_radius = 0.036
+	lens_mesh.bottom_radius = 0.036
+	lens_mesh.height = 0.006
+	lens_mesh.radial_segments = 16
+	lens_node.mesh = lens_mesh
+	var amber_mat: StandardMaterial3D = StandardMaterial3D.new()
+	amber_mat.albedo_color = Color(0.88, 0.62, 0.22, 0.72)
+	amber_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	amber_mat.roughness = 0.16
+	lens_node.material_override = amber_mat
+	lens_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_menger_desk_loupe_node.add_child(lens_node)
+	_menger_desk_relics_root.add_child(_menger_desk_loupe_node)
+
+
+func _append_box_surface(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
+	var h: Vector3 = size * 0.5
+	var p: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z),
+		center + Vector3(h.x, -h.y, -h.z),
+		center + Vector3(h.x, h.y, -h.z),
+		center + Vector3(-h.x, h.y, -h.z),
+		center + Vector3(-h.x, -h.y, h.z),
+		center + Vector3(h.x, -h.y, h.z),
+		center + Vector3(h.x, h.y, h.z),
+		center + Vector3(-h.x, h.y, h.z),
+	]
+	var quads: Array = [
+		[4, 5, 6, 7, Vector3.BACK],
+		[1, 0, 3, 2, Vector3.FORWARD],
+		[0, 4, 7, 3, Vector3.LEFT],
+		[5, 1, 2, 6, Vector3.RIGHT],
+		[7, 6, 2, 3, Vector3.UP],
+		[0, 1, 5, 4, Vector3.DOWN],
+	]
+	for q_var: Variant in quads:
+		var q: Array = q_var as Array
+		var a: Vector3 = p[int(q[0])]
+		var b: Vector3 = p[int(q[1])]
+		var c: Vector3 = p[int(q[2])]
+		var d: Vector3 = p[int(q[3])]
+		var n: Vector3 = q[4] as Vector3
+		if (c - a).cross(b - a).dot(n) >= 0.0:
+			for v: Vector3 in [a, b, c, a, c, d]:
+				st.set_normal(n)
+				st.add_vertex(v)
+		else:
+			for v: Vector3 in [a, d, c, a, c, b]:
+				st.set_normal(n)
+				st.add_vertex(v)
+
+
+func _refresh_menger_desk_relics_visuals() -> void:
+	if _menger_desk_relics_root == null:
+		return
+	var slip_count: int = _menger_store.get_extracted_slip_ids().size() if _menger_store != null else 0
+	for i: int in range(_menger_desk_slip_nodes.size()):
+		var node: MeshInstance3D = _menger_desk_slip_nodes[i]
+		if node != null and is_instance_valid(node):
+			node.visible = i < slip_count
+	if _menger_desk_codex_node != null and is_instance_valid(_menger_desk_codex_node):
+		_menger_desk_codex_node.visible = _menger_store != null and _menger_store.has_codex()
+	if _menger_desk_fork_node != null and is_instance_valid(_menger_desk_fork_node):
+		_menger_desk_fork_node.visible = _menger_store != null and _menger_store.has_tuning_fork()
+	if _menger_desk_loupe_node != null and is_instance_valid(_menger_desk_loupe_node):
+		_menger_desk_loupe_node.visible = _menger_store != null and _menger_store.has_amber_loupe()
+
+
+func _pick_menger_desk_relic_at(screen_pos: Vector2) -> String:
+	if _camera == null or _menger_store == null or _in_menger_noclip:
+		return ""
+	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var candidates: Array[Dictionary] = []
+	if not _menger_store.get_extracted_slip_ids().is_empty():
+		candidates.append({
+			"id": "slip_stack",
+			"min": MengerRelicCatalog.DESK_SLOT_SLIP_STACK + Vector3(-0.08, -0.01, -0.10),
+			"max": MengerRelicCatalog.DESK_SLOT_SLIP_STACK + Vector3(0.08, 0.05, 0.10),
+		})
+	if _menger_store.has_codex():
+		candidates.append({
+			"id": MengerRelicCatalog.ID_CODEX,
+			"min": MengerRelicCatalog.DESK_SLOT_CODEX + Vector3(-0.10, -0.01, -0.13),
+			"max": MengerRelicCatalog.DESK_SLOT_CODEX + Vector3(0.10, 0.05, 0.13),
+		})
+	if _menger_store.has_tuning_fork():
+		candidates.append({
+			"id": MengerRelicCatalog.ID_TUNING_FORK,
+			"min": MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(-0.06, -0.01, -0.09),
+			"max": MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(0.06, 0.04, 0.09),
+		})
+	if _menger_store.has_amber_loupe():
+		candidates.append({
+			"id": MengerRelicCatalog.ID_AMBER_LOUPE,
+			"min": MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE + Vector3(-0.07, -0.01, -0.10),
+			"max": MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE + Vector3(0.07, 0.04, 0.12),
+		})
+	var best_id: String = ""
+	var best_dist: float = RAYCAST_MAX_DISTANCE
+	for entry: Dictionary in candidates:
+		var t: float = ShelfPicking.intersect_ray_aabb(
+			ray_origin,
+			ray_dir,
+			entry["min"] as Vector3,
+			entry["max"] as Vector3,
+			best_dist
+		)
+		if t >= 0.0 and t < best_dist:
+			best_dist = t
+			best_id = str(entry["id"])
+	return best_id
+
+
+func _get_menger_desk_relic_hint(slot_id: String) -> String:
+	if slot_id == "slip_stack":
+		var slips: Array[String] = _menger_store.get_extracted_slip_ids() if _menger_store != null else []
+		if not slips.is_empty():
+			var next_id: String = slips[posmod(_menger_slip_cycle_index, slips.size())]
+			return Localization.t("menger.relic.%s.title" % next_id)
+	if slot_id == MengerRelicCatalog.ID_CODEX:
+		return Localization.t("menger.relic.menger_codex_sub_archive.title")
+	if slot_id == MengerRelicCatalog.ID_TUNING_FORK:
+		return Localization.t("menger.relic.menger_tool_tuning_fork.title")
+	if slot_id == MengerRelicCatalog.ID_AMBER_LOUPE:
+		return Localization.t("menger.relic.menger_tool_amber_loupe.title")
+	return ""
+
+
+func _interact_menger_desk_relic(slot_id: String) -> void:
+	if _menger_store == null:
+		return
+	if slot_id == "slip_stack":
+		var slips: Array[String] = _menger_store.get_extracted_slip_ids()
+		if slips.is_empty():
+			return
+		var idx: int = posmod(_menger_slip_cycle_index, slips.size())
+		_menger_slip_cycle_index = (idx + 1) % slips.size()
+		open_apocryphal_book_on_desk(slips[idx])
+	elif slot_id == MengerRelicCatalog.ID_CODEX:
+		open_apocryphal_book_on_desk(MengerRelicCatalog.ID_CODEX)
+	elif slot_id == MengerRelicCatalog.ID_TUNING_FORK:
+		if _audio_player != null:
+			_audio_player.play_menger_relic_chime(false)
+		if _hud != null:
+			_hud.trigger_subliminal_whisper(Localization.t("menger.relic.menger_tool_tuning_fork.desc"), 3.0)
+	elif slot_id == MengerRelicCatalog.ID_AMBER_LOUPE:
+		if _hud != null:
+			_hud.trigger_subliminal_whisper(Localization.t("menger.relic.menger_tool_amber_loupe.desc"), 3.0)
+
+
 func enter_menger_noclip(reason: String = "manual") -> bool:
 	if _in_menger_noclip:
 		return false
@@ -10221,6 +10779,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 
 	_pre_menger_walking = _preferred_aim_locked
 	_pre_menger_lamp_on = _lamp_on
+	_pre_menger_shelves_raised = not _active_shelves.is_empty()
 
 	_clear_active_watcher()
 	_restore_lamp_flicker()
@@ -10231,9 +10790,15 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 
 	_in_menger_noclip = true
 	_hovered_menger_beacon = false
+	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0
 	_set_library_world_visible(false)
+	var owned_ids: Array[String] = _menger_store.get_extracted_relic_ids() if _menger_store != null else []
+	var exp_seed: int = int(Time.get_ticks_usec()) ^ int(_event_rng.randi())
+	var dread_stage: int = _scheduler.get_dread_stage() if _scheduler != null else 0
+	_menger_expedition.begin_expedition(exp_seed, dread_stage, owned_ids)
 	_menger_rig.set_active(true)
+	_menger_rig.apply_sector_visual_state(_menger_expedition.evaluate_sector(Vector2i.ZERO))
 
 	if _void_environment != null:
 		_void_environment.background_color = Color(0.008, 0.008, 0.012, 1.0)
@@ -10258,11 +10823,13 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.78, 1.4)
 		_atmosphere_overlay.trigger_visual_pulse("tunnel_squeeze", 0.55, 1.1)
 	if _audio_player != null:
+		_audio_player.set_menger_mode(true)
 		_audio_player.duck_ambient(3.0, 0.15)
 		_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.9)
 	if _hud != null:
+		_hud.set_shelves_raised(false)
 		_hud.trigger_subliminal_whisper(Localization.t("whisper.menger_out_of_catalog"), 2.8)
-		_hud.set_status(_origin_label, 0, 0, Localization.t("status.menger_out_of_catalog"))
+		_update_menger_hud_status()
 
 	return true
 
@@ -10273,12 +10840,14 @@ func exit_menger_noclip() -> bool:
 
 	_in_menger_noclip = false
 	_hovered_menger_beacon = false
+	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0
 	_menger_edge_cooldown_sec = MENGER_EDGE_REENTRY_COOLDOWN_SEC
 
 	if _menger_rig != null:
 		_menger_rig.set_active(false)
 	_set_library_world_visible(true)
+	_refresh_menger_desk_relics_visuals()
 
 	if _camera_pivot != null:
 		_camera_pivot.position = Vector3(0.0, PLAYER_EYE_HEIGHT, 0.0)
@@ -10286,6 +10855,10 @@ func exit_menger_noclip() -> bool:
 		_void_environment.background_color = VOID_BG_COLOR
 	_apply_environment_atmosphere()
 	_apply_effective_lamp_lighting()
+	if _audio_player != null:
+		_audio_player.set_menger_mode(false)
+	if _hud != null:
+		_hud.set_shelves_raised(_pre_menger_shelves_raised)
 
 	_return_to_desk()
 	_preferred_aim_locked = _pre_menger_walking
