@@ -235,24 +235,24 @@ func test_taygeta_growth_tier_progression_and_overrides() -> bool:
 		printerr("  Esperado Tier 3 para >=30 estantes ou >=1200 itens.")
 		ok = false
 
-	# Valores exatos e rótulos/IDs do Lote 27C
-	if int(t0a["drum_floors"]) != 0 or bool(t0a["has_central_dais"]) or not is_equal_approx(float(t0a["arena_radius"]), 9.5) or str(t0a["tier_id"]) != "estudo_intimo" or str(t0a["tier_name"]) != "Vazio Puro":
+	# Valores exatos e rótulos/IDs do Lote 27C (raios recalibrados no Lote 32G)
+	if int(t0a["drum_floors"]) != 0 or bool(t0a["has_central_dais"]) or not is_equal_approx(float(t0a["arena_radius"]), 12.6) or str(t0a["tier_id"]) != "estudo_intimo" or str(t0a["tier_name"]) != "Vazio Puro":
 		printerr("  Tier 0 incorreto: %s" % str(t0a))
 		ok = false
-	if int(t1a["drum_floors"]) != 2 or not bool(t1a["has_central_dais"]) or not is_equal_approx(float(t1a["drum_radius"]), 10.6) or not is_equal_approx(float(t1a["arena_radius"]), 10.0) or str(t1a["tier_id"]) != "galeria_inicial" or str(t1a["tier_name"]) != "Galeria Taygeta":
+	if int(t1a["drum_floors"]) != 2 or not bool(t1a["has_central_dais"]) or not is_equal_approx(float(t1a["drum_radius"]), 13.4) or not is_equal_approx(float(t1a["arena_radius"]), 12.4) or str(t1a["tier_id"]) != "galeria_inicial" or str(t1a["tier_name"]) != "Galeria Taygeta":
 		printerr("  Tier 1 incorreto: %s" % str(t1a))
 		ok = false
-	if int(t2a["drum_floors"]) != 5 or not bool(t2a["has_central_dais"]) or not is_equal_approx(float(t2a["drum_radius"]), 11.8) or not is_equal_approx(float(t2a["arena_radius"]), 11.2) or str(t2a["tier_id"]) != "anfiteatro_taygeta" or str(t2a["tier_name"]) != "Anfiteatro Taygeta":
+	if int(t2a["drum_floors"]) != 5 or not bool(t2a["has_central_dais"]) or not is_equal_approx(float(t2a["drum_radius"]), 14.4) or not is_equal_approx(float(t2a["arena_radius"]), 13.4) or str(t2a["tier_id"]) != "anfiteatro_taygeta" or str(t2a["tier_name"]) != "Anfiteatro Taygeta":
 		printerr("  Tier 2 incorreto: %s" % str(t2a))
 		ok = false
-	if int(t3a["drum_floors"]) != 10 or not bool(t3a["has_central_dais"]) or not is_equal_approx(float(t3a["drum_radius"]), 12.8) or not is_equal_approx(float(t3a["arena_radius"]), 12.2) or str(t3a["tier_id"]) != "torre_monumental" or str(t3a["tier_name"]) != "Biblioteca de Taygeta":
+	if int(t3a["drum_floors"]) != 10 or not bool(t3a["has_central_dais"]) or not is_equal_approx(float(t3a["drum_radius"]), 15.4) or not is_equal_approx(float(t3a["arena_radius"]), 14.4) or str(t3a["tier_id"]) != "torre_monumental" or str(t3a["tier_name"]) != "Biblioteca de Taygeta":
 		printerr("  Tier 3 incorreto: %s" % str(t3a))
 		ok = false
 
-	# Monotonicidade de arena_radius, drum_floors, drum_radius, galerias e névoa
+	# Monotonicidade de arena_radius (tiers com tambor 1->2->3), drum_floors, drum_radius, galerias e névoa
 	var tiers: Array[Dictionary] = [t0a, t1a, t2a, t3a]
 	for i: int in range(1, tiers.size()):
-		if float(tiers[i]["arena_radius"]) <= float(tiers[i - 1]["arena_radius"]):
+		if i >= 2 and float(tiers[i]["arena_radius"]) <= float(tiers[i - 1]["arena_radius"]):
 			printerr("  arena_radius deveria crescer estritamente do Tier %d para %d." % [i - 1, i])
 			ok = false
 		if int(tiers[i]["drum_floors"]) <= int(tiers[i - 1]["drum_floors"]):
@@ -380,9 +380,9 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 
 	# Valida folga do pódio central e do tambor em todos os tiers com tambor (1, 2 e 3)
 	for mode: String in ["tier_1", "tier_2", "tier_3"]:
-		var ti: Dictionary = TaygetaArchitecture.compute_growth_tier(18, 200, mode)
+		var ti: Dictionary = TaygetaArchitecture.compute_growth_tier(23, 200, mode)
 		var drum_r: float = float(ti["drum_radius"])
-		var slots_m: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(18, ti, 42)
+		var slots_m: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, ti, 42)
 		for i: int in range(slots_m.size()):
 			var pos: Vector3 = slots_m[i]["position"] as Vector3
 			var flat_r: float = Vector2(pos.x, pos.z).length()
@@ -396,12 +396,12 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				printerr("  [%s] Slot %d violou margem interna drum_radius-1.15 (r=%.3f vs max=%.2f)." % [mode, i, flat_r, drum_r - 1.15])
 				ok = false
 
-	var t2: Dictionary = TaygetaArchitecture.compute_growth_tier(18, 200, "tier_2")
-	var slots_a: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(18, t2, 42)
-	var slots_b: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(18, t2, 42)
+	var t2: Dictionary = TaygetaArchitecture.compute_growth_tier(23, 200, "tier_2")
+	var slots_a: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t2, 42)
+	var slots_b: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t2, 42)
 
-	if slots_a.size() != 18:
-		printerr("  Esperados 18 slots, obtido %d." % slots_a.size())
+	if slots_a.size() != 23:
+		printerr("  Esperados 23 slots, obtido %d." % slots_a.size())
 		return false
 
 	var r0_count: int = 0
@@ -428,8 +428,8 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				ok = false
 		elif ring == 1 and elev == 0:
 			r1_floor_count += 1
-			if not bool(s["summonable"]):
-				printerr("  Slot %d do Anel 1 deveria ser summonable." % i)
+			if bool(s["summonable"]):
+				printerr("  Slot %d da Ala Leste caminhável não deveria ser summonable." % i)
 				ok = false
 		elif elev >= 1:
 			upper_count += 1
@@ -437,8 +437,8 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				printerr("  Slot elevado %d deveria ter target_y > 3.0 e summonable=true." % i)
 				ok = false
 
-	if r0_count != 7 or r1_floor_count != 8 or upper_count != 3:
-		printerr("  Distribuição incorreta para 18 estantes (r0=%d r1=%d upper=%d)." % [r0_count, r1_floor_count, upper_count])
+	if r0_count != 16 or r1_floor_count != 4 or upper_count != 3:
+		printerr("  Distribuição incorreta para 23 estantes (r0=%d r1=%d upper=%d)." % [r0_count, r1_floor_count, upper_count])
 		ok = false
 
 	# Zero sobreposição entre estantes no mesmo nível
@@ -454,22 +454,22 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				printerr("  Sobreposição/proximidade excessiva entre slots %d e %d (dist=%.3f)." % [i, j, dist])
 				ok = false
 
-	# Plano de convocação: slot 16 (elevado) -> Anel 0
+	# Plano de convocação: slot 21 (elevado) -> Anel 0 (0..15)
 	var plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
 		slots_a,
-		16,
+		21,
 		Vector3(0.0, 1.48, 1.42),
 		Vector3(0.0, 0.0, -1.0)
 	)
 	if not bool(plan.get("valid", false)):
-		printerr("  compute_summon_swap_plan deveria ser válido para estante elevada 16.")
+		printerr("  compute_summon_swap_plan deveria ser válido para estante elevada 21.")
 		ok = false
 	else:
 		var front_idx: int = int(plan["front_index"])
 		var target_new: Dictionary = plan["target_new_slot"] as Dictionary
 		var front_new: Dictionary = plan["front_new_slot"] as Dictionary
-		if front_idx < 0 or front_idx >= 7:
-			printerr("  front_index deveria pertencer ao Anel 0 (obtido %d)." % front_idx)
+		if front_idx < 0 or front_idx >= 16:
+			printerr("  front_index deveria pertencer ao Anel 0 (0..15, obtido %d)." % front_idx)
 			ok = false
 		if int(target_new["ring_index"]) != 0 or int(target_new["elevation_tier"]) != 0:
 			printerr("  target_new_slot deveria estar no Anel 0 piso.")
@@ -486,6 +486,15 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 	)
 	if bool(bad_plan.get("valid", false)):
 		printerr("  compute_summon_swap_plan deveria rejeitar slot que já está no Anel 0.")
+		ok = false
+	var wing_plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
+		slots_a,
+		16,
+		Vector3(0.0, 1.48, 1.42),
+		Vector3(0.0, 0.0, -1.0)
+	)
+	if bool(wing_plan.get("valid", false)):
+		printerr("  compute_summon_swap_plan deveria rejeitar slot 16 da Ala Leste caminhável.")
 		ok = false
 
 	return ok
@@ -804,7 +813,8 @@ func test_library_void_scene_taygeta_progression_summon_and_light_budget() -> bo
 		printerr("  Orçamento violado em tier_3: obtido %d luzes dinâmicas." % _count_dynamic_lights(scene))
 		ok = false
 
-	# Sincronização com tecla [Q] (emergir) + concluir cascata para 18 estantes
+	# Sincronização com tecla [Q] (emergir) + concluir cascata para 22 estantes (16 + 4 + 2 elevadas)
+	scene._snapshot = _build_fixture_snapshot(22)
 	scene._unhandled_input(_make_key_event(KEY_Q, true))
 	if not rig.is_emerged():
 		printerr("  Tecla [Q] deveria emergir TaygetaArchitectureRig.")
@@ -815,21 +825,21 @@ func test_library_void_scene_taygeta_progression_summon_and_light_budget() -> bo
 		scene._tick_shelf_cascade(LibraryVoidScene.SHELF_CASCADE_INTERVAL_SEC + 0.05)
 		guard += 1
 
-	if scene._active_shelves.size() != 18:
-		printerr("  Esperadas 18 estantes ativas após cascata, obtido %d." % scene._active_shelves.size())
+	if scene._active_shelves.size() != 22:
+		printerr("  Esperadas 22 estantes ativas após cascata, obtido %d." % scene._active_shelves.size())
 		ok = false
 	else:
-		var elevated_idx: int = 16
+		var elevated_idx: int = 21
 		var elevated_shelf: ShelfBlock = scene._active_shelves[elevated_idx]
 		if not elevated_shelf.is_distant_or_elevated() or elevated_shelf.get_elevation_tier() < 1:
-			printerr("  Estante 16 deveria estar na galeria elevada.")
+			printerr("  Estante 21 deveria estar na galeria elevada.")
 			ok = false
 		var summoned: bool = scene.summon_shelf_to_front(elevated_idx, false)
 		if not summoned:
-			printerr("  summon_shelf_to_front(16, false) deveria retornar true.")
+			printerr("  summon_shelf_to_front(21, false) deveria retornar true.")
 			ok = false
 		elif elevated_shelf.get_ring_index() != 0 or elevated_shelf.get_elevation_tier() != 0 or elevated_shelf.is_distant_or_elevated():
-			printerr("  Estante 16 convocada deveria estar no Anel 0 piso.")
+			printerr("  Estante 21 convocada deveria estar no Anel 0 piso.")
 			ok = false
 
 	# Tecla [Q] recolhe estantes e submerge rig

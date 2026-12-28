@@ -3082,12 +3082,16 @@ static func build_taygeta_bookshelf_drum_mesh(
 	radius: float,
 	floor_height: float,
 	floor_count: int,
-	segments: int = 24
+	segments: int = 24,
+	start_floor: int = 0
 ) -> ArrayMesh:
 	var safe_r: float = maxf(radius, 2.0)
 	var safe_fh: float = maxf(floor_height, 1.5)
 	var safe_floors: int = clampi(floor_count, 1, 20)
+	var safe_start: int = clampi(start_floor, 0, safe_floors)
 	var segs: int = clampi(segments, 8, 48)
+	if safe_start >= safe_floors:
+		return ArrayMesh.new()
 
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3097,7 +3101,7 @@ static func build_taygeta_bookshelf_drum_mesh(
 	var c_top: Color = _gray(0.64)
 	var inv_segs: float = 1.0 / float(segs)
 
-	for f: int in range(safe_floors):
+	for f: int in range(safe_start, safe_floors):
 		var y0: float = float(f) * safe_fh
 		var y1: float = float(f + 1) * safe_fh
 		var v_bot: float = float(safe_floors - f)
@@ -3134,7 +3138,8 @@ static func build_taygeta_stone_shell_mesh(
 	floor_height: float,
 	floor_count: int,
 	segments: int = 24,
-	deck_depth: float = 1.05
+	deck_depth: float = 1.05,
+	open_ground_floor: bool = false
 ) -> ArrayMesh:
 	var safe_r: float = maxf(radius, 2.5)
 	var safe_fh: float = maxf(floor_height, 1.5)
@@ -3168,6 +3173,10 @@ static func build_taygeta_stone_shell_mesh(
 	for lv: int in range(1, safe_floors):
 		var fy: float = float(lv) * safe_fh
 		var fy_bot: float = fy - slab_thick
+		var fy_top: float = fy
+		if open_ground_floor and lv == 1:
+			fy_bot = maxf(fy - slab_thick, 3.55)
+			fy_top = fy_bot + slab_thick
 		for s: int in range(segs):
 			var a0: float = float(s) * inv_segs * TAU
 			var a1: float = 0.0 if (s + 1) == segs else float(s + 1) * inv_segs * TAU
@@ -3178,13 +3187,13 @@ static func build_taygeta_stone_shell_mesh(
 
 			var i_b0: Vector3 = Vector3(sin(a0) * r_inner, fy_bot, -cos(a0) * r_inner)
 			var i_b1: Vector3 = Vector3(sin(a1) * r_inner, fy_bot, -cos(a1) * r_inner)
-			var i_t1: Vector3 = Vector3(sin(a1) * r_inner, fy, -cos(a1) * r_inner)
-			var i_t0: Vector3 = Vector3(sin(a0) * r_inner, fy, -cos(a0) * r_inner)
+			var i_t1: Vector3 = Vector3(sin(a1) * r_inner, fy_top, -cos(a1) * r_inner)
+			var i_t0: Vector3 = Vector3(sin(a0) * r_inner, fy_top, -cos(a0) * r_inner)
 
 			var o_b0: Vector3 = Vector3(sin(a0) * r_outer, fy_bot, -cos(a0) * r_outer)
 			var o_b1: Vector3 = Vector3(sin(a1) * r_outer, fy_bot, -cos(a1) * r_outer)
-			var o_t1: Vector3 = Vector3(sin(a1) * r_outer, fy, -cos(a1) * r_outer)
-			var o_t0: Vector3 = Vector3(sin(a0) * r_outer, fy, -cos(a0) * r_outer)
+			var o_t1: Vector3 = Vector3(sin(a1) * r_outer, fy_top, -cos(a1) * r_outer)
+			var o_t0: Vector3 = Vector3(sin(a0) * r_outer, fy_top, -cos(a0) * r_outer)
 
 			# Faixa frontal vertical
 			_emit_quad(
@@ -3277,6 +3286,8 @@ static func build_taygeta_stone_shell_mesh(
 		# Capitéis sob as lajes nos primeiros andares (legíveis na penumbra)
 		for lv: int in range(1, cap_levels + 1):
 			var cy_top: float = float(lv) * safe_fh - slab_thick
+			if open_ground_floor and lv == 1:
+				cy_top = maxf(cy_top, 3.55)
 			var cy_bot: float = maxf(cy_top - 0.22, 0.36)
 			_emit_taygeta_pilaster_segment(st, rad, tang, n_in, cy_bot, cy_top, safe_r - 0.275, r_back, 0.175, 0.94, 0.68, false, 0.0, u_base)
 

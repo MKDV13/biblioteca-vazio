@@ -2338,7 +2338,11 @@ func _trigger_book_nudge_event() -> void:
 
 func _has_any_fall_candidate() -> bool:
 	for shelf: ShelfBlock in _active_shelves:
-		if is_instance_valid(shelf) and not shelf.is_rising() and not shelf.get_fall_candidate_indices().is_empty():
+		if not is_instance_valid(shelf) or shelf.is_rising() or shelf.get_elevation_tier() != 0:
+			continue
+		if shelf.projection != null and shelf.projection.query_kind == "apocrypha":
+			continue
+		if not shelf.get_fall_candidate_indices().is_empty():
 			return true
 	return false
 
@@ -2346,7 +2350,7 @@ func _has_any_fall_candidate() -> bool:
 func _trigger_book_fall_event() -> void:
 	var pool: Array[Dictionary] = []
 	for shelf: ShelfBlock in _active_shelves:
-		if not is_instance_valid(shelf) or shelf.is_rising():
+		if not is_instance_valid(shelf) or shelf.is_rising() or shelf.get_elevation_tier() != 0:
 			continue
 		if shelf.projection != null and shelf.projection.query_kind == "apocrypha":
 			continue
@@ -2385,7 +2389,7 @@ func _trigger_shelf_watcher_event(zoom_vanish: bool = false, elevated_gallery: b
 
 	_psych_watcher_zoom_vanish = zoom_vanish
 	if elevated_gallery and _is_taygeta_active() and _shelves_root != null:
-		var drum_radius: float = float(_current_architecture_tier_info.get("drum_radius", 10.6))
+		var drum_radius: float = float(_current_architecture_tier_info.get("drum_radius", 13.4))
 		var gallery_radius: float = maxf(drum_radius - TaygetaArchitecture.BALCONY_DECK_DEPTH - 0.35, 4.0)
 		var angle: float = _event_rng.randf_range(-PI, PI)
 		var side_sign_g: float = -1.0 if _event_rng.randi_range(0, 1) == 0 else 1.0
@@ -3040,8 +3044,8 @@ func _build_desk_and_warm_light() -> void:
 	_desk_light.position = Vector3(lamp_x - 0.34, 1.34, lamp_z + 0.34)
 	_desk_light.light_color = WARM_LAMP_COLOR
 	_desk_light.light_energy = WARM_LAMP_BASE_ENERGY
-	_desk_light.omni_range = 10.6
-	_desk_light.omni_attenuation = 1.60
+	_desk_light.omni_range = 15.5
+	_desk_light.omni_attenuation = 1.45
 	_desk_light.shadow_enabled = false
 	_lamp_base_energy = _desk_light.light_energy
 	desk_root.add_child(_desk_light)
@@ -3965,10 +3969,20 @@ func _sync_taygeta_architecture(animated: bool = false) -> void:
 		total_items,
 		arch_mode
 	)
-	_active_arena_radius = maxf(
-		float(_current_architecture_tier_info.get("arena_radius", TaygetaArchitecture.TIER_0_ARENA_RADIUS)),
-		TaygetaArchitecture.TIER_0_ARENA_RADIUS
-	)
+	var open_ground: bool = bool(_current_architecture_tier_info.get("open_ground_floor", false))
+	var drum_r: float = float(_current_architecture_tier_info.get("drum_radius", 0.0))
+	var effective_arena: float = float(_current_architecture_tier_info.get("arena_radius", TaygetaArchitecture.TIER_0_ARENA_RADIUS))
+	if open_ground:
+		var has_perimeter_shelves: bool = total_shelves > TaygetaArchitecture.FLOOR_INNER_AND_WING_CAPACITY
+		if not has_perimeter_shelves:
+			for shelf: ShelfBlock in _active_shelves:
+				if is_instance_valid(shelf) and shelf.get_ring_index() >= 2 and shelf.get_elevation_tier() == 0:
+					has_perimeter_shelves = true
+					break
+		if has_perimeter_shelves:
+			var perim_r: float = maxf(TaygetaArchitecture.PERIMETER_MIN_RADIUS, drum_r - 0.50)
+			effective_arena = maxf(effective_arena, maxf(TaygetaArchitecture.TIER_0_PERIMETER_ARENA_RADIUS, perim_r + 0.50))
+	_active_arena_radius = maxf(effective_arena, 9.5)
 	if _taygeta_rig != null:
 		_taygeta_rig.apply_tier(
 			_current_architecture_tier_info,
@@ -4553,15 +4567,15 @@ func _sync_apocryphal_shelves_if_raised() -> void:
 			var old_shelf: ShelfBlock = _active_shelves[found_idx]
 			if old_shelf.projection.items.size() == apoc_proj.items.size():
 				continue
-			var slot_desc: Dictionary = old_shelf.get_slot_descriptor()
-			var prev_pos: Vector3 = old_shelf.position
-			var prev_rot: Vector3 = old_shelf.rotation
+			var slot_desc: Dictionary = TaygetaArchitecture.compute_apocrypha_wing_slot(apoc_proj.query_value)
+			var slot_xf_existing: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
+			var target_y_existing: float = float(slot_desc.get("target_y", slot_xf_existing.origin.y))
 			var replacement: ShelfBlock = ShelfBlock.new()
 			replacement.set_spine_label_atlas(_spine_label_atlas)
 			replacement.configure(apoc_proj, _material_factory, 0, {})
 			replacement.set_slot_descriptor(slot_desc)
-			replacement.position = prev_pos
-			replacement.rotation = prev_rot
+			replacement.position = Vector3(slot_xf_existing.origin.x, target_y_existing, slot_xf_existing.origin.z)
+			replacement.rotation = Vector3(0.0, float(slot_desc.get("yaw", slot_xf_existing.basis.get_euler().y)), 0.0)
 			_shelves_root.remove_child(old_shelf)
 			old_shelf.free()
 			_shelves_root.add_child(replacement)
@@ -4574,13 +4588,7 @@ func _sync_apocryphal_shelves_if_raised() -> void:
 				_shelf_cascade_projections[q_idx] = apoc_proj
 			continue
 
-		var next_total: int = _active_shelves.size() + 1
-		var slots: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(
-			next_total,
-			_current_architecture_tier_info,
-			LAYOUT_SEED
-		)
-		var slot_desc: Dictionary = slots[slots.size() - 1] if not slots.is_empty() else {}
+		var slot_desc: Dictionary = TaygetaArchitecture.compute_apocrypha_wing_slot(apoc_proj.query_value)
 		var slot_xf: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
 		var target_y: float = float(slot_desc.get("target_y", slot_xf.origin.y))
 		var new_shelf: ShelfBlock = ShelfBlock.new()
@@ -5642,6 +5650,8 @@ func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
 	_sync_pause_menu_state()
 	_rebuild_active_view_after_mutation()
 	_sync_taygeta_architecture(true)
+	if _has_raised_shelves() and get_current_architecture_tier() != prev_tier:
+		_resync_raised_shelf_slots_for_architecture()
 	if (
 		_user_settings != null
 		and _user_settings.architecture_mode == TaygetaArchitecture.MODE_ORGANIC
@@ -5726,6 +5736,8 @@ func _on_settings_panel_changed(settings: UserSettings) -> void:
 		_user_settings_save_debounce_sec = 0.0
 	if _user_settings.architecture_mode != prev_mode:
 		_sync_taygeta_architecture(true)
+		if _has_raised_shelves():
+			_resync_raised_shelf_slots_for_architecture()
 
 
 func _on_command_palette_action_selected(action_id: String) -> void:
@@ -8030,15 +8042,91 @@ func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
 	return true
 
 
+func _compute_slot_descriptors_for_projections(projections: Array[ShelfProjection]) -> Array[Dictionary]:
+	var user_count: int = 0
+	for proj: ShelfProjection in projections:
+		if proj != null and proj.query_kind != "apocrypha":
+			user_count += 1
+	var user_slots: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(
+		user_count,
+		_current_architecture_tier_info,
+		LAYOUT_SEED
+	)
+	var descriptors: Array[Dictionary] = []
+	var user_cursor: int = 0
+	for proj: ShelfProjection in projections:
+		if proj != null and proj.query_kind == "apocrypha":
+			descriptors.append(TaygetaArchitecture.compute_apocrypha_wing_slot(proj.query_value))
+		else:
+			if user_cursor < user_slots.size():
+				descriptors.append(user_slots[user_cursor])
+			else:
+				descriptors.append({})
+			user_cursor += 1
+	return descriptors
+
+
+func _resync_raised_shelf_slots_for_architecture() -> void:
+	var user_count: int = 0
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and (shelf.projection == null or shelf.projection.query_kind != "apocrypha"):
+			user_count += 1
+	for i: int in range(_shelf_cascade_next_index, _shelf_cascade_projections.size()):
+		var q_proj: ShelfProjection = _shelf_cascade_projections[i]
+		if q_proj != null and q_proj.query_kind != "apocrypha":
+			user_count += 1
+
+	var user_slots: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(
+		user_count,
+		_current_architecture_tier_info,
+		LAYOUT_SEED
+	)
+	_clear_hover_highlight(false)
+
+	var user_cursor: int = 0
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		var new_slot: Dictionary
+		if shelf.projection != null and shelf.projection.query_kind == "apocrypha":
+			new_slot = TaygetaArchitecture.compute_apocrypha_wing_slot(shelf.projection.query_value)
+		else:
+			new_slot = user_slots[user_cursor] if user_cursor < user_slots.size() else {}
+			user_cursor += 1
+		if new_slot.is_empty():
+			continue
+		var fallback_xf: Transform3D = new_slot.get("transform", Transform3D.IDENTITY) as Transform3D
+		var target_pos: Vector3 = new_slot.get("position", fallback_xf.origin) as Vector3
+		var target_y: float = float(new_slot.get("target_y", new_slot.get("elevation_y", target_pos.y)))
+		var full_target_pos: Vector3 = Vector3(target_pos.x, target_y, target_pos.z)
+		var target_yaw: float = float(new_slot.get("yaw", fallback_xf.basis.get_euler().y))
+		if shelf.position.is_equal_approx(full_target_pos) and is_equal_approx(shelf.rotation.y, target_yaw) and not shelf.is_rising():
+			shelf.set_slot_descriptor(new_slot)
+		else:
+			shelf.reposition_to_slot(new_slot, false)
+
+	if _book_anim_state.has_active_book() and _carried_shelf != null and is_instance_valid(_carried_shelf) and _carried_shelf.is_distant_or_elevated():
+		_cancel_book_interaction(true)
+
+	for i: int in range(_shelf_cascade_next_index, _shelf_cascade_projections.size()):
+		var q_proj: ShelfProjection = _shelf_cascade_projections[i]
+		var q_slot: Dictionary
+		if q_proj != null and q_proj.query_kind == "apocrypha":
+			q_slot = TaygetaArchitecture.compute_apocrypha_wing_slot(q_proj.query_value)
+		else:
+			q_slot = user_slots[user_cursor] if user_cursor < user_slots.size() else {}
+			user_cursor += 1
+		if i < _shelf_cascade_slot_descriptors.size():
+			_shelf_cascade_slot_descriptors[i] = q_slot
+		if i < _shelf_cascade_slots.size() and q_slot.has("transform"):
+			_shelf_cascade_slots[i] = q_slot["transform"] as Transform3D
+
+
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:
 	_retire_active_shelves(projections.is_empty())
 
 	_shelf_cascade_projections = projections.duplicate()
-	_shelf_cascade_slot_descriptors = TaygetaArchitecture.compute_taygeta_shelf_slots(
-		projections.size(),
-		_current_architecture_tier_info,
-		LAYOUT_SEED
-	)
+	_shelf_cascade_slot_descriptors = _compute_slot_descriptors_for_projections(projections)
 	_shelf_cascade_slots.clear()
 	for slot_desc: Dictionary in _shelf_cascade_slot_descriptors:
 		_shelf_cascade_slots.append(slot_desc["transform"] as Transform3D)

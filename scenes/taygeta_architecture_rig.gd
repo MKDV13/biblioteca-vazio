@@ -145,6 +145,8 @@ var _balustrade_material: ShaderMaterial = null
 
 var _current_tier_info: Dictionary = TaygetaArchitecture.compute_growth_tier(0, 0, TaygetaArchitecture.MODE_TIER_0)
 var _current_tier: int = 0
+var _open_ground_floor: bool = true
+var _drum_start_floor: int = 1
 var _emerged: bool = false
 var _lamp_factor: float = 1.0
 var _active_tween: Tween = null
@@ -195,6 +197,14 @@ func get_current_tier() -> int:
 
 func get_current_tier_info() -> Dictionary:
 	return _current_tier_info.duplicate(true)
+
+
+func is_ground_floor_open() -> bool:
+	return _open_ground_floor
+
+
+func get_drum_start_floor() -> int:
+	return _drum_start_floor
 
 
 func is_emerged() -> bool:
@@ -262,6 +272,8 @@ func apply_tier(
 
 	_current_tier_info = tier_info.duplicate(true)
 	_current_tier = int(_current_tier_info.get("tier", 0))
+	_open_ground_floor = bool(_current_tier_info.get("open_ground_floor", _current_tier == 0))
+	_drum_start_floor = 1 if _open_ground_floor else 0
 
 	var drum_floors: int = int(_current_tier_info.get("drum_floors", 0))
 	var drum_segments: int = int(_current_tier_info.get("drum_segments", TaygetaArchitecture.DRUM_SEGMENTS))
@@ -305,15 +317,26 @@ func apply_tier(
 		if _drum_material != null:
 			_drum_material.set_shader_parameter("wall_texture", wall_tex)
 
-		_bookshelf_drum_mesh.mesh = _get_drum_mesh(drum_radius, floor_height, drum_floors, drum_segments)
-		_bookshelf_drum_mesh.visible = true
+		if drum_floors > _drum_start_floor:
+			_bookshelf_drum_mesh.mesh = _get_drum_mesh(
+				drum_radius,
+				floor_height,
+				drum_floors,
+				drum_segments,
+				_drum_start_floor
+			)
+			_bookshelf_drum_mesh.visible = true
+		else:
+			_bookshelf_drum_mesh.mesh = null
+			_bookshelf_drum_mesh.visible = false
 
 		_stone_shell_mesh.mesh = _get_stone_shell_mesh(
 			drum_radius,
 			floor_height,
 			drum_floors,
 			drum_segments,
-			TaygetaArchitecture.BALCONY_DECK_DEPTH
+			TaygetaArchitecture.BALCONY_DECK_DEPTH,
+			_open_ground_floor
 		)
 		_stone_shell_mesh.visible = true
 
@@ -323,7 +346,10 @@ func apply_tier(
 			var bal_mesh: ArrayMesh = _get_balustrade_mesh(bal_radius, drum_segments)
 			var bal_transforms: Array[Transform3D] = []
 			for lv: int in range(1, drum_floors):
-				bal_transforms.append(Transform3D(Basis.IDENTITY, Vector3(0.0, float(lv) * floor_height, 0.0)))
+				var bal_y: float = float(lv) * floor_height
+				if _open_ground_floor and lv == 1:
+					bal_y = maxf(bal_y - 0.24, 3.55) + 0.24
+				bal_transforms.append(Transform3D(Basis.IDENTITY, Vector3(0.0, bal_y, 0.0)))
 			_populate_white_multimesh(_balustrades_mm, bal_mesh, bal_transforms)
 		else:
 			_clear_multimesh(_balustrades_mm)
@@ -572,15 +598,17 @@ static func _get_drum_mesh(
 	radius: float,
 	floor_height: float,
 	floor_count: int,
-	segments: int
+	segments: int,
+	start_floor: int = 0
 ) -> ArrayMesh:
-	var key: String = "%.2f:%.2f:%d:%d" % [radius, floor_height, floor_count, segments]
+	var key: String = "%.2f:%.2f:%d:%d:%d" % [radius, floor_height, floor_count, segments, start_floor]
 	if not _drum_mesh_cache.has(key):
 		_drum_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_bookshelf_drum_mesh(
 			radius,
 			floor_height,
 			floor_count,
-			segments
+			segments,
+			start_floor
 		)
 	return _drum_mesh_cache[key] as ArrayMesh
 
@@ -590,16 +618,18 @@ static func _get_stone_shell_mesh(
 	floor_height: float,
 	floor_count: int,
 	segments: int,
-	deck_depth: float
+	deck_depth: float,
+	open_ground_floor: bool = false
 ) -> ArrayMesh:
-	var key: String = "%.2f:%.2f:%d:%d:%.2f" % [radius, floor_height, floor_count, segments, deck_depth]
+	var key: String = "%.2f:%.2f:%d:%d:%.2f:%d" % [radius, floor_height, floor_count, segments, deck_depth, 1 if open_ground_floor else 0]
 	if not _stone_shell_mesh_cache.has(key):
 		_stone_shell_mesh_cache[key] = ProceduralMeshBakery.build_taygeta_stone_shell_mesh(
 			radius,
 			floor_height,
 			floor_count,
 			segments,
-			deck_depth
+			deck_depth,
+			open_ground_floor
 		)
 	return _stone_shell_mesh_cache[key] as ArrayMesh
 

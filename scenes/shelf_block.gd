@@ -212,7 +212,7 @@ func get_elevation_tier() -> int:
 
 
 func is_distant_or_elevated() -> bool:
-	return get_ring_index() >= 1 or get_elevation_tier() >= 1
+	return bool(_slot_descriptor.get("summonable", get_elevation_tier() >= 1))
 
 
 func reposition_to_slot(
@@ -1702,6 +1702,8 @@ func _build_header_label() -> void:
 	_header_label.modulate = LABEL_COLOR_NORMAL
 	_header_label.outline_size = 6
 	_header_label.outline_modulate = Color(0.02, 0.02, 0.03, 1.0)
+	_header_label.alpha_cut = Label3D.ALPHA_CUT_OPAQUE_PREPASS
+	_header_label.no_depth_test = false
 	_header_label.visibility_range_end = HEADER_LABEL_VISIBILITY_END
 	_header_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_header_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
