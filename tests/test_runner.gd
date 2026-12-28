@@ -190,6 +190,9 @@ func _initialize() -> void:
 	var lote32g_suite: TestLote32gCircularFloorplanLayout = TestLote32gCircularFloorplanLayout.new()
 	_run_suite("TestLote32gCircularFloorplanLayout", lote32g_suite.get_tests())
 
+	var lote33a_suite: TestLote33aAnalyticalShadows = TestLote33aAnalyticalShadows.new()
+	_run_suite("TestLote33aAnalyticalShadows", lote33a_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed
