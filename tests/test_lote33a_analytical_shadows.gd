@@ -9,6 +9,7 @@ const TMP_APOCRYPHA_PATH: String = "user://tmp_test_lote33a_apocrypha.json"
 func get_tests() -> Array[Dictionary]:
 	return [
 		{"name": "test_analytical_shadow_shaders_no_shadow_maps_and_no_discard", "callable": Callable(self, "test_analytical_shadow_shaders_no_shadow_maps_and_no_discard")},
+		{"name": "test_desk_shadow_config_alignment_and_material_helpers", "callable": Callable(self, "test_desk_shadow_config_alignment_and_material_helpers")},
 		{"name": "test_desk_floor_and_dais_shadow_uniforms_dirty_check", "callable": Callable(self, "test_desk_floor_and_dais_shadow_uniforms_dirty_check")},
 		{"name": "test_shelf_shadows_multimesh_single_draw_call_and_ground_only", "callable": Callable(self, "test_shelf_shadows_multimesh_single_draw_call_and_ground_only")},
 		{"name": "test_lote32d_and_taygeta_contracts_preserved", "callable": Callable(self, "test_lote32d_and_taygeta_contracts_preserved")},
@@ -158,17 +159,96 @@ func _count_named_nodes(node: Node, target_name: String) -> int:
 
 func test_analytical_shadow_shaders_no_shadow_maps_and_no_discard() -> bool:
 	var ok: bool = true
+	var inc_code: String = FileAccess.get_file_as_string(DeskShadowConfig.DESK_AREA_SHADOW_INC_PATH)
+	var floor_code: String = FileAccess.get_file_as_string(DeskShadowConfig.VOID_FLOOR_SHADOW_SHADER_PATH)
+	var dais_code: String = FileAccess.get_file_as_string(DeskShadowConfig.DAIS_SHADOW_MULTIPLY_SHADER_PATH)
+
+	var modular_files: Array[Dictionary] = [
+		{
+			"name": "DESK_AREA_SHADOW_INC",
+			"code": inc_code,
+			"tokens": [
+				"hit_aabb_segment",
+				"ray_hits_desk_volumes",
+				"eval_desk_area_visibility",
+				"eval_desk_contact_ao",
+				"bayer4",
+				"2.39996323",
+				"52.9829189",
+				"0.004",
+				"0.35",
+			],
+		},
+		{
+			"name": "VOID_FLOOR_SHADOW",
+			"code": floor_code,
+			"tokens": [
+				"#include \"res://shaders/shadows/desk_area_shadow.gdshaderinc\"",
+				"uniform sampler2D albedo_texture",
+				"uniform sampler2D roughness_texture",
+				"uniform sampler2D normal_texture",
+				"uniform vec2 uv_scale",
+				"uniform vec3 lamp_world_pos",
+				"uniform float lamp_lit_factor",
+				"uniform float shadow_intensity",
+				"uniform float min_ambient_floor",
+				"uniform float emitter_radius",
+				"uniform float specular_shadow_floor",
+				"uniform float contact_ao_radius",
+				"uniform float contact_ao_strength",
+				"uniform int debug_shadow_mask",
+				"ALBEDO = col;",
+				"void light()",
+			],
+		},
+		{
+			"name": "DAIS_SHADOW_MULTIPLY",
+			"code": dais_code,
+			"tokens": [
+				"blend_mul",
+				"unshaded",
+				"#include \"res://shaders/shadows/desk_area_shadow.gdshaderinc\"",
+				"eval_desk_area_visibility",
+				"eval_desk_contact_ao",
+				"bayer4",
+				"uniform vec3 lamp_world_pos",
+				"uniform float lamp_lit_factor",
+				"uniform float min_ambient_floor",
+				"uniform float emitter_radius",
+			],
+		},
+	]
+	for entry: Dictionary in modular_files:
+		var shader_name: String = str(entry["name"])
+		var code: String = str(entry["code"])
+		if code.is_empty():
+			printerr("  [%s] Arquivo de shader ausente ou vazio." % shader_name)
+			ok = false
+			continue
+		if code.contains("discard"):
+			printerr("  [%s] Shader modular não deve conter 'discard'." % shader_name)
+			ok = false
+		if code.contains("tanh"):
+			printerr("  [%s] Shader modular não deve conter 'tanh' (compatibilidade GLSL ES 3.0)." % shader_name)
+			ok = false
+		for token: String in entry["tokens"]:
+			if not code.contains(token):
+				printerr("  [%s] Token esperado ausente: %s." % [shader_name, token])
+				ok = false
+
+	if floor_code.contains("bounce_fill"):
+		printerr("  [VOID_FLOOR_SHADOW] Não deve conter 'bounce_fill' artificial.")
+		ok = false
+
+	var factory_src: String = FileAccess.get_file_as_string("res://core/render/procedural_material_factory.gd")
+	if factory_src.contains("FLOOR_ANALYTICAL_SHADOW_SHADER_CODE") or factory_src.contains("DESK_SHADOW_MULTIPLY_SHADER_CODE"):
+		printerr("  ProceduralMaterialFactory ainda contém constantes inline legadas de sombra do chão/pódio.")
+		ok = false
+	if not factory_src.contains("const FAUX_BOUNCE_SHADER_CODE") or not factory_src.contains("const SHELF_PROJECTED_SHADOW_SHADER_CODE"):
+		printerr("  Constantes intactas FAUX_BOUNCE_SHADER_CODE ou SHELF_PROJECTED_SHADOW_SHADER_CODE ausentes.")
+		ok = false
+
 	var shader_contracts: Array[Dictionary] = [
-		{
-			"name": "FLOOR_ANALYTICAL_SHADOW",
-			"code": ProceduralMaterialFactory.FLOOR_ANALYTICAL_SHADOW_SHADER_CODE,
-			"uniforms": ["lamp_world_pos", "lamp_lit_factor"],
-		},
-		{
-			"name": "DESK_SHADOW_MULTIPLY",
-			"code": ProceduralMaterialFactory.DESK_SHADOW_MULTIPLY_SHADER_CODE,
-			"uniforms": ["lamp_world_pos", "lamp_lit_factor"],
-		},
 		{
 			"name": "SHELF_PROJECTED_SHADOW",
 			"code": ProceduralMaterialFactory.SHELF_PROJECTED_SHADOW_SHADER_CODE,
@@ -210,7 +290,10 @@ func test_analytical_shadow_shaders_no_shadow_maps_and_no_discard() -> bool:
 		var next_pass_before: Material = floor_wood.next_pass
 		var floor_shadow: ShaderMaterial = factory.get_floor_analytical_shadow_material(floor_wood)
 		if floor_shadow == null or floor_shadow.shader == null:
-			printerr("  Falha ao criar o material analítico do piso.")
+			printerr("  Falha ao criar o material modular do piso.")
+			ok = false
+		elif floor_shadow.shader.resource_path != DeskShadowConfig.VOID_FLOOR_SHADOW_SHADER_PATH:
+			printerr("  Shader do piso deveria carregar de %s; obtido '%s'." % [DeskShadowConfig.VOID_FLOOR_SHADOW_SHADER_PATH, floor_shadow.shader.resource_path])
 			ok = false
 		if (
 			floor_wood.albedo_texture != albedo_before
@@ -227,6 +310,9 @@ func test_analytical_shadow_shaders_no_shadow_maps_and_no_discard() -> bool:
 	if desk_pass == null or desk_pass.shader == null or shelf_shadow == null or shelf_shadow.shader == null:
 		printerr("  Falha ao criar os materiais analíticos da mesa/estantes.")
 		ok = false
+	elif desk_pass.shader.resource_path != DeskShadowConfig.DAIS_SHADOW_MULTIPLY_SHADER_PATH:
+		printerr("  Shader multiplicativo do pódio deveria carregar de %s; obtido '%s'." % [DeskShadowConfig.DAIS_SHADOW_MULTIPLY_SHADER_PATH, desk_pass.shader.resource_path])
+		ok = false
 
 	var scene: LibraryVoidScene = _boot_scene_headless()
 	var warm_light: OmniLight3D = scene.find_child("WarmDeskLight", true, false) as OmniLight3D
@@ -235,6 +321,98 @@ func test_analytical_shadow_shaders_no_shadow_maps_and_no_discard() -> bool:
 		ok = false
 	_dispose_scene_headless(scene)
 	factory.clear_cache()
+	return ok
+
+
+func test_desk_shadow_config_alignment_and_material_helpers() -> bool:
+	var ok: bool = true
+	var config_src: String = FileAccess.get_file_as_string("res://core/render/desk_shadow_config.gd")
+	if config_src.is_empty():
+		printerr("  core/render/desk_shadow_config.gd ausente ou vazio.")
+		return false
+	for forbidden: String in ["Node", "SceneTree"]:
+		if config_src.contains(forbidden):
+			printerr("  DeskShadowConfig (core/) não deve referenciar '%s'." % forbidden)
+			ok = false
+
+	var desk_mesh: ArrayMesh = ProceduralMeshBakery.build_desk_wood_mesh(
+		Vector3(2.2, 0.08, 1.05),
+		0.74,
+		0.08,
+		0.085,
+		6,
+		501
+	)
+	var mesh_aabb: AABB = desk_mesh.get_aabb()
+	var mesh_min: Vector3 = mesh_aabb.position
+	var mesh_max: Vector3 = mesh_aabb.position + mesh_aabb.size
+	if (
+		absf(DeskShadowConfig.DESK_TOP_MIN.x - mesh_min.x) > 0.001
+		or absf(DeskShadowConfig.DESK_TOP_MAX.x - mesh_max.x) > 0.001
+		or absf(DeskShadowConfig.DESK_TOP_MIN.z - mesh_min.z) > 0.001
+		or absf(DeskShadowConfig.DESK_TOP_MAX.z - mesh_max.z) > 0.001
+		or absf(DeskShadowConfig.DESK_TOP_MAX.y - mesh_max.y) > 0.001
+		or absf(DeskShadowConfig.LEG_MIN_Y - mesh_min.y) > 0.001
+		or not is_equal_approx(DeskShadowConfig.DESK_TOP_MIN.y, 0.74)
+		or not is_equal_approx(DeskShadowConfig.LEG_MAX_Y, 0.74)
+		or not is_equal_approx(DeskShadowConfig.LEG_HALF_SIZE, 0.04)
+		or DeskShadowConfig.LEG_POSITIONS_XZ.size() != 4
+	):
+		printerr("  Dimensões de DeskShadowConfig desalinhadas do AABB real da mesa (%s .. %s)." % [str(mesh_min), str(mesh_max)])
+		ok = false
+
+	if (
+		not is_equal_approx(DeskShadowConfig.EMITTER_RADIUS, 0.145)
+		or not is_equal_approx(DeskShadowConfig.LAMP_SHADOW_Y_BIAS, 0.0)
+		or not is_equal_approx(DeskShadowConfig.FLOOR_DIFFUSE_SHADOW_FLOOR, 0.16)
+		or not is_equal_approx(DeskShadowConfig.FLOOR_SPECULAR_SHADOW_FLOOR, 0.05)
+		or not is_equal_approx(DeskShadowConfig.DAIS_SHADOW_FLOOR, 0.28)
+		or not is_equal_approx(DeskShadowConfig.CONTACT_AO_RADIUS, 0.17)
+		or not is_equal_approx(DeskShadowConfig.CONTACT_AO_STRENGTH, 0.55)
+	):
+		printerr("  Parâmetros calibrados de DeskShadowConfig divergem da especificação.")
+		ok = false
+
+	# Null-safety dos helpers
+	DeskShadowConfig.apply_to_floor_material(null)
+	DeskShadowConfig.apply_to_dais_material(null)
+
+	var floor_mat: ShaderMaterial = ShaderMaterial.new()
+	floor_mat.shader = ResourceLoader.load(DeskShadowConfig.VOID_FLOOR_SHADOW_SHADER_PATH) as Shader
+	DeskShadowConfig.apply_to_floor_material(floor_mat)
+	if (
+		(floor_mat.get_shader_parameter("desk_top_min") as Vector3).distance_to(DeskShadowConfig.DESK_TOP_MIN) > 0.0001
+		or (floor_mat.get_shader_parameter("desk_top_max") as Vector3).distance_to(DeskShadowConfig.DESK_TOP_MAX) > 0.0001
+		or (floor_mat.get_shader_parameter("desk_leg_0_xz") as Vector2).distance_to(DeskShadowConfig.LEG_POSITIONS_XZ[0]) > 0.0001
+		or (floor_mat.get_shader_parameter("desk_leg_3_xz") as Vector2).distance_to(DeskShadowConfig.LEG_POSITIONS_XZ[3]) > 0.0001
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("emitter_radius")), 0.145)
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("lamp_shadow_y_bias")), 0.0)
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("min_ambient_floor")), 0.16)
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("specular_shadow_floor")), 0.05)
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("contact_ao_radius")), 0.17)
+		or not is_equal_approx(float(floor_mat.get_shader_parameter("contact_ao_strength")), 0.55)
+		or int(floor_mat.get_shader_parameter("debug_shadow_mask")) != 0
+	):
+		printerr("  DeskShadowConfig.apply_to_floor_material() não aplicou todos os uniforms esperados.")
+		ok = false
+
+	var dais_mat: ShaderMaterial = ShaderMaterial.new()
+	dais_mat.shader = ResourceLoader.load(DeskShadowConfig.DAIS_SHADOW_MULTIPLY_SHADER_PATH) as Shader
+	DeskShadowConfig.apply_to_dais_material(dais_mat)
+	if (
+		(dais_mat.get_shader_parameter("desk_top_min") as Vector3).distance_to(DeskShadowConfig.DESK_TOP_MIN) > 0.0001
+		or (dais_mat.get_shader_parameter("desk_top_max") as Vector3).distance_to(DeskShadowConfig.DESK_TOP_MAX) > 0.0001
+		or (dais_mat.get_shader_parameter("desk_leg_1_xz") as Vector2).distance_to(DeskShadowConfig.LEG_POSITIONS_XZ[1]) > 0.0001
+		or (dais_mat.get_shader_parameter("desk_leg_2_xz") as Vector2).distance_to(DeskShadowConfig.LEG_POSITIONS_XZ[2]) > 0.0001
+		or not is_equal_approx(float(dais_mat.get_shader_parameter("emitter_radius")), 0.145)
+		or not is_equal_approx(float(dais_mat.get_shader_parameter("lamp_shadow_y_bias")), 0.0)
+		or not is_equal_approx(float(dais_mat.get_shader_parameter("min_ambient_floor")), 0.28)
+		or not is_equal_approx(float(dais_mat.get_shader_parameter("contact_ao_radius")), 0.17)
+		or not is_equal_approx(float(dais_mat.get_shader_parameter("contact_ao_strength")), 0.55)
+	):
+		printerr("  DeskShadowConfig.apply_to_dais_material() não aplicou todos os uniforms esperados.")
+		ok = false
+
 	return ok
 
 
@@ -259,6 +437,15 @@ func test_desk_floor_and_dais_shadow_uniforms_dirty_check() -> bool:
 		ok = false
 
 	var lamp_pos: Vector3 = scene._compute_lamp_world_pos()
+	if (
+		not is_equal_approx(float(floor_shadow.get_shader_parameter("min_ambient_floor")), DeskShadowConfig.FLOOR_DIFFUSE_SHADOW_FLOOR)
+		or not is_equal_approx(float(floor_shadow.get_shader_parameter("specular_shadow_floor")), DeskShadowConfig.FLOOR_SPECULAR_SHADOW_FLOOR)
+		or not is_equal_approx(float(floor_shadow.get_shader_parameter("emitter_radius")), DeskShadowConfig.EMITTER_RADIUS)
+		or not is_equal_approx(float(dais_shadow.get_shader_parameter("min_ambient_floor")), DeskShadowConfig.DAIS_SHADOW_FLOOR)
+		or not is_equal_approx(float(dais_shadow.get_shader_parameter("emitter_radius")), DeskShadowConfig.EMITTER_RADIUS)
+	):
+		printerr("  Parâmetros calibrados aplicados na cena divergem de DeskShadowConfig.")
+		ok = false
 	if dais.get_lamp_world_pos().distance_to(lamp_pos) > 0.001:
 		printerr("  TaygetaArchitectureRig não recebeu lamp_world_pos do abajur.")
 		ok = false
@@ -444,7 +631,11 @@ func test_hd4000_budget_and_clean_teardown() -> bool:
 	_cleanup_tmp_files()
 	var ok: bool = true
 	for path: String in [
+		"res://core/render/desk_shadow_config.gd",
 		"res://core/render/procedural_material_factory.gd",
+		"res://shaders/shadows/desk_area_shadow.gdshaderinc",
+		"res://shaders/shadows/void_floor_shadow.gdshader",
+		"res://shaders/shadows/dais_shadow_multiply.gdshader",
 		"res://scenes/taygeta_architecture_rig.gd",
 		"res://scenes/library_void_scene.gd",
 	]:
