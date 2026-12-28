@@ -116,6 +116,7 @@ var _has_rest_mount_transform: bool = false
 var _postit_projection: Dictionary = {}
 var _postit_roots: Array[Node3D] = []
 var _postit_tab_pick_entries: Array[Dictionary] = []
+var _dissonance_footnote_override: String = ""
 
 
 func _ready() -> void:
@@ -479,6 +480,18 @@ func clear_live_pages() -> void:
 	_apply_live_page_materials_to_meshes()
 	if _turning_leaf_material != null:
 		_turning_leaf_material.set_shader_parameter("has_page_texture", false)
+
+
+func set_dissonance_footnote_override(text: String) -> void:
+	_dissonance_footnote_override = text.strip_edges()
+
+
+func get_dissonance_footnote_override() -> String:
+	return _dissonance_footnote_override
+
+
+func clear_dissonance_footnote_override() -> void:
+	_dissonance_footnote_override = ""
 
 
 func _apply_live_page_materials_to_meshes() -> void:
@@ -1232,6 +1245,7 @@ func cancel_all_tweens() -> void:
 func cancel_and_hide() -> void:
 	cancel_all_tweens()
 	reset_reading_mount_transform()
+	clear_dissonance_footnote_override()
 	clear_live_pages()
 	_has_reading_progress = false
 	_reading_progress = 0.5
@@ -1374,6 +1388,7 @@ func _on_close_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
 	reset_reading_mount_transform()
 	set_book_visible(false)
+	clear_dissonance_footnote_override()
 	clear_live_pages()
 	if on_finished.is_valid():
 		on_finished.call()

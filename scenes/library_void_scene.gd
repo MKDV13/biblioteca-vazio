@@ -512,6 +512,17 @@ var _lamp_off_elapsed_sec: float = 0.0
 var _last_psych_event_id: String = ""
 var _psych_context_cache: Dictionary = {}
 
+var _dread_off_camera_accum_sec: float = 0.0
+var _dread_mutated_shelf: ShelfBlock = null
+var _dread_mutated_shelf_canonical_xf: Transform3D = Transform3D.IDENTITY
+var _dread_mutated_shelf_has_canonical: bool = false
+var _dread_shelf_candidate_ref: ShelfBlock = null
+var _dread_base_window_title: String = ""
+var _dread_base_window_title_captured: bool = false
+var _dread_window_title_dirty: bool = false
+var _dread_last_window_title_anomaly: Dictionary = {}
+var _active_page_dissonance_footnote: String = ""
+
 var _psych_lamp_override_factor: float = 1.0
 var _psych_lamp_mode: String = ""
 var _psych_lamp_elapsed: float = 0.0
@@ -762,6 +773,7 @@ func _ready() -> void:
 	_apply_user_settings()
 	_restore_desk_tactile_state()
 	_load_initial_catalog()
+	_capture_base_window_title_once()
 	_material_factory.start_prewarm_library_assets(
 		MATERIAL_TEX_SIZE,
 		MATERIAL_TEX_SIZE,
@@ -772,6 +784,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_restore_base_window_title()
+	if _scheduler != null:
+		_scheduler.get_dread_state().end_window_title_anomaly()
+		_scheduler.get_dread_state().clear_all_mutations()
+	_dread_mutated_shelf = null
+	_dread_mutated_shelf_has_canonical = false
+	_dread_shelf_candidate_ref = null
+	_active_page_dissonance_footnote = ""
 	_clear_active_apocrypha_drop()
 	_clear_active_watcher()
 	_reset_psychological_transients()
@@ -1013,6 +1033,10 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
 		_window_focused = true
 		_sync_mouse_capture()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_restore_base_window_title()
+		if _scheduler != null:
+			_scheduler.get_dread_state().end_window_title_anomaly()
 	elif what == NOTIFICATION_PREDELETE:
 		if _async_import_worker != null:
 			_async_import_worker.wait_and_cleanup()
@@ -2066,6 +2090,13 @@ func _execute_psychological_event(event_def: Dictionary) -> void:
 			var phrase: String = Localization.t(whisper_key)
 			if phrase == whisper_key:
 				phrase = str(pool[idx])
+			if ev_id == "cog_false_save_timestamp" and _scheduler.is_dread_enabled():
+				var clock_phrase: String = ArchivalDreadState.resolve_false_save_timestamp_text(
+					_scheduler.get_dread_stage(),
+					Time.get_time_dict_from_system()
+				)
+				if not clock_phrase.is_empty():
+					phrase = clock_phrase
 			_hud.trigger_subliminal_whisper(phrase, duration_sec)
 
 	var sfx_cue: String = str(params.get("sfx_cue", "")).strip_edges().to_lower()
@@ -2406,6 +2437,320 @@ func _update_temporal_events(delta: float) -> void:
 		_execute_psychological_event(event_def)
 		if _can_auto_spawn_apocrypha_for_event(event_def, modal_open) and _event_rng.randf() < 0.25:
 			spawn_apocryphal_book()
+	_step_archival_dread(pacing_delta, modal_open)
+
+
+func get_archival_dread_state() -> ArchivalDreadState:
+	return _scheduler.get_dread_state()
+
+
+func get_archival_dread_debug_snapshot() -> Dictionary:
+	var snap: Dictionary = _scheduler.get_dread_debug_snapshot()
+	snap["mutated_shelf_name"] = (
+		_dread_mutated_shelf.name
+		if (_dread_mutated_shelf != null and is_instance_valid(_dread_mutated_shelf))
+		else ""
+	)
+	snap["window_title_dirty"] = _dread_window_title_dirty
+	snap["active_page_dissonance_footnote"] = _active_page_dissonance_footnote
+	snap["last_window_title_anomaly"] = _dread_last_window_title_anomaly.duplicate(true)
+	return snap
+
+
+func get_active_page_dissonance_footnote() -> String:
+	return _active_page_dissonance_footnote
+
+
+func get_last_window_title_anomaly() -> Dictionary:
+	return _dread_last_window_title_anomaly.duplicate(true)
+
+
+func get_mutated_shelf() -> ShelfBlock:
+	if _dread_mutated_shelf != null and is_instance_valid(_dread_mutated_shelf):
+		return _dread_mutated_shelf
+	return null
+
+
+func _can_touch_window_title() -> bool:
+	if OS.has_feature("headless"):
+		return false
+	if DisplayServer.get_name().to_lower() == "headless":
+		return false
+	return is_inside_tree()
+
+
+func _capture_base_window_title_once() -> void:
+	if _dread_base_window_title_captured:
+		return
+	_dread_base_window_title_captured = true
+	if _can_touch_window_title():
+		var win: Window = get_window()
+		if win != null:
+			_dread_base_window_title = win.title.strip_edges()
+	if _dread_base_window_title.is_empty():
+		_dread_base_window_title = str(ProjectSettings.get_setting("application/config/name", "Biblioteca")).strip_edges()
+	if _dread_base_window_title.is_empty():
+		_dread_base_window_title = "Biblioteca"
+
+
+func _restore_base_window_title() -> void:
+	if _dread_window_title_dirty and _can_touch_window_title() and not _dread_base_window_title.is_empty():
+		DisplayServer.window_set_title(_dread_base_window_title)
+	_dread_window_title_dirty = false
+
+
+func _revert_all_archival_dread_effects() -> void:
+	_restore_base_window_title()
+	_dread_last_window_title_anomaly = {}
+	_dread_off_camera_accum_sec = 0.0
+	_dread_shelf_candidate_ref = null
+	_active_page_dissonance_footnote = ""
+	if _desk_book_rig != null:
+		_desk_book_rig.clear_dissonance_footnote_override()
+	_clear_shelf_misalignment_mutation(true)
+	var had_stack_mut: bool = _scheduler.get_dread_state().has_active_mutation(
+		ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN
+	)
+	_scheduler.get_dread_state().end_window_title_anomaly()
+	_scheduler.get_dread_state().clear_all_mutations()
+	if had_stack_mut:
+		_refresh_recent_books_stack()
+
+
+func _is_world_point_safely_off_camera(target_pos: Vector3) -> bool:
+	if _camera == null or not is_instance_valid(_camera):
+		return false
+	var cam_pos: Vector3 = _get_safe_camera_world_pos()
+	var cam_fwd: Vector3 = -_get_safe_camera_world_basis().z
+	if not ArchivalDreadState.is_target_safely_off_camera(cam_pos, cam_fwd, target_pos):
+		return false
+	if _camera.is_inside_tree() and _camera.is_position_in_frustum(target_pos):
+		return false
+	return true
+
+
+func _clear_desk_stack_zero_align_mutation(rebuild_stack: bool = true) -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN)
+	if dread.clear_mutation(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN) and rebuild_stack:
+		_refresh_recent_books_stack()
+
+
+func _clear_shelf_misalignment_mutation(restore_transform: bool = true) -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+	_dread_shelf_candidate_ref = null
+	var mutated_ref: ShelfBlock = _dread_mutated_shelf
+	var had_canonical: bool = _dread_mutated_shelf_has_canonical
+	var canonical_xf: Transform3D = _dread_mutated_shelf_canonical_xf
+	_dread_mutated_shelf = null
+	_dread_mutated_shelf_canonical_xf = Transform3D.IDENTITY
+	_dread_mutated_shelf_has_canonical = false
+	var cleared: bool = dread.clear_mutation(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+	if restore_transform and had_canonical and mutated_ref != null and is_instance_valid(mutated_ref):
+		mutated_ref.transform = canonical_xf
+		_rebuild_shelf_shadows_multimesh()
+	elif cleared and restore_transform:
+		_rebuild_shelf_shadows_multimesh()
+
+
+func _get_recent_stack_world_center() -> Vector3:
+	if _recent_books_craft_root != null and is_instance_valid(_recent_books_craft_root):
+		return _get_safe_node_world_pos(_recent_books_craft_root) + Vector3(0.0, 0.05, 0.0)
+	return Vector3(RECENT_BOOK_POS_XZ.x, DESK_SURFACE_Y + 0.05, RECENT_BOOK_POS_XZ.y)
+
+
+func _is_shelf_transition_active() -> bool:
+	if not _shelf_cascade_projections.is_empty():
+		return true
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and shelf.is_rising():
+			return true
+	return false
+
+
+func _shelf_has_back_to_back_twin(target_shelf: ShelfBlock) -> bool:
+	if target_shelf == null or not is_instance_valid(target_shelf):
+		return false
+	var target_desc: Dictionary = target_shelf.get_slot_descriptor()
+	var target_corner: String = str(target_desc.get("apocrypha_corner", "")).strip_edges()
+	if target_corner.is_empty():
+		return false
+	for other: ShelfBlock in _active_shelves:
+		if other == target_shelf or not is_instance_valid(other):
+			continue
+		var other_desc: Dictionary = other.get_slot_descriptor()
+		if str(other_desc.get("apocrypha_corner", "")).strip_edges() == target_corner:
+			return true
+	return false
+
+
+func _try_apply_desk_stack_zero_align_mutation(step_dt: float) -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	if dread.has_active_mutation(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN):
+		return
+	var eligible_state: bool = (
+		dread.can_activate_mutation(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN)
+		and not _book_anim_state.is_animating()
+		and not _hovered_recent_book
+		and not _recent_books_craft_entries.is_empty()
+	)
+	if not eligible_state:
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN)
+		return
+	var stack_center: Vector3 = _get_recent_stack_world_center()
+	var off_cam: bool = _is_world_point_safely_off_camera(stack_center)
+	dread.update_off_camera_dwell(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN, off_cam, step_dt)
+	if dread.is_off_camera_dwell_ready(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN):
+		if dread.activate_mutation(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN):
+			dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN)
+			_refresh_recent_books_stack()
+
+
+func _try_apply_shelf_misalignment_mutation(step_dt: float) -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	if dread.has_active_mutation(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT):
+		return
+	if not dread.can_activate_mutation(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT):
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+		_dread_shelf_candidate_ref = null
+		return
+	if not _has_raised_shelves() or _is_shelf_transition_active():
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+		_dread_shelf_candidate_ref = null
+		return
+
+	var chosen_shelf: ShelfBlock = null
+	var chosen_index: int = -1
+	var fallback_apoc_shelf: ShelfBlock = null
+	var fallback_apoc_index: int = -1
+	for i: int in range(_active_shelves.size()):
+		var shelf: ShelfBlock = _active_shelves[i]
+		if not is_instance_valid(shelf) or shelf.is_rising():
+			continue
+		if shelf.get_elevation_tier() != 0 or shelf.is_distant_or_elevated():
+			continue
+		if shelf == _hovered_shelf or shelf == _hovered_book_shelf or shelf == _carried_shelf:
+			continue
+		var center_pos: Vector3 = _get_safe_node_world_pos(shelf) + Vector3(0.0, shelf.get_shelf_height() * 0.5, 0.0)
+		if not _is_world_point_safely_off_camera(center_pos):
+			continue
+		var is_apoc: bool = shelf.projection != null and shelf.projection.query_kind == "apocrypha"
+		if not is_apoc:
+			chosen_shelf = shelf
+			chosen_index = i
+			break
+		elif fallback_apoc_shelf == null:
+			fallback_apoc_shelf = shelf
+			fallback_apoc_index = i
+
+	if chosen_shelf == null:
+		chosen_shelf = fallback_apoc_shelf
+		chosen_index = fallback_apoc_index
+
+	if chosen_shelf == null:
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+		_dread_shelf_candidate_ref = null
+		return
+
+	if _dread_shelf_candidate_ref != chosen_shelf:
+		_dread_shelf_candidate_ref = chosen_shelf
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+
+	dread.update_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT, true, step_dt)
+	if not dread.is_off_camera_dwell_ready(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT):
+		return
+
+	var slot_desc: Dictionary = chosen_shelf.get_slot_descriptor()
+	var canonical_xf: Transform3D = chosen_shelf.transform
+	if not slot_desc.is_empty():
+		var fallback_xf: Transform3D = slot_desc.get("transform", chosen_shelf.transform) as Transform3D
+		var c_pos: Vector3 = slot_desc.get("position", fallback_xf.origin) as Vector3
+		var c_y: float = float(slot_desc.get("target_y", slot_desc.get("elevation_y", c_pos.y)))
+		var c_yaw: float = float(slot_desc.get("yaw", fallback_xf.basis.get_euler().y))
+		canonical_xf = Transform3D(Basis(Vector3.UP, c_yaw), Vector3(c_pos.x, c_y, c_pos.z))
+
+	var has_twin: bool = _shelf_has_back_to_back_twin(chosen_shelf)
+	var yaw_sign: float = -1.0 if (chosen_index % 2 == 1) else 1.0
+	var yaw_mag: float = lerpf(
+		ArchivalDreadState.SHELF_MISALIGNMENT_MIN_DEG,
+		ArchivalDreadState.SHELF_MISALIGNMENT_MAX_DEG,
+		float(posmod(chosen_index, 4)) / 3.0
+	)
+	var mutated_xf: Transform3D = ArchivalDreadState.compute_shelf_misalignment_transform(
+		canonical_xf,
+		yaw_mag * yaw_sign,
+		has_twin,
+		ShelfBlock.SHELF_WIDTH
+	)
+	if dread.activate_mutation(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT, {"shelf_index": chosen_index}):
+		_dread_mutated_shelf = chosen_shelf
+		_dread_mutated_shelf_canonical_xf = canonical_xf
+		_dread_mutated_shelf_has_canonical = true
+		_dread_shelf_candidate_ref = null
+		dread.reset_off_camera_dwell(ArchivalDreadState.MUTATION_SHELF_RING_MISALIGNMENT)
+		chosen_shelf.transform = mutated_xf
+		_rebuild_shelf_shadows_multimesh()
+
+
+func _try_trigger_window_title_anomaly() -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	if not dread.can_trigger_window_title_anomaly():
+		return
+	if not _dread_base_window_title_captured:
+		_capture_base_window_title_once()
+	var hold_sec: float = _event_rng.randf_range(
+		ArchivalDreadState.WINDOW_TITLE_HOLD_MIN_SEC,
+		ArchivalDreadState.WINDOW_TITLE_HOLD_MAX_SEC
+	)
+	var variant_idx: int = dread.begin_window_title_anomaly(hold_sec)
+	var catalog_count: int = _snapshot.sources.size() if _snapshot != null else 0
+	var anomaly: Dictionary = ArchivalDreadState.build_window_title_anomaly(
+		_dread_base_window_title,
+		catalog_count,
+		dread.get_stage(),
+		Time.get_time_dict_from_system(),
+		variant_idx
+	)
+	_dread_last_window_title_anomaly = anomaly.duplicate(true)
+	if bool(anomaly.get("active", false)) and _can_touch_window_title():
+		DisplayServer.window_set_title(str(anomaly.get("title", _dread_base_window_title)))
+		_dread_window_title_dirty = true
+
+
+func _step_archival_dread(pacing_delta: float, modal_open: bool) -> void:
+	var dread: ArchivalDreadState = _scheduler.get_dread_state()
+	if not _scheduler.is_dread_enabled():
+		if (
+			dread.get_active_mutation_count() > 0
+			or dread.is_window_title_anomaly_active()
+			or _dread_window_title_dirty
+			or not _active_page_dissonance_footnote.is_empty()
+		):
+			_revert_all_archival_dread_effects()
+		return
+
+	_scheduler.step_dread(pacing_delta, modal_open)
+	if dread.is_window_title_anomaly_expired():
+		_restore_base_window_title()
+		dread.end_window_title_anomaly()
+
+	if modal_open or _in_menger_noclip:
+		_dread_off_camera_accum_sec = 0.0
+		dread.reset_off_camera_dwell()
+		_dread_shelf_candidate_ref = null
+		return
+
+	_try_trigger_window_title_anomaly()
+
+	_dread_off_camera_accum_sec += maxf(pacing_delta, 0.0)
+	if _dread_off_camera_accum_sec < ArchivalDreadState.OFF_CAMERA_CHECK_INTERVAL_SEC:
+		return
+	var step_dt: float = _dread_off_camera_accum_sec
+	_dread_off_camera_accum_sec = 0.0
+
+	_try_apply_desk_stack_zero_align_mutation(step_dt)
+	_try_apply_shelf_misalignment_mutation(step_dt)
 
 
 func _has_live_shelves() -> bool:
@@ -3340,7 +3685,8 @@ func _rebuild_shelf_shadows_multimesh() -> void:
 		var slot_desc: Dictionary = shelf.get_slot_descriptor()
 		var pos: Vector3 = shelf.position
 		var yaw: float = shelf.rotation.y
-		if not slot_desc.is_empty():
+		var use_live_transform: bool = (shelf == _dread_mutated_shelf and _dread_mutated_shelf_has_canonical)
+		if not use_live_transform and not slot_desc.is_empty():
 			var fallback_xf: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
 			pos = slot_desc.get("position", fallback_xf.origin) as Vector3
 			yaw = float(slot_desc.get("yaw", fallback_xf.basis.get_euler().y))
@@ -3855,6 +4201,9 @@ func _on_pause_menu_help_requested() -> void:
 
 
 func _on_quit_requested() -> void:
+	_restore_base_window_title()
+	if _scheduler != null:
+		_scheduler.get_dread_state().end_window_title_anomaly()
 	if _auto_save_enabled:
 		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
 			_reading_state.save_to_path(_reading_state_path)
@@ -4321,6 +4670,7 @@ func _apply_user_settings() -> void:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
 		_reset_psychological_transients()
+		_revert_all_archival_dread_effects()
 
 	if _hud != null:
 		_hud.set_events_enabled(events_on)
@@ -4690,6 +5040,11 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 		_clear_recent_books_craft(false)
 		return
 
+	var zero_aligned: bool = (
+		_scheduler != null
+		and _scheduler.is_dread_enabled()
+		and _scheduler.get_dread_state().has_active_mutation(ArchivalDreadState.MUTATION_DESK_STACK_ZERO_ALIGN)
+	)
 	var sig_parts: PackedStringArray = PackedStringArray()
 	for entry_sig: Dictionary in entries:
 		var sig_col: Color = entry_sig.get("cover_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
@@ -4701,7 +5056,7 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 			sig_col.to_html(false),
 			1 if bool(entry_sig.get("is_fallback", false)) else 0,
 		])
-	var craft_sig: String = ";".join(sig_parts)
+	var craft_sig: String = ";".join(sig_parts) + ("|za=1" if zero_aligned else "|za=0")
 	if craft_sig == _last_recent_books_craft_sig and _recent_books_craft_entries.size() == entries.size():
 		return
 
@@ -4749,9 +5104,9 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 			RECENT_BOOK_LAYER_MAX_THICKNESS[layer_idx]
 		)
 
-		var yaw_deg: float = RECENT_BOOK_LAYER_YAW_DEG[layer_idx]
-		var offset_xz: Vector2 = RECENT_BOOK_LAYER_OFFSETS_XZ[layer_idx]
-		if idx > 0:
+		var yaw_deg: float = 0.0 if zero_aligned else RECENT_BOOK_LAYER_YAW_DEG[layer_idx]
+		var offset_xz: Vector2 = Vector2.ZERO if zero_aligned else RECENT_BOOK_LAYER_OFFSETS_XZ[layer_idx]
+		if not zero_aligned and idx > 0:
 			yaw_deg += ShelfBlock._hash_unit_signed(book_key, "stack_yaw") * 1.2
 			offset_xz += Vector2(
 				ShelfBlock._hash_unit_signed(book_key, "stack_ox") * 0.002,
@@ -4880,6 +5235,13 @@ func _record_reading_open(source_id: String, page_index: int, total_items: int, 
 		return
 	if ApocryphaCatalog.is_apocryphal_source_id(source_id):
 		return
+	var src_title: String = source_id
+	if _snapshot != null:
+		var src_rec: SourceRecord = _snapshot.get_source(source_id)
+		if src_rec != null and not src_rec.title.strip_edges().is_empty():
+			src_title = src_rec.title.strip_edges()
+	_clear_desk_stack_zero_align_mutation(false)
+	_scheduler.record_dread_book_opened(source_id, src_title, false)
 	_reading_state.record_open(source_id, page_index, total_items, locator)
 	_refresh_shelf_badges_for_source(source_id)
 	_refresh_recent_books_stack()
@@ -4927,6 +5289,7 @@ func _on_events_toggle_requested() -> void:
 		_clear_active_watcher()
 		_restore_lamp_flicker()
 		_reset_psychological_transients()
+		_revert_all_archival_dread_effects()
 	if _hud != null:
 		_hud.set_events_enabled(next_state)
 	if _pause_menu != null:
@@ -5506,14 +5869,43 @@ func _apply_apocryphal_spread_to_desk(book_id: String, spread_index: int) -> boo
 	var left_mat: StandardMaterial3D = _get_cached_apocrypha_page_material(left_key)
 	var right_mat: StandardMaterial3D = _get_cached_apocrypha_page_material(right_key)
 	var render_ctx: Dictionary = {}
+	var has_dissonance_right: bool = (
+		not _active_page_dissonance_footnote.is_empty()
+		and right_page_idx == 0
+	)
+	if has_dissonance_right:
+		right_mat = null
+		render_ctx = ApocryphaPageRenderer.build_render_context(book_def)
+		render_ctx["dissonance_footnote"] = _active_page_dissonance_footnote
+		render_ctx["dissonance_footnote_page_number"] = 1
+		if _material_factory == null:
+			_material_factory = ProceduralMaterialFactory.new()
+		var diss_right_img: Image = ApocryphaPageRenderer.render_single_page_image(
+			book_def,
+			right_page_idx,
+			"right",
+			ApocryphaPageRenderer.DEFAULT_PAGE_WIDTH,
+			ApocryphaPageRenderer.DEFAULT_PAGE_HEIGHT,
+			render_ctx
+		)
+		if diss_right_img != null and not diss_right_img.is_empty():
+			if not diss_right_img.has_mipmaps():
+				diss_right_img.generate_mipmaps(false)
+			right_mat = _material_factory.create_live_page_material(
+				diss_right_img,
+				MATERIAL_TEX_SIZE,
+				ProceduralMaterialFactory.LIVE_PAGE_NORMAL_SCALE
+			)
 
 	if left_mat != null and right_mat != null:
-		_apoc_cache_hits += 1
-		_apoc_last_spread_was_cache_hit = true
+		if not has_dissonance_right:
+			_apoc_cache_hits += 1
+			_apoc_last_spread_was_cache_hit = true
 		_desk_book_rig.set_live_page_materials(left_mat, right_mat)
 		_sync_desk_page_lamp_bounce()
 		_apoc_last_spread_apply_ms = float(Time.get_ticks_usec() - t0_usec) / 1000.0
-		render_ctx = ApocryphaPageRenderer.build_render_context(book_def)
+		if render_ctx.is_empty():
+			render_ctx = ApocryphaPageRenderer.build_render_context(book_def)
 		_prewarm_apocrypha_neighbor_spreads(clean_id, book_def, spread_index, locale, render_ctx)
 		return true
 
@@ -5640,6 +6032,13 @@ func open_apocryphal_book_on_desk(
 	_active_apocrypha_reading_profile = str(book_def.get("ambient_reading_profile", "")).strip_edges().to_lower()
 	_active_apocrypha_reading_progress = 0.0
 	_apoc_read_osc_time = 0.0
+	_clear_desk_stack_zero_align_mutation(true)
+	_scheduler.record_dread_book_opened(clean_id, str(book_def.get("title", clean_id)), true)
+	_active_page_dissonance_footnote = ""
+	if _scheduler.is_dread_enabled():
+		var fn_res: Dictionary = _scheduler.get_dread_state().resolve_page_dissonance_footnote(clean_id, true)
+		if bool(fn_res.get("active", false)):
+			_active_page_dissonance_footnote = str(fn_res.get("fallback_text", "")).strip_edges()
 	_carried_shelf = host_shelf
 	_carried_slot_index = host_slot_index
 	_carried_book_group = book_group
@@ -5660,6 +6059,7 @@ func open_apocryphal_book_on_desk(
 		_desk_book_rig.set_book_key(source_id)
 		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
 		_desk_book_rig.set_reading_progress(0, total_pages)
+		_desk_book_rig.set_dissonance_footnote_override(_active_page_dissonance_footnote)
 		_apply_apocryphal_spread_to_desk(clean_id, 0)
 		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
 	else:
@@ -6546,6 +6946,7 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 		if bool(rec_hit.get("hit", false)):
 			var rec_source_id: String = str(rec_hit.get("source_id", ""))
 			if not rec_source_id.is_empty():
+				_clear_desk_stack_zero_align_mutation(true)
 				_open_source_on_desk(rec_source_id, -1, false)
 				return true
 
@@ -7134,6 +7535,7 @@ func _close_desk_book_animated() -> void:
 func _on_desk_cover_closed() -> void:
 	if not _book_anim_state.finish_closing():
 		return
+	_clear_desk_stack_zero_align_mutation(false)
 	_restore_and_clear_carried_refs(true)
 	_refresh_all_shelf_postit_tabs()
 	_refresh_recent_books_stack()
@@ -7146,6 +7548,7 @@ func _cancel_book_interaction(restore_on_shelf: bool) -> void:
 	if _desk_book_rig != null:
 		_desk_book_rig.cancel_and_hide()
 	_book_anim_state.cancel_to_idle()
+	_clear_desk_stack_zero_align_mutation(false)
 	_restore_and_clear_carried_refs(restore_on_shelf)
 	if _preview_panel != null:
 		_preview_panel.hide_preview(true)
@@ -7171,10 +7574,12 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	pending_postit_color = ""
 	_active_apocryphal_book_id = ""
 	_apocrypha_last_page_triggered_in_open = false
+	_active_page_dissonance_footnote = ""
 	_desk_preview_hidden_by_zoom = false
 	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, true)
 	if _desk_book_rig != null:
+		_desk_book_rig.clear_dissonance_footnote_override()
 		_desk_book_rig.clear_postits()
 		_desk_book_rig.clear_live_pages()
 	if _hand_book_pivot != null:
@@ -8485,6 +8890,8 @@ func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
 
 	if _book_anim_state.has_active_book() and (_carried_shelf == target_shelf or _carried_shelf == front_shelf):
 		_cancel_book_interaction(true)
+	if target_shelf == _dread_mutated_shelf or front_shelf == _dread_mutated_shelf:
+		_clear_shelf_misalignment_mutation(false)
 	_clear_hover_highlight(true)
 
 	target_shelf.reposition_to_slot(target_new_slot, animated)
@@ -8531,6 +8938,7 @@ func _compute_slot_descriptors_for_projections(projections: Array[ShelfProjectio
 
 
 func _resync_raised_shelf_slots_for_architecture() -> void:
+	_clear_shelf_misalignment_mutation(false)
 	var user_count: int = 0
 	for shelf: ShelfBlock in _active_shelves:
 		if is_instance_valid(shelf) and (shelf.projection == null or shelf.projection.query_kind != "apocrypha"):
@@ -8702,6 +9110,7 @@ func _spawn_next_shelf(token: int) -> void:
 
 func _retire_active_shelves(submerge_architecture: bool = true) -> void:
 	_cancel_shelf_cascade()
+	_clear_shelf_misalignment_mutation(false)
 	_clear_active_watcher()
 	_cancel_book_interaction(false)
 	_clear_hover_highlight(true)

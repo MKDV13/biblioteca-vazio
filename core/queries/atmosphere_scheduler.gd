@@ -87,6 +87,7 @@ var _psych_event_cooldowns: Dictionary = {}
 var _expired_ids_scratch: Array[String] = []
 var _recent_event_ids: Array[String] = []
 var _last_psychological_event: Dictionary = {}
+var _dread_state: ArchivalDreadState = ArchivalDreadState.new()
 
 
 func _init(
@@ -119,6 +120,9 @@ func set_enabled(p_enabled: bool) -> void:
 			reset_timer()
 		if _psych_cooldown_remaining <= 0.0:
 			_reset_psych_timer()
+	elif not _enabled:
+		_dread_state.clear_all_mutations()
+		_dread_state.end_window_title_anomaly()
 
 
 func is_enabled() -> bool:
@@ -153,6 +157,8 @@ func set_profile(profile_id: String) -> void:
 	if _profile == PROFILE_OFF:
 		_cooldown_remaining = 0.0
 		_psych_cooldown_remaining = 0.0
+		_dread_state.clear_all_mutations()
+		_dread_state.end_window_title_anomaly()
 	else:
 		reset_timer()
 		_reset_psych_timer()
@@ -202,7 +208,43 @@ func reset_pacing_state() -> void:
 	_recent_event_ids.clear()
 	_tension = 0.0
 	_last_psychological_event = {}
+	_dread_state.reset_session()
 	_reset_psych_timer()
+
+
+func get_dread_state() -> ArchivalDreadState:
+	return _dread_state
+
+
+func get_dread_stage() -> int:
+	return _dread_state.get_stage()
+
+
+func is_dread_enabled() -> bool:
+	return _enabled and _profile != PROFILE_OFF
+
+
+func step_dread(delta: float, modal_open: bool = false) -> int:
+	if not is_dread_enabled() or modal_open:
+		return _dread_state.get_stage()
+	return _dread_state.advance_session(delta, true)
+
+
+func record_dread_book_opened(
+	book_id: String,
+	book_title: String,
+	is_apocrypha: bool
+) -> void:
+	if not is_dread_enabled():
+		return
+	_dread_state.record_book_opened(book_id, book_title, is_apocrypha)
+
+
+func get_dread_debug_snapshot() -> Dictionary:
+	var snap: Dictionary = _dread_state.get_debug_snapshot()
+	snap["dread_enabled"] = is_dread_enabled()
+	snap["profile"] = _profile
+	return snap
 
 
 func set_horror_intensity(level: int) -> void:

@@ -864,6 +864,11 @@ static func _render_content_page(
 		_draw_diagram(canvas, diagram, diag_x, diag_y, box_size, content_x, content_x_end, render_ctx)
 
 	var footnote: String = str(page_def.get("footnote", "")).strip_edges()
+	var override_fn: String = str(render_ctx.get("dissonance_footnote", "")).strip_edges()
+	if not override_fn.is_empty():
+		var target_fn_page: int = int(render_ctx.get("dissonance_footnote_page_number", 1))
+		if page_number == target_fn_page:
+			footnote = override_fn
 	if not footnote.is_empty():
 		canvas.draw_hline(content_x, content_x_end - 1, footnote_y - 6, INK_RULE_COLOR, 0.45)
 		var fn_trunc: String = BitmapTypography.truncate_text(footnote, content_w, 1)
