@@ -33,6 +33,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_menger_rig_budget_note_targeting_and_beacon_ray", "callable": Callable(self, "test_menger_rig_budget_note_targeting_and_beacon_ray")},
 		{"name": "test_scene_menger_note_visibility_and_ephemeral_reader", "callable": Callable(self, "test_scene_menger_note_visibility_and_ephemeral_reader")},
 		{"name": "test_scene_menger_boundary_pulse_collection_and_extraction", "callable": Callable(self, "test_scene_menger_boundary_pulse_collection_and_extraction")},
+		{"name": "test_unified_desk_item_contact_shadows", "callable": Callable(self, "test_unified_desk_item_contact_shadows")},
 		{"name": "test_menger_i18n_key_parity_and_placeholders", "callable": Callable(self, "test_menger_i18n_key_parity_and_placeholders")},
 	]
 
@@ -985,6 +986,116 @@ func test_scene_menger_boundary_pulse_collection_and_extraction() -> bool:
 	ok = _check(
 		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
 		"fluxo completo de expedição deixou nós órfãos."
+	) and ok
+	_remove_scene_test_files()
+	return ok
+
+
+func test_unified_desk_item_contact_shadows() -> bool:
+	_remove_scene_test_files()
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var scene: LibraryVoidScene = _boot_scene_headless()
+	var ok: bool = true
+	var shadow_node: MultiMeshInstance3D = scene.get_desk_item_contact_shadows_multimesh()
+	var warm_light: OmniLight3D = (
+		scene._desk_root.get_node_or_null("WarmDeskLight") as OmniLight3D
+		if scene._desk_root != null
+		else null
+	)
+	if (
+		shadow_node == null
+		or shadow_node.get_parent() != scene._desk_root
+		or shadow_node.name != "DeskItemsContactShadowsMultiMesh"
+		or shadow_node.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		or shadow_node.multimesh == null
+		or not shadow_node.multimesh.use_custom_data
+		or shadow_node.multimesh.instance_count < 10
+		or _count_dynamic_lights(shadow_node) != 0
+		or _count_collision_shapes(shadow_node) != 0
+	):
+		printerr("  [35E] MultiMesh unificado da mesa ausente ou fora da configuração exigida.")
+		ok = false
+	elif not (shadow_node.multimesh.mesh is PlaneMesh):
+		printerr("  [35E] MultiMesh unificado deve usar PlaneMesh.")
+		ok = false
+	else:
+		var plane: PlaneMesh = shadow_node.multimesh.mesh as PlaneMesh
+		ok = _check(
+			plane.size == Vector2(1.0, 1.0)
+			and plane.subdivide_width == 0
+			and plane.subdivide_depth == 0,
+			"malha base do projetor deve ser um PlaneMesh unitário sem subdivisões."
+		) and ok
+	if warm_light == null or warm_light.shadow_enabled or _count_dynamic_lights(scene) != 1:
+		printerr("  [35E] WarmDeskLight deve manter sombras desligadas e existir uma única luz dinâmica.")
+		ok = false
+
+	if shadow_node != null and shadow_node.multimesh != null:
+		scene.set_lamp_on(true, false, true)
+		var postit_color: String = PostitQuery.VALID_COLORS[0]
+		scene._sync_desk_item_contact_shadows()
+		var original_positions: Dictionary = scene.get_postit_pad_positions()
+		var original_pos: Vector2 = original_positions[postit_color] as Vector2
+		var original_transform: Transform3D = scene.get_desk_item_contact_shadow_transform(
+			LibraryVoidScene.DESK_ITEM_SHADOW_IDX_POSTIT_BASE
+		)
+		var moved_ok: bool = scene.set_postit_pad_position(
+			postit_color,
+			original_pos + Vector2(0.0, -0.20)
+		)
+		var moved_positions: Dictionary = scene.get_postit_pad_positions()
+		var moved_pos: Vector2 = moved_positions[postit_color] as Vector2
+		var moved_transform: Transform3D = scene.get_desk_item_contact_shadow_transform(
+			LibraryVoidScene.DESK_ITEM_SHADOW_IDX_POSTIT_BASE
+		)
+		ok = _check(
+			moved_ok
+			and moved_pos.distance_to(original_pos) > 0.10
+			and moved_transform.origin.distance_to(original_transform.origin) > 0.10
+			and Vector2(moved_transform.origin.x, moved_transform.origin.z).distance_to(moved_pos) < 0.04,
+			"mover o post-it não atualizou a sombra correspondente."
+		) and ok
+
+		var fork_idx: int = LibraryVoidScene.DESK_ITEM_SHADOW_IDX_TUNING_FORK
+		var letter_idx: int = LibraryVoidScene.DESK_ITEM_SHADOW_IDX_PEDESTAL_LETTER
+		ok = _check(
+			is_zero_approx(scene.get_desk_item_contact_shadow_custom_data(fork_idx).r)
+			and is_zero_approx(scene.get_desk_item_contact_shadow_custom_data(letter_idx).r)
+			and scene.get_desk_item_contact_shadow_transform(fork_idx).basis.x.length_squared() == 0.0
+			and scene.get_desk_item_contact_shadow_transform(letter_idx).basis.x.length_squared() == 0.0,
+			"diapasão ou carta sem visibilidade ainda projetam sombra."
+		) and ok
+		var claimed_letter: bool = scene._claim_menger_pedestal_letter()
+		ok = _check(
+			claimed_letter
+			and scene.get_desk_item_contact_shadow_custom_data(fork_idx).r > 0.0
+			and scene.get_desk_item_contact_shadow_custom_data(letter_idx).r > 0.0,
+			"reivindicar a carta não ativou as sombras do diapasão e da carta."
+		) and ok
+		if scene._reader_panel != null and scene._reader_panel.visible:
+			scene._reader_panel.close_reader()
+
+		var fork_alpha_on: float = scene.get_desk_item_contact_shadow_custom_data(fork_idx).r
+		var letter_alpha_on: float = scene.get_desk_item_contact_shadow_custom_data(letter_idx).r
+		scene.set_lamp_on(false, false, true)
+		var fork_custom_off: Color = scene.get_desk_item_contact_shadow_custom_data(fork_idx)
+		var letter_custom_off: Color = scene.get_desk_item_contact_shadow_custom_data(letter_idx)
+		ok = _check(
+			fork_custom_off.r > 0.0
+			and fork_custom_off.r < fork_alpha_on
+			and letter_custom_off.r > 0.0
+			and letter_custom_off.r < letter_alpha_on
+			and fork_custom_off.b > 0.0
+			and letter_custom_off.b > 0.0
+			and scene.get_desk_item_contact_shadow_transform(fork_idx).basis.x.length_squared() > 0.0
+			and scene.get_desk_item_contact_shadow_transform(letter_idx).basis.x.length_squared() > 0.0,
+			"abajur apagado não preservou uma oclusão suave de menor opacidade."
+		) and ok
+
+	_dispose_scene_headless(scene)
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"sistema unificado de sombras deixou nós órfãos."
 	) and ok
 	_remove_scene_test_files()
 	return ok
