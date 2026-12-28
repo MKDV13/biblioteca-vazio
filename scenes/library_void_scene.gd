@@ -7709,6 +7709,7 @@ func _on_reader_closed() -> void:
 		if _in_menger_noclip:
 			if _hud != null:
 				_hud.set_shelves_toggle_visible(false)
+			_update_menger_hud_status()
 			if DisplayServer.get_name() != "headless":
 				_set_mouse_captured(true)
 			return
@@ -10438,7 +10439,13 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 		}))
 	if not extra_note.is_empty():
 		parts.append(extra_note)
-	_hud.set_status(_origin_label, 0, 0, "  |  ".join(parts))
+	_hud.set_status(
+		_origin_label,
+		0,
+		0,
+		"  |  ".join(parts),
+		_in_menger_noclip and has_fork
+	)
 
 
 func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
@@ -10982,6 +10989,7 @@ func exit_menger_noclip() -> bool:
 	if _audio_player != null:
 		_audio_player.set_menger_mode(false)
 	if _hud != null:
+		_hud.clear_status()
 		_hud.set_shelves_toggle_visible(true)
 	_sync_shelves_raised_ui()
 

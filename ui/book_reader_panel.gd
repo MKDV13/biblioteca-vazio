@@ -534,21 +534,14 @@ func open_ephemeral_note(title: String, body: String) -> void:
 			),
 		]
 	)
-	open_projection(note_projection, _snapshot, 0)
 	_set_clean_note_mode(true)
-	if _header_title_label != null:
-		_header_title_label.text = title
-		_header_title_label.tooltip_text = title
-	if _viewer_header_label != null:
-		_viewer_header_label.text = ""
-		_viewer_header_label.visible = false
-	if _text_view != null:
-		_text_view.text = body
-		_set_text_visible(true)
-	if _fallback_panel != null:
-		_fallback_panel.visible = false
-	if _media_notice_label != null:
-		_set_media_notice("")
+	_projection = note_projection
+	_current_item_index = -1
+	_current_pdf_showing_image = false
+	_reset_postit_interaction()
+	visible = true
+	_refresh_projection_view(0)
+	show_feedback("", false)
 
 
 func _set_clean_note_mode(enabled: bool) -> void:
@@ -809,10 +802,21 @@ func _select_item(index: int) -> void:
 	_next_button.disabled = index >= _projection.items.size() - 1
 
 	_reload_page_postits("", false)
-	var want_image: bool = _prefer_image_mode and _is_pdf_page_item(item)
-	_render_item_media(item, want_image, true)
-	if not is_inside_tree() or DisplayServer.get_name() == "headless":
-		_media_loader.preload_neighbors(_projection.items, index)
+	if _clean_note_mode:
+		_clear_loaded_texture()
+		_current_pdf_showing_image = false
+		_set_image_visible(false)
+		_set_text_visible(true)
+		_text_view.text = item.source.description if item.source != null else ""
+		_fallback_panel.visible = false
+		_set_media_notice("")
+		_update_pdf_mode_button(false)
+		_refresh_postit_overlay()
+	else:
+		var want_image: bool = _prefer_image_mode and _is_pdf_page_item(item)
+		_render_item_media(item, want_image, true)
+		if not is_inside_tree() or DisplayServer.get_name() == "headless":
+			_media_loader.preload_neighbors(_projection.items, index)
 	if index != previous_index:
 		page_changed.emit(index)
 

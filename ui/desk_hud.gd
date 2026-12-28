@@ -367,7 +367,13 @@ func set_available_tags(tags: Array[String]) -> void:
 	_tag_values = tags.duplicate()
 
 
-func set_status(origin_label: String, shelf_count: int, item_count: int, detail: String = "") -> void:
+func set_status(
+	origin_label: String,
+	shelf_count: int,
+	item_count: int,
+	detail: String = "",
+	persistent: bool = false
+) -> void:
 	_ensure_ui_built()
 	_last_origin_label = origin_label
 	_last_shelf_count = shelf_count
@@ -376,7 +382,17 @@ func set_status(origin_label: String, shelf_count: int, item_count: int, detail:
 	var clean_detail: String = detail.strip_edges()
 	if clean_detail.is_empty():
 		return
-	_show_toast(clean_detail)
+	_show_toast(clean_detail, persistent)
+
+
+func clear_status() -> void:
+	_ensure_ui_built()
+	_kill_toast_tween()
+	if _toast_banner != null:
+		_toast_banner.visible = false
+		_toast_banner.modulate.a = 1.0
+	if _toast_label != null:
+		_toast_label.text = ""
 
 
 func set_walk_mode_captured(captured: bool) -> void:
@@ -611,14 +627,14 @@ func set_controls_enabled(enabled: bool) -> void:
 		_shelf_action_button.disabled = not enabled
 
 
-func _show_toast(text: String) -> void:
+func _show_toast(text: String, persistent: bool = false) -> void:
 	if _toast_banner == null or _toast_label == null:
 		return
 	_kill_toast_tween()
 	_toast_label.text = text
 	_toast_banner.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	_toast_banner.visible = true
-	if _can_run_tween():
+	if not persistent and _can_run_tween():
 		var tween: Tween = create_tween()
 		_toast_tween = tween
 		tween.tween_interval(TOAST_HOLD_SEC)

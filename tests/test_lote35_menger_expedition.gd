@@ -809,9 +809,10 @@ func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
 		and scene._hud._toast_label.text.contains(
 			Localization.t("menger.hud.pulse_fork_hint")
 		)
-		and scene._reader_panel._text_view.text.contains(
+		and scene._reader_panel._text_view.text.begins_with(
 			Localization.t("menger.pedestal_note.body")
-		),
+		)
+		and not scene._reader_panel._text_view.text.contains("MISSING_SOURCE_PATH"),
 		"coleta não desbloqueou o diapasão, ocultou a carta e abriu a nota."
 	) and ok
 	ok = _check(
@@ -841,10 +842,15 @@ func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
 		not scene._reader_panel.visible
 		and scene.is_in_menger_noclip()
 		and not scene._hud.is_shelves_toggle_visible()
+		and scene._hud._toast_banner.visible
+		and scene._hud._toast_label.visible
+		and scene._hud._toast_label.text.contains(
+			Localization.t("menger.hud.pulse_fork_hint")
+		)
 		and not FileAccess.file_exists(
 			ProjectSettings.globalize_path(LibraryVoidScene.MENGER_PEDESTAL_NOTE_TEMP_PATH)
 		),
-		"fechar a nota com Esc saiu do Menger ou deixou o botão/arquivo temporário ativo."
+		"fechar a nota não manteve o status do diapasão visível no Menger."
 	) and ok
 
 	ok = _check(
