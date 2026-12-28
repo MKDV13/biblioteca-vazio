@@ -107,6 +107,7 @@ var _mouse_captured: bool = false
 var _events_enabled: bool = true
 var _audio_muted: bool = false
 var _shelves_raised: bool = false
+var _shelves_toggle_visible: bool = true
 var _last_origin_label: String = ""
 var _last_shelf_count: int = 0
 var _last_item_count: int = 0
@@ -339,6 +340,17 @@ func set_shelves_raised(raised: bool) -> void:
 	if _shelf_action_button != null:
 		_shelf_action_button.text = Localization.t("hud.shelves_collapse" if raised else "hud.shelves_raise")
 		_shelf_action_button.tooltip_text = Localization.t("hud.shelves_collapse_tooltip" if raised else "hud.shelves_raise_tooltip")
+
+
+func set_shelves_toggle_visible(show_button: bool) -> void:
+	_ensure_ui_built()
+	_shelves_toggle_visible = show_button
+	_refresh_shelf_action_visibility()
+
+
+func is_shelves_toggle_visible() -> bool:
+	_ensure_ui_built()
+	return _shelves_toggle_visible and _shelf_action_banner != null and _shelf_action_banner.visible
 
 
 func are_shelves_raised() -> bool:
@@ -652,7 +664,7 @@ func _refresh_hint_layout() -> void:
 func _refresh_shelf_action_visibility() -> void:
 	if _shelf_action_banner == null:
 		return
-	_shelf_action_banner.visible = not _has_desk_book
+	_shelf_action_banner.visible = _shelves_toggle_visible and not _has_desk_book
 
 
 func _style_nav_pill_button(btn: Button) -> void:

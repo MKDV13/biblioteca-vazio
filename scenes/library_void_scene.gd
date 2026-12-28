@@ -230,6 +230,8 @@ const MENGER_BEACON_INTERACT_MAX_DIST: float = 5.5
 const MENGER_BEACON_PROXIMITY_DIST: float = 1.35
 const MENGER_RELIC_INTERACT_MAX_DIST: float = 4.5
 const MENGER_RELIC_PROXIMITY_DIST: float = 1.45
+const MENGER_PEDESTAL_NOTE_INTERACT_MAX_DIST: float = 4.2
+const MENGER_PEDESTAL_NOTE_TEMP_PATH: String = "user://tmp_menger_pedestal_note.txt"
 const MENGER_DESK_RELIC_BOOK_SIZE: Vector3 = Vector3(0.20, 0.28, 0.032)
 
 const USER_SETTINGS_SAVE_DEBOUNCE_SEC: float = 1.5
@@ -317,7 +319,7 @@ var _menger_expedition: MengerExpeditionState = MengerExpeditionState.new()
 var _in_menger_noclip: bool = false
 var _pre_menger_walking: bool = false
 var _pre_menger_lamp_on: bool = true
-var _pre_menger_shelves_raised: bool = false
+var _menger_pedestal_note_open: bool = false
 var _menger_edge_push_sec: float = 0.0
 var _menger_edge_cooldown_sec: float = 0.0
 var _hovered_menger_beacon: bool = false
@@ -811,6 +813,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_remove_menger_pedestal_note_file()
 	_restore_base_window_title()
 	if _scheduler != null:
 		_scheduler.get_dread_state().end_window_title_anomaly()
@@ -890,6 +893,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					_mark_input_handled()
 				return
 
+			if key_event.keycode == KEY_Q and _in_menger_noclip:
+				_mark_input_handled()
+				return
+
 			if _is_modal_open() or _is_text_input_focused():
 				return
 
@@ -911,7 +918,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 			if key_event.keycode == KEY_Q:
-				if not _in_menger_noclip and not _book_anim_state.is_animating():
+				if not _book_anim_state.is_animating():
 					_on_shelf_toggle_requested()
 				_mark_input_handled()
 				return
@@ -6958,6 +6965,9 @@ func _handle_primary_interact(screen_pos: Vector2) -> void:
 func _try_primary_interact(screen_pos: Vector2) -> bool:
 	if _in_menger_noclip:
 		var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+		if bool(sector_info.get("is_anchor", false)) and _is_player_targeting_menger_pedestal_note(screen_pos):
+			_open_menger_pedestal_note()
+			return true
 		if bool(sector_info.get("is_anchor", false)) and _is_player_targeting_menger_beacon(screen_pos):
 			_extract_and_exit_menger_noclip()
 			return true
@@ -7691,6 +7701,16 @@ func _on_reader_closed() -> void:
 	_open_shelf_id = ""
 	_is_looking = false
 	_left_pressing = false
+	if _menger_pedestal_note_open:
+		_menger_pedestal_note_open = false
+		_remove_menger_pedestal_note_file()
+		_sync_modal_ui_state()
+		if _in_menger_noclip:
+			if _hud != null:
+				_hud.set_shelves_toggle_visible(false)
+			if DisplayServer.get_name() != "headless":
+				_set_mouse_captured(true)
+			return
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
@@ -8726,6 +8746,13 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
 		var is_anchor: bool = bool(sector_info.get("is_anchor", false))
 		var has_relic: bool = bool(sector_info.get("has_relic", false))
+		var targeting_note: bool = is_anchor and _is_player_targeting_menger_pedestal_note(screen_pos)
+		if targeting_note:
+			_hovered_menger_beacon = false
+			_hovered_menger_relic_niche = false
+			if _hud != null:
+				_hud.set_interaction_hint(Localization.t("menger.prompt.read_pedestal_note"))
+			return
 		var targeting_beacon: bool = is_anchor and _is_player_targeting_menger_beacon(screen_pos)
 		var targeting_relic: bool = has_relic and _is_player_targeting_menger_relic_niche(screen_pos)
 		_hovered_menger_beacon = targeting_beacon
@@ -10303,6 +10330,21 @@ func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
 	return false
 
 
+func _is_player_targeting_menger_pedestal_note(screen_pos: Vector2) -> bool:
+	if not _in_menger_noclip or _menger_rig == null:
+		return false
+	var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
+	if not bool(sector_info.get("is_anchor", false)):
+		return false
+	if _camera == null or not _camera.is_inside_tree():
+		return false
+	return _menger_rig.is_aiming_at_pedestal_note(
+		_camera.project_ray_origin(screen_pos),
+		_camera.project_ray_normal(screen_pos),
+		MENGER_PEDESTAL_NOTE_INTERACT_MAX_DIST
+	)
+
+
 func _is_player_targeting_menger_relic_niche(screen_pos: Vector2) -> bool:
 	if not _in_menger_noclip or _menger_rig == null:
 		return false
@@ -10507,6 +10549,69 @@ func _extract_and_exit_menger_noclip() -> void:
 			Localization.t("menger.prompt.extraction_complete", {"count": added_count}),
 			3.0
 		)
+
+
+func _open_menger_pedestal_note() -> bool:
+	if (
+		not _in_menger_noclip
+		or _reader_panel == null
+		or not bool(_menger_expedition.evaluate_sector(_menger_expedition.sector).get("is_anchor", false))
+	):
+		return false
+	var title: String = Localization.t("menger.pedestal_note.title")
+	var body: String = Localization.t("menger.pedestal_note.body")
+	var note_file: FileAccess = FileAccess.open(MENGER_PEDESTAL_NOTE_TEMP_PATH, FileAccess.WRITE)
+	if note_file == null:
+		printerr(
+			"Não foi possível preparar a nota do pedestal: erro %d."
+			% FileAccess.get_open_error()
+		)
+		return false
+	note_file.store_string(body)
+	note_file.close()
+
+	var source_id: String = "menger:pedestal_note"
+	var note_source: SourceRecord = SourceRecord.new(
+		source_id,
+		title,
+		"text",
+		0,
+		"",
+		MENGER_PEDESTAL_NOTE_TEMP_PATH,
+		1,
+		"page",
+		"#8B7958",
+		body
+	)
+	var note_items: Array[ShelfItem] = [
+		ShelfItem.new(
+			null,
+			note_source,
+			source_id,
+			"page:1",
+			title,
+			note_source.get_spine_color()
+		),
+	]
+	var note_projection: ShelfProjection = ShelfProjection.new(
+		source_id,
+		title,
+		"ephemeral_note",
+		"",
+		note_items
+	)
+	_prepare_for_modal(_reader_panel)
+	_menger_pedestal_note_open = true
+	_reader_panel.open_projection(note_projection, _snapshot, 0)
+	_sync_modal_ui_state()
+	_sync_mouse_capture()
+	return true
+
+
+func _remove_menger_pedestal_note_file() -> void:
+	var fs_path: String = ProjectSettings.globalize_path(MENGER_PEDESTAL_NOTE_TEMP_PATH)
+	if FileAccess.file_exists(fs_path):
+		DirAccess.remove_absolute(fs_path)
 
 
 func _build_menger_desk_relics() -> void:
@@ -10779,7 +10884,6 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 
 	_pre_menger_walking = _preferred_aim_locked
 	_pre_menger_lamp_on = _lamp_on
-	_pre_menger_shelves_raised = not _active_shelves.is_empty()
 
 	_clear_active_watcher()
 	_restore_lamp_flicker()
@@ -10828,6 +10932,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.9)
 	if _hud != null:
 		_hud.set_shelves_raised(false)
+		_hud.set_shelves_toggle_visible(false)
 		_hud.trigger_subliminal_whisper(Localization.t("whisper.menger_out_of_catalog"), 2.8)
 		_update_menger_hud_status()
 
@@ -10858,7 +10963,8 @@ func exit_menger_noclip() -> bool:
 	if _audio_player != null:
 		_audio_player.set_menger_mode(false)
 	if _hud != null:
-		_hud.set_shelves_raised(_pre_menger_shelves_raised)
+		_hud.set_shelves_toggle_visible(true)
+	_sync_shelves_raised_ui()
 
 	_return_to_desk()
 	_preferred_aim_locked = _pre_menger_walking

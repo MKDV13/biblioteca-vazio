@@ -6,6 +6,10 @@ const BEACON_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.72, 0.0)
 const BEACON_HIT_RADIUS: float = 0.65
 const RELIC_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.90, 0.0)
 const RELIC_HIT_RADIUS: float = 0.62
+const PEDESTAL_NOTE_CENTER: Vector3 = Vector3(0.0, 0.37, 0.198)
+const PEDESTAL_NOTE_SIZE: Vector2 = Vector2(0.18, 0.22)
+const PEDESTAL_NOTE_ROTATION_X_RAD: float = -0.1194289
+const PEDESTAL_NOTE_ROTATION_Z_RAD: float = -0.0872664626
 
 const PULSE_DURATION_SEC: float = 1.65
 const PILLAR_SKEW_RAD: float = 0.0610865238 # ~3.5 graus
@@ -185,6 +189,7 @@ uniform float u_beacon_mode = 0.0;
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying float v_mat_id;
+varying vec2 v_material_uv;
 
 float bayer4(ivec2 p) {
 	int x = p.x & 3;
@@ -195,6 +200,7 @@ float bayer4(ivec2 p) {
 
 void vertex() {
 	v_mat_id = UV.x;
+	v_material_uv = UV;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
@@ -213,6 +219,12 @@ void fragment() {
 		// Latao quente envelhecido da moldura / filetes / selo.
 		float rim = pow(1.0 - ndv, 2.5) * 0.28;
 		col = vec3(0.54, 0.40, 0.20) * (0.72 + 0.48 * dir_light) + vec3(0.32, 0.24, 0.12) * rim;
+	} else if (v_mat_id < 0.9) {
+		// Papel de arquivo com pautas discretas a tinta.
+		vec3 paper = vec3(0.70, 0.60, 0.43) * (0.82 + 0.18 * dir_light);
+		float row_phase = fract(v_material_uv.y * 5.0);
+		float ruled_line = 1.0 - smoothstep(0.465, 0.49, abs(row_phase - 0.5));
+		col = mix(paper, vec3(0.29, 0.24, 0.17), ruled_line * 0.42);
 	} else {
 		// Nucleo iluminado: lanterna quente pulsante vs. artefato ambar discreto.
 		if (u_beacon_mode < 0.5) {
@@ -386,12 +398,51 @@ func _build_lantern_mesh() -> ArrayMesh:
 	# Tampa / cobertura conica em latao quente (mat_id = 0.5).
 	_append_octagonal_frustum_to_surface(st, 1.06, 1.24, 0.24, 0.05, 0.5)
 	# Quatro montantes finos de latao ao redor do vidro (4 * 12 = 48 tris).
-	var strut_offset: float = 0.18
-	_append_box_to_surface(st, Vector3(strut_offset, 0.89, strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
-	_append_box_to_surface(st, Vector3(-strut_offset, 0.89, strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
-	_append_box_to_surface(st, Vector3(strut_offset, 0.89, -strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
-	_append_box_to_surface(st, Vector3(-strut_offset, 0.89, -strut_offset), Vector3(0.032, 0.34, 0.032), 0.5)
+	var strut_offset: float = 0.115
+	var strut_center_y: float = 0.86
+	var strut_height: float = 0.43
+	_append_box_to_surface(st, Vector3(strut_offset, strut_center_y, strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(-strut_offset, strut_center_y, strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(strut_offset, strut_center_y, -strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
+	_append_box_to_surface(st, Vector3(-strut_offset, strut_center_y, -strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
+	# Nota de papel presa à face frontal do pedestal (2 tris; apenas na lanterna).
+	_append_pedestal_note_to_surface(st)
 	return st.commit()
+
+
+func _get_pedestal_note_basis() -> Basis:
+	return Basis(Vector3.RIGHT, PEDESTAL_NOTE_ROTATION_X_RAD) * Basis(
+		Vector3.BACK,
+		PEDESTAL_NOTE_ROTATION_Z_RAD
+	)
+
+
+func _append_pedestal_note_to_surface(st: SurfaceTool) -> void:
+	var note_basis: Basis = _get_pedestal_note_basis()
+	var half_size: Vector2 = PEDESTAL_NOTE_SIZE * 0.5
+	var a: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(-half_size.x, -half_size.y, 0.0)
+	var b: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(half_size.x, -half_size.y, 0.0)
+	var c: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(half_size.x, half_size.y, 0.0)
+	var d: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(-half_size.x, half_size.y, 0.0)
+	var normal: Vector3 = (note_basis * Vector3.BACK).normalized()
+	var positions: Array[Vector3]
+	var texcoords: Array[Vector2]
+	if (c - a).cross(b - a).dot(normal) >= 0.0:
+		positions = [a, b, c, a, c, d]
+		texcoords = [
+			Vector2(0.82, 0.0), Vector2(0.82, 0.0), Vector2(0.82, 1.0),
+			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 1.0),
+		]
+	else:
+		positions = [a, d, c, a, c, b]
+		texcoords = [
+			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 1.0),
+			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 0.0),
+		]
+	for vertex_index: int in range(positions.size()):
+		st.set_uv(texcoords[vertex_index])
+		st.set_normal(normal)
+		st.add_vertex(positions[vertex_index])
 
 
 func _build_relic_niche_mesh() -> ArrayMesh:
@@ -724,6 +775,13 @@ func get_return_beacon_world_position() -> Vector3:
 	return position + local_beacon
 
 
+func get_pedestal_note_world_position() -> Vector3:
+	var local_note_pos: Vector3 = MengerSpongeMath.get_return_beacon_position() + PEDESTAL_NOTE_CENTER
+	if is_inside_tree():
+		return to_global(local_note_pos)
+	return position + local_note_pos
+
+
 func get_active_relic_world_position() -> Vector3:
 	_ensure_nodes()
 	if not _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
@@ -768,6 +826,39 @@ func is_aiming_at_return_beacon(
 		return false
 	var center: Vector3 = get_return_beacon_world_position() + BEACON_HIT_CENTER_OFFSET
 	return _intersect_target_sphere(center, BEACON_HIT_RADIUS, ray_origin, ray_dir, max_distance)
+
+
+func is_aiming_at_pedestal_note(
+	ray_origin: Vector3,
+	ray_dir: Vector3,
+	max_distance: float = 4.2
+) -> bool:
+	_ensure_nodes()
+	if _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+		return false
+	var dir_len_sq: float = ray_dir.length_squared()
+	if dir_len_sq <= 0.000001 or max_distance <= 0.0:
+		return false
+	var dir: Vector3 = ray_dir / sqrt(dir_len_sq)
+	var rig_transform: Transform3D = global_transform if is_inside_tree() else transform
+	var note_basis: Basis = _get_pedestal_note_basis()
+	var note_normal: Vector3 = (rig_transform.basis * note_basis * Vector3.BACK).normalized()
+	var denominator: float = dir.dot(note_normal)
+	if absf(denominator) <= 0.00001:
+		return false
+	var note_center_world: Vector3 = get_pedestal_note_world_position()
+	var hit_distance: float = (note_center_world - ray_origin).dot(note_normal) / denominator
+	if hit_distance < 0.0 or hit_distance > max_distance:
+		return false
+	var hit_local: Vector3 = rig_transform.affine_inverse() * (ray_origin + dir * hit_distance)
+	var note_local: Vector3 = note_basis.inverse() * (
+		hit_local - MengerSpongeMath.get_return_beacon_position() - PEDESTAL_NOTE_CENTER
+	)
+	return (
+		absf(note_local.x) <= PEDESTAL_NOTE_SIZE.x * 0.5
+		and absf(note_local.y) <= PEDESTAL_NOTE_SIZE.y * 0.5
+		and absf(note_local.z) <= 0.005
+	)
 
 
 func is_aiming_at_relic_niche(

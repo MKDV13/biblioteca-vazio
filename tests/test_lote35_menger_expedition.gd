@@ -7,6 +7,10 @@ const LOCALES: Array[String] = [
 const TEMP_STORE_PATH: String = "user://tmp_test_lote35_expedition.json"
 const TEMP_SCHEMA_PATH: String = "user://tmp_test_lote35_schema.json"
 const TEMP_CORRUPT_PATH: String = "user://tmp_test_lote35_corrupt.json"
+const TEMP_SCENE_SETTINGS_PATH: String = "user://tmp_test_lote35_scene_settings.cfg"
+const TEMP_SCENE_READING_PATH: String = "user://tmp_test_lote35_scene_reading.json"
+const TEMP_SCENE_APOCRYPHA_PATH: String = "user://tmp_test_lote35_scene_apocrypha.json"
+const TEMP_SCENE_MENGER_PATH: String = "user://tmp_test_lote35_scene_menger.json"
 const RELIC_IDS: Array[String] = [
 	MengerRelicCatalog.ID_SLIP_01,
 	MengerRelicCatalog.ID_SLIP_02,
@@ -26,6 +30,9 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_expedition_store_atomic_roundtrip_and_validation", "callable": Callable(self, "test_expedition_store_atomic_roundtrip_and_validation")},
 		{"name": "test_expedition_state_transitions_collection_and_pulse", "callable": Callable(self, "test_expedition_state_transitions_collection_and_pulse")},
 		{"name": "test_menger_audio_cues_cache_mode_and_teardown", "callable": Callable(self, "test_menger_audio_cues_cache_mode_and_teardown")},
+		{"name": "test_menger_rig_budget_note_targeting_and_beacon_ray", "callable": Callable(self, "test_menger_rig_budget_note_targeting_and_beacon_ray")},
+		{"name": "test_scene_menger_note_visibility_and_ephemeral_reader", "callable": Callable(self, "test_scene_menger_note_visibility_and_ephemeral_reader")},
+		{"name": "test_scene_menger_boundary_pulse_collection_and_extraction", "callable": Callable(self, "test_scene_menger_boundary_pulse_collection_and_extraction")},
 		{"name": "test_menger_i18n_key_parity_and_placeholders", "callable": Callable(self, "test_menger_i18n_key_parity_and_placeholders")},
 	]
 
@@ -43,6 +50,103 @@ func _remove_file(path: String) -> void:
 		var target: String = absolute_path + suffix
 		if FileAccess.file_exists(target):
 			DirAccess.remove_absolute(target)
+
+
+func _remove_scene_test_files() -> void:
+	for path: String in [
+		TEMP_SCENE_SETTINGS_PATH,
+		TEMP_SCENE_READING_PATH,
+		TEMP_SCENE_APOCRYPHA_PATH,
+		TEMP_SCENE_MENGER_PATH,
+		LibraryVoidScene.MENGER_PEDESTAL_NOTE_TEMP_PATH,
+	]:
+		_remove_file(path)
+
+
+func _boot_scene_headless() -> LibraryVoidScene:
+	var scene: LibraryVoidScene = LibraryVoidScene.new()
+	scene.configure_persistence_paths(
+		TEMP_SCENE_SETTINGS_PATH,
+		TEMP_SCENE_READING_PATH,
+		false,
+		TEMP_SCENE_APOCRYPHA_PATH
+	)
+	scene._menger_store_path = TEMP_SCENE_MENGER_PATH
+	scene._ready()
+	if scene._hud != null:
+		scene._hud._ready()
+	if scene._reader_panel != null:
+		scene._reader_panel._ready()
+	if scene._import_panel != null:
+		scene._import_panel._ready()
+	if scene._library_manager != null:
+		scene._library_manager._ready()
+	if scene._command_palette != null:
+		scene._command_palette._ready()
+	if scene._settings_panel != null:
+		scene._settings_panel._ready()
+	if scene._help_overlay != null:
+		scene._help_overlay._ready()
+	if scene.get_pause_menu_panel() != null:
+		scene.get_pause_menu_panel()._ready()
+	if scene._recent_books_stack != null:
+		scene._recent_books_stack._ready()
+	if scene._atmosphere_overlay != null:
+		scene._atmosphere_overlay._ready()
+	if scene._audio_player != null:
+		scene._audio_player._ready()
+		scene._audio_player.flush_prewarm_sync()
+	if scene._desk_book_rig != null:
+		scene._desk_book_rig._ready()
+	if scene._preview_panel != null:
+		scene._preview_panel._ready()
+	if scene._material_factory != null:
+		var deadline_ms: int = Time.get_ticks_msec() + 5000
+		while not scene._material_factory.is_prewarm_ready() and Time.get_ticks_msec() < deadline_ms:
+			scene._material_factory.poll_prewarm_step(4)
+			OS.delay_msec(5)
+	return scene
+
+
+func _dispose_scene_headless(scene: LibraryVoidScene) -> void:
+	if scene == null:
+		return
+	if scene._reader_panel != null and is_instance_valid(scene._reader_panel) and scene._reader_panel.visible:
+		scene._reader_panel.close_reader()
+	if scene.is_in_menger_noclip():
+		scene.exit_menger_noclip()
+	if scene._audio_player != null and is_instance_valid(scene._audio_player):
+		scene._audio_player._exit_tree()
+	if scene._reader_panel != null and is_instance_valid(scene._reader_panel):
+		scene._reader_panel._exit_tree()
+	scene._exit_tree()
+	scene.free()
+
+
+func _count_dynamic_lights(node: Node) -> int:
+	var count: int = 1 if (
+		node is OmniLight3D or node is SpotLight3D or node is DirectionalLight3D
+	) else 0
+	for child: Node in node.get_children():
+		count += _count_dynamic_lights(child)
+	return count
+
+
+func _count_collision_shapes(node: Node) -> int:
+	var count: int = 1 if node is CollisionShape3D else 0
+	for child: Node in node.get_children():
+		count += _count_collision_shapes(child)
+	return count
+
+
+func _check_shadows_off(node: Node) -> bool:
+	if node is GeometryInstance3D:
+		if (node as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			return false
+	for child: Node in node.get_children():
+		if not _check_shadows_off(child):
+			return false
+	return true
 
 
 func _write_text(path: String, text: String) -> bool:
@@ -550,6 +654,211 @@ func test_menger_audio_cues_cache_mode_and_teardown() -> bool:
 	return ok
 
 
+func test_menger_rig_budget_note_targeting_and_beacon_ray() -> bool:
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var rig: MengerSpongeRig = MengerSpongeRig.new()
+	rig._ready()
+	var ok: bool = true
+	ok = _check(
+		rig.get_render_node_count() == 3
+		and rig.get_total_triangle_count() <= 8000,
+		"orçamento do rig excedeu três nós renderizáveis ou 8000 triângulos."
+	) and ok
+	ok = _check(
+		_count_dynamic_lights(rig) == 0
+		and _count_collision_shapes(rig) == 0
+		and _check_shadows_off(rig),
+		"rig da lanterna contém luz, colisor ou sombra habilitada."
+	) and ok
+
+	var note_pos: Vector3 = rig.get_pedestal_note_world_position()
+	var note_ray_origin: Vector3 = note_pos + Vector3(0.0, 0.0, 2.0)
+	ok = _check(
+		rig.is_aiming_at_pedestal_note(note_ray_origin, Vector3.FORWARD)
+		and not rig.is_aiming_at_pedestal_note(note_ray_origin, Vector3.BACK)
+		and not rig.is_aiming_at_pedestal_note(
+			note_pos + Vector3(0.0, 0.0, 6.0),
+			Vector3.FORWARD
+		),
+		"mira analítica da nota não respeitou face, direção ou distância."
+	) and ok
+
+	var beacon_pos: Vector3 = rig.get_return_beacon_world_position()
+	var eye_near_beacon: Vector3 = beacon_pos + Vector3(0.0, 0.85, 3.0)
+	ok = _check(
+		rig.is_aiming_at_return_beacon(eye_near_beacon, Vector3.FORWARD, 5.5),
+		"mira legada da lanterna em y=+0.85 deixou de funcionar."
+	) and ok
+
+	rig.apply_sector_visual_state({
+		"is_anchor": false,
+		"has_relic": true,
+		"niche_anchor_index": 0,
+		"anomaly_active": false,
+	})
+	ok = _check(
+		not rig.is_aiming_at_pedestal_note(note_ray_origin, Vector3.FORWARD),
+		"nota do pedestal permaneceu selecionável no modo nicho."
+	) and ok
+	rig.free()
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"teardown do rig deixou nós órfãos."
+	) and ok
+	return ok
+
+
+func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
+	_remove_scene_test_files()
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var scene: LibraryVoidScene = _boot_scene_headless()
+	var ok: bool = true
+	var source_count_before: int = scene._snapshot.sources.size() if scene._snapshot != null else 0
+	var note_progress_before: int = scene.get_reading_state().get_last_page_index(
+		"menger:pedestal_note",
+		1
+	)
+
+	ok = _check(
+		scene.enter_menger_noclip("manual")
+		and not scene._hud.is_shelves_toggle_visible(),
+		"entrar no Sub-Acervo não ocultou o botão [Q]."
+	) and ok
+
+	var shelves_before: bool = scene._has_raised_shelves()
+	var q_event: InputEventKey = InputEventKey.new()
+	q_event.keycode = KEY_Q
+	q_event.pressed = true
+	scene._unhandled_input(q_event)
+	ok = _check(
+		scene._has_raised_shelves() == shelves_before,
+		"a tecla [Q] alterou estantes durante a expedição."
+	) and ok
+
+	ok = _check(
+		scene._open_menger_pedestal_note()
+		and scene._reader_panel.visible
+		and scene._reader_panel._text_view.text.contains(
+			Localization.t("menger.pedestal_note.body")
+		),
+		"nota efêmera não abriu no ReaderPanel com o texto localizado."
+	) and ok
+	ok = _check(
+		(scene._snapshot.sources.size() if scene._snapshot != null else 0) == source_count_before
+		and scene.get_reading_state().get_last_page_index(
+			"menger:pedestal_note",
+			1
+		) == note_progress_before,
+		"abrir a nota alterou catálogo ou progresso de leitura."
+	) and ok
+
+	var escape_event: InputEventKey = InputEventKey.new()
+	escape_event.keycode = KEY_ESCAPE
+	escape_event.pressed = true
+	scene._unhandled_input(escape_event)
+	ok = _check(
+		not scene._reader_panel.visible
+		and scene.is_in_menger_noclip()
+		and not scene._hud.is_shelves_toggle_visible()
+		and not FileAccess.file_exists(
+			ProjectSettings.globalize_path(LibraryVoidScene.MENGER_PEDESTAL_NOTE_TEMP_PATH)
+		),
+		"fechar a nota com Esc saiu do Menger ou deixou o botão/arquivo temporário ativo."
+	) and ok
+
+	ok = _check(
+		scene._open_menger_pedestal_note() and scene._reader_panel.visible,
+		"não foi possível reabrir a nota para validar o fechamento pelo painel."
+	) and ok
+	if scene._reader_panel.visible:
+		scene._reader_panel.close_reader()
+	ok = _check(
+		not scene._reader_panel.visible
+		and scene.is_in_menger_noclip()
+		and not scene._hud.is_shelves_toggle_visible(),
+		"fechar a nota pelo ReaderPanel encerrou a expedição ou exibiu [Q]."
+	) and ok
+
+	ok = _check(
+		scene.exit_menger_noclip()
+		and scene._hud.is_shelves_toggle_visible()
+		and scene._hud.get_shelf_action_text() == Localization.t(
+			"hud.shelves_collapse" if scene._has_raised_shelves() else "hud.shelves_raise"
+		),
+		"sair do Sub-Acervo não restaurou [Q] ou sincronizou o rótulo das estantes."
+	) and ok
+	_dispose_scene_headless(scene)
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"integração da nota deixou nós órfãos."
+	) and ok
+	_remove_scene_test_files()
+	return ok
+
+
+func test_scene_menger_boundary_pulse_collection_and_extraction() -> bool:
+	_remove_scene_test_files()
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var scene: LibraryVoidScene = _boot_scene_headless()
+	var ok: bool = true
+	ok = _check(scene.enter_menger_noclip("manual"), "entrada no Sub-Acervo falhou.") and ok
+	scene._menger_expedition.begin_expedition(
+		3502,
+		ArchivalDreadState.STAGE_0_ORDINARY,
+		[]
+	)
+	scene._menger_rig.apply_sector_visual_state(
+		scene._menger_expedition.evaluate_sector(Vector2i.ZERO)
+	)
+
+	scene._current_yaw = 0.0
+	scene._player_body.position = Vector3(13.2, MengerSpongeMath.FLOOR_Y, 0.0)
+	scene._update_walk_movement(0.2, Vector2(1.0, 0.0))
+	ok = _check(
+		scene._menger_expedition.sector == Vector2i.RIGHT
+		and scene._player_body.position.x < -12.0,
+		"cruzar a fronteira toroidal não iniciou transição para o setor adjacente."
+	) and ok
+
+	scene._trigger_menger_acoustic_pulse()
+	ok = _check(
+		scene._menger_expedition.pulse_cooldown_remaining > 0.0
+		and scene._menger_rig._pulse_active,
+		"pulso [F] não acionou o efeito e a recarga no setor."
+	) and ok
+
+	scene._collect_menger_sector_relic()
+	ok = _check(
+		scene._menger_expedition.carried_relic_ids.size() == 1,
+		"o setor atravessado não permitiu coletar a relíquia."
+	) and ok
+
+	scene._player_body.position = Vector3(-13.2, MengerSpongeMath.FLOOR_Y, 0.0)
+	scene._update_walk_movement(0.2, Vector2(-1.0, 0.0))
+	ok = _check(
+		scene._menger_expedition.sector == Vector2i.ZERO
+		and scene._menger_expedition.carried_relic_ids.size() == 1,
+		"retornar pelo corredor de entrada não preservou a relíquia na âncora."
+	) and ok
+
+	scene._extract_and_exit_menger_noclip()
+	ok = _check(
+		not scene.is_in_menger_noclip()
+		and scene._menger_store.get_extracted_slip_ids().has(MengerRelicCatalog.ID_SLIP_01)
+		and scene._menger_desk_relics_root != null
+		and not scene._menger_desk_slip_nodes.is_empty()
+		and scene._menger_desk_slip_nodes[0].visible,
+		"extração não atualizou o Menger store e o artefato físico na mesa."
+	) and ok
+	_dispose_scene_headless(scene)
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"fluxo completo de expedição deixou nós órfãos."
+	) and ok
+	_remove_scene_test_files()
+	return ok
+
+
 func test_menger_i18n_key_parity_and_placeholders() -> bool:
 	Localization.clear_cache()
 	var base: Dictionary = _load_json_dict(Localization.get_locale_file_path("pt_br"))
@@ -560,6 +869,12 @@ func test_menger_i18n_key_parity_and_placeholders() -> bool:
 			menger_keys.append(key)
 	menger_keys.sort()
 	var ok: bool = _check(not menger_keys.is_empty(), "nenhuma chave menger.* foi carregada em pt_br.")
+	for note_key: String in [
+		"menger.prompt.read_pedestal_note",
+		"menger.pedestal_note.title",
+		"menger.pedestal_note.body",
+	]:
+		ok = _check(menger_keys.has(note_key), "chave obrigatória ausente: %s." % note_key) and ok
 	for locale: String in LOCALES:
 		var table: Dictionary = _load_json_dict(Localization.get_locale_file_path(locale))
 		var local_keys: Array[String] = []
