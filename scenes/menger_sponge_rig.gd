@@ -6,10 +6,9 @@ const BEACON_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.72, 0.0)
 const BEACON_HIT_RADIUS: float = 0.65
 const RELIC_HIT_CENTER_OFFSET: Vector3 = Vector3(0.0, 0.90, 0.0)
 const RELIC_HIT_RADIUS: float = 0.62
-const PEDESTAL_NOTE_CENTER: Vector3 = Vector3(0.0, 0.37, 0.198)
-const PEDESTAL_NOTE_SIZE: Vector2 = Vector2(0.18, 0.22)
-const PEDESTAL_NOTE_ROTATION_X_RAD: float = -0.1194289
-const PEDESTAL_NOTE_ROTATION_Z_RAD: float = -0.0872664626
+const PEDESTAL_NOTE_CENTER: Vector3 = Vector3(0.0, 0.21, 0.30)
+const PEDESTAL_NOTE_SIZE: Vector2 = Vector2(0.22, 0.17)
+const PEDESTAL_NOTE_THICKNESS: float = 0.008
 
 const PULSE_DURATION_SEC: float = 1.65
 const PILLAR_SKEW_RAD: float = 0.0610865238 # ~3.5 graus
@@ -220,11 +219,14 @@ void fragment() {
 		float rim = pow(1.0 - ndv, 2.5) * 0.28;
 		col = vec3(0.54, 0.40, 0.20) * (0.72 + 0.48 * dir_light) + vec3(0.32, 0.24, 0.12) * rim;
 	} else if (v_mat_id < 0.9) {
-		// Papel de arquivo com pautas discretas a tinta.
-		vec3 paper = vec3(0.70, 0.60, 0.43) * (0.82 + 0.18 * dir_light);
+		// Papel creme legivel, com filete de luz suave sincronizado com a lanterna.
+		vec3 paper = vec3(0.91, 0.81, 0.62) * (0.84 + 0.16 * dir_light);
 		float row_phase = fract(v_material_uv.y * 5.0);
 		float ruled_line = 1.0 - smoothstep(0.465, 0.49, abs(row_phase - 0.5));
-		col = mix(paper, vec3(0.29, 0.24, 0.17), ruled_line * 0.42);
+		float edge = 1.0 - smoothstep(0.0, 0.10, min(v_material_uv.y, 1.0 - v_material_uv.y));
+		float lantern_pulse = 0.5 + 0.5 * sin(TIME * 2.4);
+		col = mix(paper, vec3(0.36, 0.28, 0.17), ruled_line * 0.22);
+		col += vec3(0.16, 0.095, 0.035) * edge * (0.20 + 0.18 * lantern_pulse);
 	} else {
 		// Nucleo iluminado: lanterna quente pulsante vs. artefato ambar discreto.
 		if (u_beacon_mode < 0.5) {
@@ -252,9 +254,11 @@ var _active: bool = false
 var _sponge_mm: MultiMeshInstance3D = null
 var _beacon_mesh: MeshInstance3D = null
 var _floor_bridge_mesh: MeshInstance3D = null
-var _lantern_mesh: ArrayMesh = null
+var _lantern_mesh_with_letter: ArrayMesh = null
+var _lantern_mesh_clean: ArrayMesh = null
 var _relic_niche_mesh: ArrayMesh = null
-var _lantern_tri_count: int = 0
+var _lantern_with_letter_tri_count: int = 0
+var _lantern_clean_tri_count: int = 0
 var _relic_niche_tri_count: int = 0
 var _sponge_material: ShaderMaterial = null
 var _beacon_material: ShaderMaterial = null
@@ -263,6 +267,7 @@ var _beacon_triangle_count: int = 0
 var _canonical_transforms: Array[Transform3D] = []
 var _skewed_instance_index: int = -1
 var _beacon_mode_is_relic: bool = false
+var _pedestal_letter_visible: bool = true
 var _pulse_active: bool = false
 var _pulse_origin: Vector3 = Vector3.ZERO
 var _pulse_radius: float = 0.0
@@ -340,16 +345,18 @@ func _ensure_nodes() -> void:
 	_sponge_mm.extra_cull_margin = 32.0
 	add_child(_sponge_mm)
 
-	_lantern_mesh = _build_lantern_mesh()
-	_lantern_tri_count = _count_array_mesh_triangles(_lantern_mesh)
+	_lantern_mesh_with_letter = _build_lantern_mesh(true)
+	_lantern_mesh_clean = _build_lantern_mesh(false)
+	_lantern_with_letter_tri_count = _count_array_mesh_triangles(_lantern_mesh_with_letter)
+	_lantern_clean_tri_count = _count_array_mesh_triangles(_lantern_mesh_clean)
 	_relic_niche_mesh = _build_relic_niche_mesh()
 	_relic_niche_tri_count = _count_array_mesh_triangles(_relic_niche_mesh)
 
-	_beacon_triangle_count = _lantern_tri_count
+	_beacon_triangle_count = _lantern_with_letter_tri_count
 	_beacon_mode_is_relic = false
 	_beacon_mesh = MeshInstance3D.new()
 	_beacon_mesh.name = "ReturnBeaconMesh"
-	_beacon_mesh.mesh = _lantern_mesh
+	_beacon_mesh.mesh = _lantern_mesh_with_letter
 	_beacon_mesh.material_override = _beacon_material
 	_beacon_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_beacon_mesh.position = beacon_local_pos
@@ -384,7 +391,7 @@ static func _count_array_mesh_triangles(mesh: ArrayMesh) -> int:
 	return 0
 
 
-func _build_lantern_mesh() -> ArrayMesh:
+func _build_lantern_mesh(include_letter: bool) -> ArrayMesh:
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Pedestal escalonado em pedra fosca (mat_id = 0.0).
@@ -405,16 +412,17 @@ func _build_lantern_mesh() -> ArrayMesh:
 	_append_box_to_surface(st, Vector3(-strut_offset, strut_center_y, strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
 	_append_box_to_surface(st, Vector3(strut_offset, strut_center_y, -strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
 	_append_box_to_surface(st, Vector3(-strut_offset, strut_center_y, -strut_offset), Vector3(0.032, strut_height, 0.032), 0.5)
-	# Nota de papel presa à face frontal do pedestal (2 tris; apenas na lanterna).
-	_append_pedestal_note_to_surface(st)
+	if include_letter:
+		_append_pedestal_note_to_surface(st)
+		_append_pedestal_tuning_fork_to_surface(st)
 	return st.commit()
 
 
 func _get_pedestal_note_basis() -> Basis:
-	return Basis(Vector3.RIGHT, PEDESTAL_NOTE_ROTATION_X_RAD) * Basis(
-		Vector3.BACK,
-		PEDESTAL_NOTE_ROTATION_Z_RAD
-	)
+	var x_axis: Vector3 = Vector3.RIGHT
+	var y_axis: Vector3 = Vector3(0.0, 0.9063078, -0.4226183)
+	var z_axis: Vector3 = x_axis.cross(y_axis).normalized()
+	return Basis(x_axis, y_axis, z_axis)
 
 
 func _append_pedestal_note_to_surface(st: SurfaceTool) -> void:
@@ -425,24 +433,44 @@ func _append_pedestal_note_to_surface(st: SurfaceTool) -> void:
 	var c: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(half_size.x, half_size.y, 0.0)
 	var d: Vector3 = PEDESTAL_NOTE_CENTER + note_basis * Vector3(-half_size.x, half_size.y, 0.0)
 	var normal: Vector3 = (note_basis * Vector3.BACK).normalized()
+	_emit_pedestal_note_face(st, a, b, c, d, normal)
+	var back_offset: Vector3 = -normal * PEDESTAL_NOTE_THICKNESS
+	_emit_quad(st, d + back_offset, c + back_offset, b + back_offset, a + back_offset, -normal, 0.0)
+	_emit_quad(st, a, d, d + back_offset, a + back_offset, Vector3.LEFT, 0.0)
+	_emit_quad(st, c, b, b + back_offset, c + back_offset, Vector3.RIGHT, 0.0)
+	_emit_quad(st, b, a, a + back_offset, b + back_offset, Vector3.DOWN, 0.0)
+	_emit_quad(st, d, c, c + back_offset, d + back_offset, Vector3.UP, 0.0)
+	# A narrow raised crease makes the folded edge visible in silhouette.
+	_append_box_to_surface(st, Vector3(0.035, 0.205, 0.35), Vector3(0.15, 0.008, 0.009), 0.82)
+
+
+func _emit_pedestal_note_face(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	d: Vector3,
+	normal: Vector3
+) -> void:
 	var positions: Array[Vector3]
-	var texcoords: Array[Vector2]
+	var uv_y: Array[float]
 	if (c - a).cross(b - a).dot(normal) >= 0.0:
 		positions = [a, b, c, a, c, d]
-		texcoords = [
-			Vector2(0.82, 0.0), Vector2(0.82, 0.0), Vector2(0.82, 1.0),
-			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 1.0),
-		]
+		uv_y = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0]
 	else:
 		positions = [a, d, c, a, c, b]
-		texcoords = [
-			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 1.0),
-			Vector2(0.82, 0.0), Vector2(0.82, 1.0), Vector2(0.82, 0.0),
-		]
+		uv_y = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
 	for vertex_index: int in range(positions.size()):
-		st.set_uv(texcoords[vertex_index])
+		st.set_uv(Vector2(0.82, uv_y[vertex_index]))
 		st.set_normal(normal)
 		st.add_vertex(positions[vertex_index])
+
+
+func _append_pedestal_tuning_fork_to_surface(st: SurfaceTool) -> void:
+	_append_box_to_surface(st, Vector3(-0.045, 0.21, 0.30), Vector3(0.012, 0.012, 0.055), 0.5)
+	_append_box_to_surface(st, Vector3(-0.045, 0.255, 0.278), Vector3(0.038, 0.010, 0.012), 0.5)
+	_append_box_to_surface(st, Vector3(-0.061, 0.25, 0.31), Vector3(0.009, 0.012, 0.045), 0.5)
+	_append_box_to_surface(st, Vector3(-0.029, 0.25, 0.31), Vector3(0.009, 0.012, 0.045), 0.5)
 
 
 func _build_relic_niche_mesh() -> ArrayMesh:
@@ -666,8 +694,10 @@ func apply_sector_visual_state(sector_info: Dictionary) -> void:
 
 	if is_anchor:
 		var anchor_pos: Vector3 = MengerSpongeMath.get_return_beacon_position()
-		_beacon_mesh.mesh = _lantern_mesh
-		_beacon_triangle_count = _lantern_tri_count
+		_beacon_mesh.mesh = _lantern_mesh_with_letter if _pedestal_letter_visible else _lantern_mesh_clean
+		_beacon_triangle_count = (
+			_lantern_with_letter_tri_count if _pedestal_letter_visible else _lantern_clean_tri_count
+		)
 		_beacon_mesh.position = anchor_pos
 		_beacon_mesh.rotation = Vector3.ZERO
 		_beacon_mesh.visible = true
@@ -775,6 +805,20 @@ func get_return_beacon_world_position() -> Vector3:
 	return position + local_beacon
 
 
+func set_pedestal_letter_visible(letter_visible: bool) -> void:
+	_ensure_nodes()
+	_pedestal_letter_visible = letter_visible
+	if _beacon_mesh != null and not _beacon_mode_is_relic:
+		_beacon_mesh.mesh = _lantern_mesh_with_letter if letter_visible else _lantern_mesh_clean
+		_beacon_triangle_count = (
+			_lantern_with_letter_tri_count if letter_visible else _lantern_clean_tri_count
+		)
+
+
+func is_pedestal_letter_visible() -> bool:
+	return _pedestal_letter_visible
+
+
 func get_pedestal_note_world_position() -> Vector3:
 	var local_note_pos: Vector3 = MengerSpongeMath.get_return_beacon_position() + PEDESTAL_NOTE_CENTER
 	if is_inside_tree():
@@ -822,7 +866,11 @@ func is_aiming_at_return_beacon(
 	max_distance: float = 5.5
 ) -> bool:
 	_ensure_nodes()
-	if _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+	if (
+		_beacon_mode_is_relic
+		or _beacon_mesh == null
+		or not _beacon_mesh.visible
+	):
 		return false
 	var center: Vector3 = get_return_beacon_world_position() + BEACON_HIT_CENTER_OFFSET
 	return _intersect_target_sphere(center, BEACON_HIT_RADIUS, ray_origin, ray_dir, max_distance)
@@ -834,7 +882,12 @@ func is_aiming_at_pedestal_note(
 	max_distance: float = 4.2
 ) -> bool:
 	_ensure_nodes()
-	if _beacon_mode_is_relic or _beacon_mesh == null or not _beacon_mesh.visible:
+	if (
+		not _pedestal_letter_visible
+		or _beacon_mode_is_relic
+		or _beacon_mesh == null
+		or not _beacon_mesh.visible
+	):
 		return false
 	var dir_len_sq: float = ray_dir.length_squared()
 	if dir_len_sq <= 0.000001 or max_distance <= 0.0:

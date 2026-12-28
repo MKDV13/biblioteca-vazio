@@ -203,6 +203,18 @@ func collect_current_sector_relic() -> Dictionary:
 func trigger_acoustic_pulse(has_tuning_fork: bool, has_amber_loupe: bool) -> Dictionary:
 	var info: Dictionary = evaluate_sector(sector)
 	var anomalous: bool = bool(info.get("anomaly_active", false))
+	if not has_tuning_fork:
+		return {
+			"triggered": false,
+			"reason": "no_tuning_fork",
+			"cooldown_remaining": pulse_cooldown_remaining,
+			"is_anomalous": anomalous,
+			"cue_variant": "",
+			"highlight_seams": false,
+			"niche_hint_dir": Vector2i.ZERO,
+			"distance_to_anchor": -1,
+			"wave_radius": PULSE_WAVE_RADIUS_BASE,
+		}
 	if pulse_cooldown_remaining > 0.0 or not active:
 		return {
 			"triggered": false,
@@ -276,7 +288,7 @@ func tick(delta: float) -> void:
 	pulse_cooldown_remaining = maxf(0.0, pulse_cooldown_remaining - delta)
 
 
-func get_hud_snapshot(has_amber_loupe: bool) -> Dictionary:
+func get_hud_snapshot(has_amber_loupe: bool, has_tuning_fork: bool = false) -> Dictionary:
 	var info: Dictionary = evaluate_sector(sector)
 	var snapshot: Dictionary = {
 		"active": active,
@@ -287,6 +299,7 @@ func get_hud_snapshot(has_amber_loupe: bool) -> Dictionary:
 		"has_relic": bool(info.get("has_relic", false)),
 		"anomaly_active": bool(info.get("anomaly_active", false)),
 		"pulse_cooldown_remaining": pulse_cooldown_remaining,
+		"has_tuning_fork": has_tuning_fork,
 	}
 	if has_amber_loupe:
 		snapshot["distance_to_anchor"] = absi(sector.x) + absi(sector.y)

@@ -329,6 +329,7 @@ var _menger_desk_relics_root: Node3D = null
 var _menger_desk_slip_nodes: Array[MeshInstance3D] = []
 var _menger_desk_codex_node: MeshInstance3D = null
 var _menger_desk_fork_node: MeshInstance3D = null
+var _menger_desk_letter_node: MeshInstance3D = null
 var _menger_desk_loupe_node: MeshInstance3D = null
 var _menger_slip_cycle_index: int = 0
 var _current_architecture_tier_info: Dictionary = {}
@@ -813,7 +814,6 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	_remove_menger_pedestal_note_file()
 	_restore_base_window_title()
 	if _scheduler != null:
 		_scheduler.get_dread_state().end_window_title_anomaly()
@@ -4970,7 +4970,6 @@ static func resolve_recent_books_stack_entries(
 			"is_fallback": is_fallback,
 			"stack_index": stack_idx,
 		})
-
 	return resolved
 
 
@@ -6966,7 +6965,10 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 	if _in_menger_noclip:
 		var sector_info: Dictionary = _menger_expedition.evaluate_sector(_menger_expedition.sector)
 		if bool(sector_info.get("is_anchor", false)) and _is_player_targeting_menger_pedestal_note(screen_pos):
-			_open_menger_pedestal_note()
+			if _menger_store != null and not _menger_store.is_pedestal_letter_claimed():
+				_claim_menger_pedestal_letter()
+			else:
+				_open_menger_pedestal_note()
 			return true
 		if bool(sector_info.get("is_anchor", false)) and _is_player_targeting_menger_beacon(screen_pos):
 			_extract_and_exit_menger_noclip()
@@ -7703,7 +7705,6 @@ func _on_reader_closed() -> void:
 	_left_pressing = false
 	if _menger_pedestal_note_open:
 		_menger_pedestal_note_open = false
-		_remove_menger_pedestal_note_file()
 		_sync_modal_ui_state()
 		if _in_menger_noclip:
 			if _hud != null:
@@ -10418,7 +10419,8 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 	if _hud == null:
 		return
 	var has_loupe: bool = _menger_store != null and _menger_store.has_amber_loupe()
-	var snap: Dictionary = _menger_expedition.get_hud_snapshot(has_loupe)
+	var has_fork: bool = _menger_store != null and _menger_store.has_tuning_fork()
+	var snap: Dictionary = _menger_expedition.get_hud_snapshot(has_loupe, has_fork)
 	var parts: Array[String] = [
 		Localization.t("menger.hud.coordinate", {
 			"coord": str(snap.get("display_coord", "0·0")),
@@ -10427,8 +10429,9 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 		Localization.t("menger.hud.carried_relics", {
 			"count": int(snap.get("carried_count", 0)),
 		}),
-		Localization.t("menger.hud.pulse"),
 	]
+	if bool(snap.get("has_tuning_fork", false)):
+		parts.append(Localization.t("menger.hud.pulse_fork_hint"))
 	if snap.has("distance_to_anchor"):
 		parts.append(Localization.t("menger.hud.distance_to_anchor", {
 			"distance": int(snap.get("distance_to_anchor", 0)),
@@ -10551,67 +10554,40 @@ func _extract_and_exit_menger_noclip() -> void:
 		)
 
 
+func _claim_menger_pedestal_letter() -> bool:
+	if _menger_store == null or not _menger_store.claim_pedestal_letter():
+		return false
+	_save_menger_store_if_configured()
+	if _menger_rig != null:
+		_menger_rig.set_pedestal_letter_visible(false)
+	if _audio_player != null:
+		_audio_player.play_menger_relic_chime(false)
+	_update_menger_hud_status()
+	_refresh_menger_desk_relics_visuals()
+	return _open_menger_pedestal_note()
+
+
 func _open_menger_pedestal_note() -> bool:
 	if (
-		not _in_menger_noclip
-		or _reader_panel == null
-		or not bool(_menger_expedition.evaluate_sector(_menger_expedition.sector).get("is_anchor", false))
+		_reader_panel == null
+		or (
+			_in_menger_noclip
+			and not bool(_menger_expedition.evaluate_sector(_menger_expedition.sector).get("is_anchor", false))
+		)
+		or (
+			not _in_menger_noclip
+			and (_menger_store == null or not _menger_store.is_pedestal_letter_claimed())
+		)
 	):
 		return false
 	var title: String = Localization.t("menger.pedestal_note.title")
 	var body: String = Localization.t("menger.pedestal_note.body")
-	var note_file: FileAccess = FileAccess.open(MENGER_PEDESTAL_NOTE_TEMP_PATH, FileAccess.WRITE)
-	if note_file == null:
-		printerr(
-			"Não foi possível preparar a nota do pedestal: erro %d."
-			% FileAccess.get_open_error()
-		)
-		return false
-	note_file.store_string(body)
-	note_file.close()
-
-	var source_id: String = "menger:pedestal_note"
-	var note_source: SourceRecord = SourceRecord.new(
-		source_id,
-		title,
-		"text",
-		0,
-		"",
-		MENGER_PEDESTAL_NOTE_TEMP_PATH,
-		1,
-		"page",
-		"#8B7958",
-		body
-	)
-	var note_items: Array[ShelfItem] = [
-		ShelfItem.new(
-			null,
-			note_source,
-			source_id,
-			"page:1",
-			title,
-			note_source.get_spine_color()
-		),
-	]
-	var note_projection: ShelfProjection = ShelfProjection.new(
-		source_id,
-		title,
-		"ephemeral_note",
-		"",
-		note_items
-	)
 	_prepare_for_modal(_reader_panel)
 	_menger_pedestal_note_open = true
-	_reader_panel.open_projection(note_projection, _snapshot, 0)
+	_reader_panel.open_ephemeral_note(title, body)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
 	return true
-
-
-func _remove_menger_pedestal_note_file() -> void:
-	var fs_path: String = ProjectSettings.globalize_path(MENGER_PEDESTAL_NOTE_TEMP_PATH)
-	if FileAccess.file_exists(fs_path):
-		DirAccess.remove_absolute(fs_path)
 
 
 func _build_menger_desk_relics() -> void:
@@ -10695,7 +10671,33 @@ func _build_menger_desk_relics() -> void:
 	_menger_desk_fork_node.visible = false
 	_menger_desk_relics_root.add_child(_menger_desk_fork_node)
 
-	# 4. Lupa Âmbar (cabo + aro de latão + lente âmbar)
+	# 4. Carta dobrada deixada no pedestal.
+	_menger_desk_letter_node = MeshInstance3D.new()
+	_menger_desk_letter_node.name = "MengerPedestalLetterMesh"
+	var letter_mat: StandardMaterial3D = StandardMaterial3D.new()
+	letter_mat.albedo_color = Color(0.91, 0.83, 0.67, 1.0)
+	letter_mat.roughness = 0.92
+	var letter_mesh: BoxMesh = BoxMesh.new()
+	letter_mesh.size = Vector3(0.15, 0.006, 0.19)
+	_menger_desk_letter_node.mesh = letter_mesh
+	_menger_desk_letter_node.material_override = letter_mat
+	_menger_desk_letter_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_menger_desk_letter_node.position = MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER + Vector3(0.0, 0.004, 0.0)
+	_menger_desk_letter_node.rotation = Vector3(0.0, deg_to_rad(-8.0), deg_to_rad(-5.0))
+	_menger_desk_letter_node.visible = false
+	var folded_half: MeshInstance3D = MeshInstance3D.new()
+	folded_half.name = "MengerPedestalLetterFold"
+	var folded_mesh: BoxMesh = BoxMesh.new()
+	folded_mesh.size = Vector3(0.15, 0.006, 0.095)
+	folded_half.mesh = folded_mesh
+	folded_half.material_override = letter_mat
+	folded_half.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	folded_half.position = Vector3(0.0, 0.006, -0.047)
+	folded_half.rotation.x = deg_to_rad(22.0)
+	_menger_desk_letter_node.add_child(folded_half)
+	_menger_desk_relics_root.add_child(_menger_desk_letter_node)
+
+	# 5. Lupa Âmbar (cabo + aro de latão + lente âmbar)
 	_menger_desk_loupe_node = MeshInstance3D.new()
 	_menger_desk_loupe_node.name = "MengerAmberLoupeMesh"
 	var rim_mesh: TorusMesh = TorusMesh.new()
@@ -10787,6 +10789,10 @@ func _refresh_menger_desk_relics_visuals() -> void:
 		_menger_desk_codex_node.visible = _menger_store != null and _menger_store.has_codex()
 	if _menger_desk_fork_node != null and is_instance_valid(_menger_desk_fork_node):
 		_menger_desk_fork_node.visible = _menger_store != null and _menger_store.has_tuning_fork()
+	if _menger_desk_letter_node != null and is_instance_valid(_menger_desk_letter_node):
+		_menger_desk_letter_node.visible = (
+			_menger_store != null and _menger_store.is_pedestal_letter_claimed()
+		)
 	if _menger_desk_loupe_node != null and is_instance_valid(_menger_desk_loupe_node):
 		_menger_desk_loupe_node.visible = _menger_store != null and _menger_store.has_amber_loupe()
 
@@ -10814,6 +10820,12 @@ func _pick_menger_desk_relic_at(screen_pos: Vector2) -> String:
 			"id": MengerRelicCatalog.ID_TUNING_FORK,
 			"min": MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(-0.06, -0.01, -0.09),
 			"max": MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(0.06, 0.04, 0.09),
+		})
+	if _menger_store.is_pedestal_letter_claimed():
+		candidates.append({
+			"id": "pedestal_letter",
+			"min": MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER + Vector3(-0.09, -0.01, -0.11),
+			"max": MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER + Vector3(0.09, 0.04, 0.11),
 		})
 	if _menger_store.has_amber_loupe():
 		candidates.append({
@@ -10847,6 +10859,8 @@ func _get_menger_desk_relic_hint(slot_id: String) -> String:
 		return Localization.t("menger.relic.menger_codex_sub_archive.title")
 	if slot_id == MengerRelicCatalog.ID_TUNING_FORK:
 		return Localization.t("menger.relic.menger_tool_tuning_fork.title")
+	if slot_id == "pedestal_letter":
+		return Localization.t("menger.prompt.desk_pedestal_letter")
 	if slot_id == MengerRelicCatalog.ID_AMBER_LOUPE:
 		return Localization.t("menger.relic.menger_tool_amber_loupe.title")
 	return ""
@@ -10869,6 +10883,8 @@ func _interact_menger_desk_relic(slot_id: String) -> void:
 			_audio_player.play_menger_relic_chime(false)
 		if _hud != null:
 			_hud.trigger_subliminal_whisper(Localization.t("menger.relic.menger_tool_tuning_fork.desc"), 3.0)
+	elif slot_id == "pedestal_letter":
+		_open_menger_pedestal_note()
 	elif slot_id == MengerRelicCatalog.ID_AMBER_LOUPE:
 		if _hud != null:
 			_hud.trigger_subliminal_whisper(Localization.t("menger.relic.menger_tool_amber_loupe.desc"), 3.0)
@@ -10902,6 +10918,9 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 	var dread_stage: int = _scheduler.get_dread_stage() if _scheduler != null else 0
 	_menger_expedition.begin_expedition(exp_seed, dread_stage, owned_ids)
 	_menger_rig.set_active(true)
+	_menger_rig.set_pedestal_letter_visible(
+		_menger_store == null or not _menger_store.is_pedestal_letter_claimed()
+	)
 	_menger_rig.apply_sector_visual_state(_menger_expedition.evaluate_sector(Vector2i.ZERO))
 
 	if _void_environment != null:

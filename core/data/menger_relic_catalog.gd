@@ -15,6 +15,7 @@ const ID_CODEX: String = "menger_codex_sub_archive"
 const DESK_SLOT_SLIP_STACK: Vector3 = Vector3(-0.68, 0.82, -0.36)
 const DESK_SLOT_CODEX: Vector3 = Vector3(-0.46, 0.82, -0.36)
 const DESK_SLOT_TUNING_FORK: Vector3 = Vector3(-0.56, 0.82, 0.37)
+const DESK_SLOT_PEDESTAL_LETTER: Vector3 = Vector3(-0.38, 0.82, 0.38)
 const DESK_SLOT_AMBER_LOUPE: Vector3 = Vector3(0.56, 0.82, 0.37)
 
 const _RELICS: Array[Dictionary] = [
@@ -23,7 +24,7 @@ const _RELICS: Array[Dictionary] = [
 	{"id": ID_SLIP_03, "kind": "slip", "min_depth": 3, "clue_anomaly": "acoustic_dissonance"},
 	{"id": ID_SLIP_04, "kind": "slip", "min_depth": 4, "clue_anomaly": "slate_inversion"},
 	{"id": ID_SLIP_05, "kind": "slip", "min_depth": 5, "clue_anomaly": "dead_glow"},
-	{"id": ID_TUNING_FORK, "kind": "tool", "min_depth": 2},
+	{"id": ID_TUNING_FORK, "kind": "tool", "min_depth": 2, "origin": "pedestal"},
 	{"id": ID_AMBER_LOUPE, "kind": "tool", "min_depth": 4},
 	{"id": ID_CODEX, "kind": "codex", "min_depth": 6},
 ]
@@ -60,7 +61,12 @@ static func get_eligible_relics_for_depth(
 	var result: Array[Dictionary] = []
 	for relic: Dictionary in _RELICS:
 		var relic_id: String = str(relic["id"])
-		if int(relic["min_depth"]) > depth or owned_ids.has(relic_id) or carried_ids.has(relic_id):
+		if (
+			str(relic.get("origin", "")) == "pedestal"
+			or int(relic["min_depth"]) > depth
+			or owned_ids.has(relic_id)
+			or carried_ids.has(relic_id)
+		):
 			continue
 		result.append(relic.duplicate(true))
 	result.sort_custom(

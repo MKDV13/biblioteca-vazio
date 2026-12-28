@@ -287,6 +287,19 @@ func test_relic_catalog_readable_definitions_and_apocrypha_count() -> bool:
 		and not MengerRelicCatalog.is_readable_relic(MengerRelicCatalog.ID_TUNING_FORK),
 		"contagem, unicidade ou classificação de leitura das oito relíquias divergiu."
 	) and ok
+	var eligible_relics: Array[Dictionary] = MengerRelicCatalog.get_eligible_relics_for_depth(
+		8,
+		[],
+		[]
+	)
+	var fork_is_eligible: bool = false
+	for eligible_relic: Dictionary in eligible_relics:
+		if str(eligible_relic.get("id", "")) == MengerRelicCatalog.ID_TUNING_FORK:
+			fork_is_eligible = true
+	ok = _check(
+		not fork_is_eligible,
+		"diapasão ainda aparece como relíquia elegível nos nichos."
+	) and ok
 
 	for readable_id: String in [
 		MengerRelicCatalog.ID_SLIP_01,
@@ -335,7 +348,6 @@ func test_expedition_store_atomic_roundtrip_and_validation() -> bool:
 	var added: Array[String] = store.record_extraction(
 		[
 			MengerRelicCatalog.ID_SLIP_01,
-			MengerRelicCatalog.ID_TUNING_FORK,
 			MengerRelicCatalog.ID_SLIP_01,
 			"unknown_relic",
 		],
@@ -343,12 +355,20 @@ func test_expedition_store_atomic_roundtrip_and_validation() -> bool:
 		3
 	)
 	ok = _check(
-		added == [MengerRelicCatalog.ID_SLIP_01, MengerRelicCatalog.ID_TUNING_FORK]
-		and store.get_extracted_relic_ids().size() == 2
-		and store.has_tuning_fork()
+		added == [MengerRelicCatalog.ID_SLIP_01]
+		and store.get_extracted_relic_ids().size() == 1
+		and not store.has_tuning_fork()
 		and not store.has_amber_loupe()
 		and not store.has_codex(),
 		"record_extraction() não filtrou ou deduplicou IDs de forma estável."
+	) and ok
+	ok = _check(
+		store.claim_pedestal_letter()
+		and store.is_pedestal_letter_claimed()
+		and store.has_tuning_fork()
+		and not store.claim_pedestal_letter()
+		and store.get_extracted_relic_ids().count(MengerRelicCatalog.ID_TUNING_FORK) == 1,
+		"marco da carta não desbloqueou o diapasão de forma idempotente."
 	) and ok
 	ok = _check(
 		store.mark_relic_read(MengerRelicCatalog.ID_SLIP_01)
@@ -390,6 +410,15 @@ func test_expedition_store_atomic_roundtrip_and_validation() -> bool:
 		and loaded.to_dict() == store.to_dict()
 		and loaded.read_relic_ids == [MengerRelicCatalog.ID_SLIP_01],
 		"round-trip de persistência não preservou estado."
+	) and ok
+	ok = _check(
+		_write_text(
+			TEMP_SCHEMA_PATH,
+			"{\"schema_version\":\"1.0.0\",\"extracted_relic_ids\":[],\"read_relic_ids\":[],\"max_depth_reached\":0,\"total_extractions\":0,\"total_rearchives\":0,\"total_sectors_visited\":0}"
+		)
+		and loaded.load_from_path(TEMP_SCHEMA_PATH)
+		and not loaded.is_pedestal_letter_claimed(),
+		"store antigo sem pedestal_letter_claimed não carregou retrocompativelmente."
 	) and ok
 
 	ok = _check(
@@ -540,6 +569,14 @@ func test_expedition_state_transitions_collection_and_pulse() -> bool:
 	) and ok
 
 	state.begin_expedition(3504, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	var locked_pulse: Dictionary = state.trigger_acoustic_pulse(false, false)
+	ok = _check(
+		not bool(locked_pulse.get("triggered", true))
+		and str(locked_pulse.get("reason", "")) == "no_tuning_fork"
+		and is_zero_approx(float(locked_pulse.get("cooldown_remaining", -1.0)))
+		and is_zero_approx(state.pulse_cooldown_remaining),
+		"pulso sem diapasão não foi bloqueado sem alterar a recarga."
+	) and ok
 	var pulse: Dictionary = state.trigger_acoustic_pulse(true, true)
 	ok = _check(
 		bool(pulse.get("triggered", false))
@@ -550,17 +587,17 @@ func test_expedition_state_transitions_collection_and_pulse() -> bool:
 		"upgrades de pulso não aplicaram recarga, raio, destaque e distância."
 	) and ok
 	ok = _check(
-		not bool(state.trigger_acoustic_pulse(false, false)["triggered"]),
+		not bool(state.trigger_acoustic_pulse(true, false)["triggered"]),
 		"pulso foi aceito durante cooldown."
 	) and ok
 	state.tick(2.0)
-	var base_pulse: Dictionary = state.trigger_acoustic_pulse(false, false)
+	var base_pulse: Dictionary = state.trigger_acoustic_pulse(true, false)
 	ok = _check(
 		bool(base_pulse.get("triggered", false))
-		and is_equal_approx(float(base_pulse["cooldown_remaining"]), MengerExpeditionState.PULSE_COOLDOWN_BASE_SEC)
-		and float(base_pulse["wave_radius"]) == MengerExpeditionState.PULSE_WAVE_RADIUS_BASE
+		and is_equal_approx(float(base_pulse["cooldown_remaining"]), MengerExpeditionState.PULSE_COOLDOWN_FORK_SEC)
+		and float(base_pulse["wave_radius"]) == MengerExpeditionState.PULSE_WAVE_RADIUS_FORK
 		and not bool(base_pulse["highlight_seams"]),
-		"pulso base não respeitou cooldown e raio sem ferramentas."
+		"pulso com diapasão não respeitou cooldown e raio."
 	) and ok
 
 	var stage_zero: MengerExpeditionState = MengerExpeditionState.new()
@@ -665,6 +702,11 @@ func test_menger_rig_budget_note_targeting_and_beacon_ray() -> bool:
 		"orçamento do rig excedeu três nós renderizáveis ou 8000 triângulos."
 	) and ok
 	ok = _check(
+		rig.is_pedestal_letter_visible()
+		and rig._beacon_mesh.mesh == rig._lantern_mesh_with_letter,
+		"variante inicial da lanterna não exibe carta e diapasão."
+	) and ok
+	ok = _check(
 		_count_dynamic_lights(rig) == 0
 		and _count_collision_shapes(rig) == 0
 		and _check_shadows_off(rig),
@@ -681,6 +723,20 @@ func test_menger_rig_budget_note_targeting_and_beacon_ray() -> bool:
 			Vector3.FORWARD
 		),
 		"mira analítica da nota não respeitou face, direção ou distância."
+	) and ok
+	rig.set_pedestal_letter_visible(false)
+	ok = _check(
+		not rig.is_pedestal_letter_visible()
+		and rig._beacon_mesh.mesh == rig._lantern_mesh_clean
+		and rig.get_total_triangle_count() <= 8000
+		and not rig.is_aiming_at_pedestal_note(note_ray_origin, Vector3.FORWARD),
+		"variante limpa excedeu orçamento ou deixou a carta selecionável."
+	) and ok
+	rig.set_pedestal_letter_visible(true)
+	ok = _check(
+		rig.get_total_triangle_count() <= 8000
+		and rig.is_aiming_at_pedestal_note(note_ray_origin, Vector3.FORWARD),
+		"variante com carta não foi restaurada dentro do orçamento."
 	) and ok
 
 	var beacon_pos: Vector3 = rig.get_return_beacon_world_position()
@@ -721,8 +777,17 @@ func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
 
 	ok = _check(
 		scene.enter_menger_noclip("manual")
-		and not scene._hud.is_shelves_toggle_visible(),
+		and not scene._hud.is_shelves_toggle_visible()
+		and scene._menger_rig.is_pedestal_letter_visible()
+		and not scene._menger_store.has_tuning_fork(),
 		"entrar no Sub-Acervo não ocultou o botão [Q]."
+	) and ok
+	scene._trigger_menger_acoustic_pulse()
+	ok = _check(
+		not scene._menger_rig._pulse_active
+		and is_zero_approx(scene._menger_expedition.pulse_cooldown_remaining)
+		and not scene._hud._toast_label.text.contains("[F]"),
+		"pulso ou hint [F] apareceu antes de obter o diapasão."
 	) and ok
 
 	var shelves_before: bool = scene._has_raised_shelves()
@@ -736,12 +801,28 @@ func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
 	) and ok
 
 	ok = _check(
-		scene._open_menger_pedestal_note()
+		scene._claim_menger_pedestal_letter()
 		and scene._reader_panel.visible
+		and scene._menger_store.is_pedestal_letter_claimed()
+		and scene._menger_store.has_tuning_fork()
+		and not scene._menger_rig.is_pedestal_letter_visible()
+		and scene._hud._toast_label.text.contains(
+			Localization.t("menger.hud.pulse_fork_hint")
+		)
 		and scene._reader_panel._text_view.text.contains(
 			Localization.t("menger.pedestal_note.body")
 		),
-		"nota efêmera não abriu no ReaderPanel com o texto localizado."
+		"coleta não desbloqueou o diapasão, ocultou a carta e abriu a nota."
+	) and ok
+	ok = _check(
+		scene._reader_panel._clean_note_mode
+		and not scene._reader_panel._left_col.visible
+		and not scene._reader_panel._right_scroll.visible
+		and not scene._reader_panel._export_md_button.visible
+		and not scene._reader_panel._navigation_row.visible
+		and not scene._reader_panel._viewer_header_label.visible
+		and scene._reader_panel._header_title_label.text == Localization.t("menger.pedestal_note.title"),
+		"modo nota limpa deixou controles de livro visíveis ou duplicou o título."
 	) and ok
 	ok = _check(
 		(scene._snapshot.sources.size() if scene._snapshot != null else 0) == source_count_before
@@ -767,17 +848,60 @@ func test_scene_menger_note_visibility_and_ephemeral_reader() -> bool:
 	) and ok
 
 	ok = _check(
-		scene._open_menger_pedestal_note() and scene._reader_panel.visible,
-		"não foi possível reabrir a nota para validar o fechamento pelo painel."
+		scene.exit_menger_noclip()
+		and scene._menger_desk_fork_node.visible
+		and scene._menger_desk_letter_node.visible,
+		"carta e diapasão não foram exibidos na mesa após a coleta."
+	) and ok
+	scene._interact_menger_desk_relic("pedestal_letter")
+	ok = _check(
+		scene._reader_panel.visible
+		and scene._reader_panel._clean_note_mode
+		and scene._reader_panel._text_view.text.contains(
+			Localization.t("menger.pedestal_note.body")
+		),
+		"clique na carta da mesa não abriu a nota limpa."
 	) and ok
 	if scene._reader_panel.visible:
 		scene._reader_panel.close_reader()
 	ok = _check(
 		not scene._reader_panel.visible
-		and scene.is_in_menger_noclip()
-		and not scene._hud.is_shelves_toggle_visible(),
-		"fechar a nota pelo ReaderPanel encerrou a expedição ou exibiu [Q]."
+		and not scene.is_in_menger_noclip()
+		and scene._hud.is_shelves_toggle_visible(),
+		"fechar a carta da mesa não retornou ao fluxo normal."
 	) and ok
+	ok = _check(
+		scene.enter_menger_noclip("manual")
+		and not scene._menger_rig.is_pedestal_letter_visible()
+		and scene._menger_store.has_tuning_fork()
+		and scene._hud._toast_label.text.contains(
+			Localization.t("menger.hud.pulse_fork_hint")
+		),
+		"reentrada mostrou carta já coletada ou ocultou o hint do diapasão."
+	) and ok
+	scene._trigger_menger_acoustic_pulse()
+	ok = _check(
+		scene._menger_rig._pulse_active
+		and scene._menger_expedition.pulse_cooldown_remaining > 0.0,
+		"pulso não funcionou após desbloquear o diapasão."
+	) and ok
+	var normal_projection: ShelfProjection = ShelfProjection.new(
+		"test:normal-reader",
+		"Livro comum",
+		"test",
+		"",
+		[]
+	)
+	scene._reader_panel.open_projection(normal_projection, scene._snapshot, 0)
+	ok = _check(
+		not scene._reader_panel._clean_note_mode
+		and scene._reader_panel._left_col.visible
+		and scene._reader_panel._right_scroll.visible
+		and scene._reader_panel._export_md_button.visible
+		and scene._reader_panel._navigation_row.visible,
+		"abrir um livro comum não restaurou todos os controles do ReaderPanel."
+	) and ok
+	scene._reader_panel.close_reader()
 
 	ok = _check(
 		scene.exit_menger_noclip()
@@ -802,10 +926,11 @@ func test_scene_menger_boundary_pulse_collection_and_extraction() -> bool:
 	var scene: LibraryVoidScene = _boot_scene_headless()
 	var ok: bool = true
 	ok = _check(scene.enter_menger_noclip("manual"), "entrada no Sub-Acervo falhou.") and ok
+	scene._menger_store.claim_pedestal_letter()
 	scene._menger_expedition.begin_expedition(
 		3502,
 		ArchivalDreadState.STAGE_0_ORDINARY,
-		[]
+		scene._menger_store.get_extracted_relic_ids()
 	)
 	scene._menger_rig.apply_sector_visual_state(
 		scene._menger_expedition.evaluate_sector(Vector2i.ZERO)
@@ -871,8 +996,10 @@ func test_menger_i18n_key_parity_and_placeholders() -> bool:
 	var ok: bool = _check(not menger_keys.is_empty(), "nenhuma chave menger.* foi carregada em pt_br.")
 	for note_key: String in [
 		"menger.prompt.read_pedestal_note",
+		"menger.prompt.desk_pedestal_letter",
 		"menger.pedestal_note.title",
 		"menger.pedestal_note.body",
+		"menger.hud.pulse_fork_hint",
 	]:
 		ok = _check(menger_keys.has(note_key), "chave obrigatória ausente: %s." % note_key) and ok
 	for locale: String in LOCALES:
@@ -893,6 +1020,11 @@ func test_menger_i18n_key_parity_and_placeholders() -> bool:
 				not value.is_empty()
 				and _extract_placeholders(value) == _extract_placeholders(str(base[key])),
 				"valor vazio ou placeholders divergentes em %s/%s." % [locale, key]
+			) and ok
+		if table.has("menger.pedestal_note.body"):
+			ok = _check(
+				not str(table["menger.pedestal_note.body"]).contains("[F]"),
+				"corpo da carta menciona [F] em %s." % locale
 			) and ok
 		Localization.set_locale(locale)
 		for relic_id: String in [MengerRelicCatalog.ID_SLIP_01, MengerRelicCatalog.ID_CODEX]:

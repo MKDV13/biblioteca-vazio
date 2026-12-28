@@ -6,6 +6,7 @@ const SCHEMA_VERSION: String = "1.0.0"
 
 var extracted_relic_ids: Array[String] = []
 var read_relic_ids: Array[String] = []
+var pedestal_letter_claimed: bool = false
 var max_depth_reached: int = 0
 var total_extractions: int = 0
 var total_rearchives: int = 0
@@ -16,6 +17,7 @@ var last_error: String = ""
 func reset() -> void:
 	extracted_relic_ids.clear()
 	read_relic_ids.clear()
+	pedestal_letter_claimed = false
 	max_depth_reached = 0
 	total_extractions = 0
 	total_rearchives = 0
@@ -78,6 +80,20 @@ func has_tuning_fork() -> bool:
 	return has_relic(MengerRelicCatalog.ID_TUNING_FORK)
 
 
+func is_pedestal_letter_claimed() -> bool:
+	return pedestal_letter_claimed
+
+
+func claim_pedestal_letter() -> bool:
+	if pedestal_letter_claimed:
+		return false
+	pedestal_letter_claimed = true
+	if not extracted_relic_ids.has(MengerRelicCatalog.ID_TUNING_FORK):
+		extracted_relic_ids.append(MengerRelicCatalog.ID_TUNING_FORK)
+	last_error = ""
+	return true
+
+
 func has_amber_loupe() -> bool:
 	return has_relic(MengerRelicCatalog.ID_AMBER_LOUPE)
 
@@ -138,6 +154,7 @@ func to_dict() -> Dictionary:
 		"schema_version": SCHEMA_VERSION,
 		"extracted_relic_ids": extracted_relic_ids.duplicate(),
 		"read_relic_ids": read_relic_ids.duplicate(),
+		"pedestal_letter_claimed": pedestal_letter_claimed,
 		"max_depth_reached": max_depth_reached,
 		"total_extractions": total_extractions,
 		"total_rearchives": total_rearchives,
@@ -184,6 +201,10 @@ func _load_single_file(path: String) -> bool:
 	if not (extracted_var is Array) or not (read_var is Array):
 		last_error = "Store relic ID fields must be arrays."
 		return false
+	var pedestal_letter_claimed_var: Variant = root.get("pedestal_letter_claimed", false)
+	if not (pedestal_letter_claimed_var is bool):
+		last_error = "Store pedestal_letter_claimed field must be a boolean."
+		return false
 	var max_depth_var: Variant = root.get("max_depth_reached", null)
 	var extractions_var: Variant = root.get("total_extractions", null)
 	var rearchives_var: Variant = root.get("total_rearchives", null)
@@ -219,6 +240,7 @@ func _load_single_file(path: String) -> bool:
 	total_extractions = int(extractions_var)
 	total_rearchives = int(rearchives_var)
 	total_sectors_visited = int(visited_var)
+	pedestal_letter_claimed = bool(pedestal_letter_claimed_var)
 	last_error = ""
 	return true
 

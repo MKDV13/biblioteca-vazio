@@ -134,6 +134,7 @@ var _current_item_index: int = -1
 var _current_texture: ImageTexture = null
 var _current_pdf_showing_image: bool = false
 var _prefer_image_mode: bool = false
+var _clean_note_mode: bool = false
 
 var _reading_theme: String = THEME_PAPER
 var _font_size_px: int = DEFAULT_FONT_SIZE
@@ -158,6 +159,7 @@ var _zoom_label: Label = null
 var _focus_button: Button = null
 var _left_col: VBoxContainer = null
 var _right_scroll: ScrollContainer = null
+var _navigation_row: HFlowContainer = null
 
 var _header_title_label: Label = null
 var _theme_selector: OptionButton = null
@@ -490,6 +492,7 @@ func open_projection(
 	initial_index: int = 0,
 	armed_color: String = ""
 ) -> void:
+	_set_clean_note_mode(false)
 	_projection = projection
 	_snapshot = snapshot
 	_current_item_index = -1
@@ -499,6 +502,69 @@ func open_projection(
 	visible = true
 	_refresh_projection_view(initial_index)
 	show_feedback("", false)
+
+
+func open_ephemeral_note(title: String, body: String) -> void:
+	var source_id: String = "ephemeral:pedestal_letter"
+	var note_source: SourceRecord = SourceRecord.new(
+		source_id,
+		title,
+		"text",
+		0,
+		"",
+		"",
+		1,
+		"page",
+		"#8B7958",
+		body
+	)
+	var note_projection: ShelfProjection = ShelfProjection.new(
+		source_id,
+		title,
+		"ephemeral_note",
+		"",
+		[
+			ShelfItem.new(
+				null,
+				note_source,
+				source_id,
+				"page:1",
+				title,
+				note_source.get_spine_color()
+			),
+		]
+	)
+	open_projection(note_projection, _snapshot, 0)
+	_set_clean_note_mode(true)
+	if _header_title_label != null:
+		_header_title_label.text = title
+		_header_title_label.tooltip_text = title
+	if _viewer_header_label != null:
+		_viewer_header_label.text = ""
+		_viewer_header_label.visible = false
+	if _text_view != null:
+		_text_view.text = body
+		_set_text_visible(true)
+	if _fallback_panel != null:
+		_fallback_panel.visible = false
+	if _media_notice_label != null:
+		_set_media_notice("")
+
+
+func _set_clean_note_mode(enabled: bool) -> void:
+	_clean_note_mode = enabled
+	if enabled:
+		_set_focus_mode(false)
+	if _left_col != null:
+		_left_col.visible = not enabled
+	if _right_scroll != null:
+		_right_scroll.visible = not enabled
+	if _export_md_button != null:
+		_export_md_button.visible = not enabled
+	if _navigation_row != null:
+		_navigation_row.visible = not enabled
+	if _viewer_header_label != null:
+		_viewer_header_label.visible = not enabled
 
 
 func refresh_postits(
@@ -538,6 +604,8 @@ func close_reader() -> void:
 	_media_loader.clear_cache()
 	_clear_chapter_tree()
 	_projection = null
+	_clean_note_mode = false
+	_set_clean_note_mode(false)
 	_current_item_index = -1
 	_current_pdf_showing_image = false
 	_prefer_image_mode = false
@@ -608,7 +676,7 @@ func _refresh_projection_view(requested_index: int) -> void:
 		return
 
 	if _header_title_label != null:
-		_header_title_label.text = Localization.t("reader.shelf_header", {
+		_header_title_label.text = _projection.title if _clean_note_mode else Localization.t("reader.shelf_header", {
 			"title": _projection.title,
 			"count": _projection.items.size(),
 		})
@@ -731,7 +799,11 @@ func _select_item(index: int) -> void:
 
 	var item: ShelfItem = _projection.items[index]
 	var source_title: String = item.source.title if item.source != null else item.source_id
-	_viewer_header_label.text = "%s — %s (%s)" % [item.display_title, source_title, item.locator]
+	_viewer_header_label.text = "" if _clean_note_mode else "%s — %s (%s)" % [
+		item.display_title,
+		source_title,
+		item.locator,
+	]
 
 	_prev_button.disabled = index <= 0
 	_next_button.disabled = index >= _projection.items.size() - 1
@@ -1362,6 +1434,8 @@ func refresh_localization() -> void:
 	if _header_title_label != null:
 		if _projection == null:
 			_header_title_label.text = Localization.t("reader.title")
+		elif _clean_note_mode:
+			_header_title_label.text = _projection.title
 		else:
 			_header_title_label.text = Localization.t("reader.shelf_header", {
 				"title": _projection.title,
@@ -2309,6 +2383,7 @@ func _build_ui() -> void:
 	_fallback_panel.add_child(_fallback_text)
 
 	var nav_row: HFlowContainer = HFlowContainer.new()
+	_navigation_row = nav_row
 	nav_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	nav_row.add_theme_constant_override("h_separation", 8)
 	nav_row.add_theme_constant_override("v_separation", 4)
