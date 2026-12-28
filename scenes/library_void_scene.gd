@@ -105,8 +105,42 @@ const LAMP_SWITCH_DURATION_SEC: float = 0.12
 const LAMP_LEAN_MAX_PITCH_RAD: float = deg_to_rad(3.2)
 const LAMP_LEAN_MAX_ROLL_RAD: float = deg_to_rad(2.2)
 const RECENT_BOOK_POS_XZ: Vector2 = Vector2(-0.70, -0.02)
-const RECENT_BOOK_MAX_VISIBLE_VOLUMES: int = 2
+const RECENT_BOOK_MIN_VISIBLE_VOLUMES: int = 2
+const RECENT_BOOK_MAX_VISIBLE_VOLUMES: int = 4
 const RECENT_BOOK_STACK_GAP_Y: float = 0.001
+const RECENT_BOOK_LAYER_WIDTHS: Array[float] = [0.206, 0.192, 0.178, 0.166]
+const RECENT_BOOK_LAYER_LENGTHS: Array[float] = [0.276, 0.258, 0.240, 0.224]
+const RECENT_BOOK_LAYER_BASE_THICKNESS: Array[float] = [0.034, 0.030, 0.027, 0.024]
+const RECENT_BOOK_LAYER_MIN_THICKNESS: Array[float] = [0.028, 0.025, 0.022, 0.020]
+const RECENT_BOOK_LAYER_MAX_THICKNESS: Array[float] = [0.042, 0.037, 0.033, 0.030]
+const RECENT_BOOK_LAYER_YAW_DEG: Array[float] = [-4.0, 3.5, -6.5, 5.0]
+const RECENT_BOOK_LAYER_OFFSETS_XZ: Array[Vector2] = [
+	Vector2(0.0, 0.0),
+	Vector2(0.005, -0.004),
+	Vector2(-0.004, 0.005),
+	Vector2(0.006, 0.002),
+]
+const RECENT_BOOK_MESH_CACHE_LIMIT: int = 32
+const RECENT_BOOK_FALLBACK_SPECS: Array[Dictionary] = [
+	{
+		"source_id": "",
+		"title": "",
+		"book_key": "desk_stack_fallback_base",
+		"page_count": 26,
+		"dominant_color": "#4A2B1D",
+		"cover_style": ProceduralTextureBakery.COVER_STYLE_LEATHER,
+		"is_fallback": true,
+	},
+	{
+		"source_id": "",
+		"title": "",
+		"book_key": "desk_stack_fallback_top",
+		"page_count": 16,
+		"dominant_color": "#263B4C",
+		"cover_style": ProceduralTextureBakery.COVER_STYLE_LINEN,
+		"is_fallback": true,
+	},
+]
 const PAGE_LAMP_BOUNCE_FLAT: float = 0.18
 const PAGE_LAMP_BOUNCE_LECTERN: float = 0.42
 
@@ -368,6 +402,8 @@ var _recent_books_stack: DeskRecentBooksStack = null
 var _recent_books_craft_root: Node3D = null
 var _recent_books_craft_shadow: MeshInstance3D = null
 var _recent_books_craft_entries: Array[Dictionary] = []
+var _recent_books_craft_nodes: Array[MeshInstance3D] = []
+var _recent_book_mesh_cache: Dictionary = {}
 var _last_recent_books_craft_sig: String = ""
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
@@ -753,7 +789,7 @@ func _exit_tree() -> void:
 			_user_settings.save_to_path(_settings_path)
 			_user_settings_dirty = false
 			_user_settings_save_debounce_sec = 0.0
-	_clear_recent_books_craft()
+	_clear_recent_books_craft(true)
 	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 		_recent_books_stack.clear_stack()
 	_shutdown_live_page_workers()
@@ -4337,6 +4373,7 @@ func _load_initial_catalog() -> void:
 		_hud.set_available_tags([])
 		_hud.show_error("[%s] %s" % [result.error_code, result.error_message])
 		_hud.set_status(_origin_label, 0, 0, Localization.t("status.catalog_load_failed"))
+		_refresh_recent_books_stack()
 		return
 
 	_snapshot = result.snapshot
@@ -4398,60 +4435,206 @@ func _refresh_shelf_badges_for_source(source_id: String) -> void:
 				shelf.set_book_badge_flags(book_idx, flags)
 
 
-func _refresh_recent_books_stack() -> void:
-	if _recent_books_stack == null or not is_instance_valid(_recent_books_stack):
-		_clear_recent_books_craft()
-		return
-	if _snapshot == null or _reading_state == null:
-		_recent_books_stack.clear_stack()
-		_clear_recent_books_craft()
-		return
-	var exclude_id: String = ""
-	if _book_anim_state.has_active_book():
-		exclude_id = _book_anim_state.source_id
-	var recent_ids: PackedStringArray = _reading_state.get_recent_sources(
-		DeskRecentBooksStack.MAX_RECENT_BOOKS,
-		exclude_id
+static func resolve_recent_book_cover_identity(
+	book_key: String,
+	dominant_color_hex: String = "",
+	preferred_style: String = ""
+) -> Dictionary:
+	var clean_key: String = book_key.strip_edges()
+	if clean_key.is_empty():
+		clean_key = "recent_book"
+	var clean_style: String = preferred_style.strip_edges()
+	var resolved_style: String = (
+		ProceduralTextureBakery.normalize_book_cover_style(clean_style)
+		if not clean_style.is_empty()
+		else ShelfBlock._resolve_book_cover_style(clean_key)
 	)
-	var entries: Array[Dictionary] = []
-	for sid: String in recent_ids:
-		var src: SourceRecord = _snapshot.get_source(sid)
-		if src == null:
+	var clean_hex: String = dominant_color_hex.strip_edges()
+	var resolved_color: Color = (
+		ProceduralMaterialFactory.calibrate_cover_tint(
+			Color.from_string(clean_hex, SourceRecord.DEFAULT_SPINE_COLOR)
+		)
+		if (not clean_hex.is_empty() and Color.html_is_valid(clean_hex))
+		else ShelfBlock._pick_palette_color(clean_key)
+	)
+	return {
+		"style": resolved_style,
+		"color": resolved_color,
+	}
+
+
+static func resolve_recent_books_stack_entries(
+	raw_entries: Array,
+	max_volumes: int = RECENT_BOOK_MAX_VISIBLE_VOLUMES,
+	min_volumes: int = RECENT_BOOK_MIN_VISIBLE_VOLUMES
+) -> Array[Dictionary]:
+	var safe_min: int = clampi(min_volumes, RECENT_BOOK_MIN_VISIBLE_VOLUMES, RECENT_BOOK_MAX_VISIBLE_VOLUMES)
+	var safe_max: int = clampi(max_volumes, safe_min, RECENT_BOOK_MAX_VISIBLE_VOLUMES)
+
+	var has_timestamps: bool = false
+	for item_var: Variant in raw_entries:
+		if not (item_var is Dictionary):
 			continue
-		entries.append({
-			"source_id": src.id,
-			"title": src.title if not src.title.is_empty() else src.id,
-			"book_key": src.id,
-			"page_count": maxi(src.item_count, 1),
-			"dominant_color": src.dominant_color,
+		var item_d: Dictionary = item_var as Dictionary
+		if bool(item_d.get("is_fallback", false)):
+			continue
+		if str(item_d.get("source_id", "")).strip_edges().is_empty():
+			continue
+		if item_d.has("last_opened_at"):
+			has_timestamps = true
+			break
+
+	var deduped_by_id: Dictionary = {}
+	var order_ids: Array[String] = []
+	for idx: int in range(raw_entries.size()):
+		var item_var: Variant = raw_entries[idx]
+		if not (item_var is Dictionary):
+			continue
+		var item_d: Dictionary = item_var as Dictionary
+		if bool(item_d.get("is_fallback", false)):
+			continue
+		var sid: String = str(item_d.get("source_id", "")).strip_edges()
+		if sid.is_empty():
+			continue
+		var ts: int = int(item_d.get("last_opened_at", 0))
+		if not deduped_by_id.has(sid):
+			deduped_by_id[sid] = {
+				"entry": item_d,
+				"ts": ts,
+				"input_index": idx,
+			}
+			order_ids.append(sid)
+		elif has_timestamps:
+			var prev: Dictionary = deduped_by_id[sid] as Dictionary
+			if ts > int(prev["ts"]):
+				deduped_by_id[sid] = {
+					"entry": item_d,
+					"ts": ts,
+					"input_index": idx,
+				}
+
+	var records: Array[Dictionary] = []
+	for sid: String in order_ids:
+		records.append(deduped_by_id[sid] as Dictionary)
+
+	if has_timestamps:
+		records.sort_custom(
+			func(a: Dictionary, b: Dictionary) -> bool:
+				var ta: int = int(a["ts"])
+				var tb: int = int(b["ts"])
+				if ta != tb:
+					return ta > tb
+				return int(a["input_index"]) < int(b["input_index"])
+		)
+
+	var real_list: Array[Dictionary] = []
+	var real_cap: int = mini(records.size(), safe_max)
+	for i: int in range(real_cap):
+		real_list.append(records[i]["entry"] as Dictionary)
+
+	# Ordena da base (índice 0) para o topo (mais recente no topo da pilha).
+	var ordered_raw: Array[Dictionary] = []
+	if real_list.size() < safe_min:
+		var needed: int = safe_min - real_list.size()
+		for f_idx: int in range(needed):
+			var spec: Dictionary = RECENT_BOOK_FALLBACK_SPECS[posmod(f_idx, RECENT_BOOK_FALLBACK_SPECS.size())]
+			ordered_raw.append(spec)
+
+	for rev_idx: int in range(real_list.size() - 1, -1, -1):
+		ordered_raw.append(real_list[rev_idx])
+
+	var resolved: Array[Dictionary] = []
+	for stack_idx: int in range(ordered_raw.size()):
+		var raw_entry: Dictionary = ordered_raw[stack_idx]
+		var is_fallback: bool = bool(raw_entry.get("is_fallback", false))
+		var source_id: String = "" if is_fallback else str(raw_entry.get("source_id", "")).strip_edges()
+		var book_key: String = str(raw_entry.get("book_key", source_id)).strip_edges()
+		if book_key.is_empty():
+			book_key = "recent_craft_%d" % stack_idx
+		var title: String = str(raw_entry.get("title", source_id)).strip_edges()
+		var page_count: int = maxi(int(raw_entry.get("page_count", 1)), 1)
+		var dom_hex: String = str(raw_entry.get("dominant_color", "")).strip_edges()
+		var pref_style: String = str(raw_entry.get("cover_style", "")).strip_edges()
+		var identity: Dictionary = resolve_recent_book_cover_identity(book_key, dom_hex, pref_style)
+		resolved.append({
+			"source_id": source_id,
+			"title": title,
+			"book_key": book_key,
+			"page_count": page_count,
+			"dominant_color": dom_hex,
+			"cover_style": str(identity["style"]),
+			"cover_color": identity["color"] as Color,
+			"is_fallback": is_fallback,
+			"stack_index": stack_idx,
 		})
-	if _recent_books_stack.visible:
-		_recent_books_stack.configure_recent_books(entries)
-	else:
-		if _recent_books_stack._books_holder != null and _recent_books_stack._books_holder.get_child_count() > 0:
+
+	return resolved
+
+
+func _refresh_recent_books_stack() -> void:
+	if _recent_books_craft_root == null or not is_instance_valid(_recent_books_craft_root):
+		if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 			_recent_books_stack.clear_stack()
-		else:
-			_recent_books_stack._stack_entries.clear()
-		var meta_count: int = mini(entries.size(), DeskRecentBooksStack.MAX_RECENT_BOOKS)
-		for idx: int in range(meta_count):
-			var e: Dictionary = entries[idx]
-			_recent_books_stack._stack_entries.append({
-				"index": idx,
-				"source_id": str(e.get("source_id", "")).strip_edges(),
-				"title": str(e.get("title", "")).strip_edges(),
-				"book_key": str(e.get("book_key", "")).strip_edges(),
-				"center": Vector3.ZERO,
+		_clear_recent_books_craft(false)
+		return
+
+	var real_entries: Array[Dictionary] = []
+	if _snapshot != null and _reading_state != null:
+		var exclude_id: String = ""
+		if _book_anim_state.has_active_book():
+			exclude_id = _book_anim_state.source_id
+		var recent_limit: int = maxi(DeskRecentBooksStack.MAX_RECENT_BOOKS, RECENT_BOOK_MAX_VISIBLE_VOLUMES)
+		var recent_ids: PackedStringArray = _reading_state.get_recent_sources(
+			recent_limit,
+			exclude_id
+		)
+		for sid: String in recent_ids:
+			var src: SourceRecord = _snapshot.get_source(sid)
+			if src == null:
+				continue
+			real_entries.append({
+				"source_id": src.id,
+				"title": src.title if not src.title.is_empty() else src.id,
+				"book_key": src.id,
+				"page_count": maxi(src.item_count, 1),
+				"dominant_color": src.dominant_color,
+				"is_fallback": false,
 			})
-	_rebuild_recent_books_craft(entries)
+
+	# Mantém a pilha legada oculta espelhando exclusivamente os livros reais (compatibilidade com testes).
+	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
+		if real_entries.is_empty():
+			_recent_books_stack.clear_stack()
+		elif _recent_books_stack.visible:
+			_recent_books_stack.configure_recent_books(real_entries)
+		else:
+			if _recent_books_stack._books_holder != null and _recent_books_stack._books_holder.get_child_count() > 0:
+				_recent_books_stack.clear_stack()
+			else:
+				_recent_books_stack._stack_entries.clear()
+			var meta_count: int = mini(real_entries.size(), DeskRecentBooksStack.MAX_RECENT_BOOKS)
+			for idx: int in range(meta_count):
+				var e: Dictionary = real_entries[idx]
+				_recent_books_stack._stack_entries.append({
+					"index": idx,
+					"source_id": str(e.get("source_id", "")).strip_edges(),
+					"title": str(e.get("title", "")).strip_edges(),
+					"book_key": str(e.get("book_key", "")).strip_edges(),
+					"center": Vector3.ZERO,
+				})
+
+	var resolved_entries: Array[Dictionary] = resolve_recent_books_stack_entries(real_entries)
+	_rebuild_recent_books_craft(resolved_entries)
 	_sync_desk_visual_shader_uniforms()
 
 
-func _clear_recent_books_craft() -> void:
+func _clear_recent_books_craft(free_nodes: bool = false) -> void:
 	_last_recent_books_craft_sig = ""
-	for entry: Dictionary in _recent_books_craft_entries:
-		var node_var: Variant = entry.get("node", null)
-		if node_var is MeshInstance3D and is_instance_valid(node_var):
-			var mi: MeshInstance3D = node_var as MeshInstance3D
+	_recent_books_craft_entries.clear()
+	if free_nodes:
+		for mi: MeshInstance3D in _recent_books_craft_nodes:
+			if mi == null or not is_instance_valid(mi):
+				continue
 			if mi.mesh != null:
 				for s_idx: int in range(mi.mesh.get_surface_count()):
 					mi.set_surface_override_material(s_idx, null)
@@ -4460,95 +4643,141 @@ func _clear_recent_books_craft() -> void:
 			if parent_ref != null:
 				parent_ref.remove_child(mi)
 			mi.free()
-	_recent_books_craft_entries.clear()
+		_recent_books_craft_nodes.clear()
+		_recent_book_mesh_cache.clear()
+	else:
+		for mi: MeshInstance3D in _recent_books_craft_nodes:
+			if mi != null and is_instance_valid(mi):
+				mi.visible = false
 	if _recent_books_craft_shadow != null and is_instance_valid(_recent_books_craft_shadow):
 		_recent_books_craft_shadow.visible = false
 
 
+func _get_cached_recent_book_mesh(
+	vol_w: float,
+	vol_l: float,
+	vol_t: float,
+	with_ribbon: bool,
+	layer_idx: int
+) -> ArrayMesh:
+	var qw: int = roundi(vol_w * 2000.0)
+	var ql: int = roundi(vol_l * 2000.0)
+	var qt: int = roundi(vol_t * 2000.0)
+	var mesh_key: String = "%d:%d:%d:%d:%d" % [qw, ql, qt, 1 if with_ribbon else 0, layer_idx]
+	if _recent_book_mesh_cache.has(mesh_key):
+		return _recent_book_mesh_cache[mesh_key] as ArrayMesh
+	if _recent_book_mesh_cache.size() >= RECENT_BOOK_MESH_CACHE_LIMIT:
+		var keys: Array = _recent_book_mesh_cache.keys()
+		if not keys.is_empty():
+			_recent_book_mesh_cache.erase(keys[0])
+	var built: ArrayMesh = ProceduralMeshBakery.build_recent_desk_book_mesh(
+		vol_w,
+		vol_l,
+		vol_t,
+		3,
+		with_ribbon,
+		811 + layer_idx * 37
+	)
+	_recent_book_mesh_cache[mesh_key] = built
+	return built
+
+
 func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 	if _recent_books_craft_root == null or not is_instance_valid(_recent_books_craft_root):
-		_clear_recent_books_craft()
+		_clear_recent_books_craft(false)
 		return
 	if entries.is_empty():
-		_clear_recent_books_craft()
+		_clear_recent_books_craft(false)
 		return
-
-	# Ordena do volume inferior (base maior) para o superior (menor com rotação sutil de ~6° relativo)
-	var ordered: Array[Dictionary] = []
-	if entries.size() >= RECENT_BOOK_MAX_VISIBLE_VOLUMES:
-		ordered.append(entries[1])
-		ordered.append(entries[0])
-	else:
-		ordered.append(entries[0])
 
 	var sig_parts: PackedStringArray = PackedStringArray()
-	for entry_sig: Dictionary in ordered:
-		sig_parts.append("%s|%d|%s" % [
+	for entry_sig: Dictionary in entries:
+		var sig_col: Color = entry_sig.get("cover_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
+		sig_parts.append("%s|%s|%d|%s|%s|%d" % [
 			str(entry_sig.get("source_id", "")).strip_edges(),
+			str(entry_sig.get("book_key", "")).strip_edges(),
 			maxi(int(entry_sig.get("page_count", 1)), 1),
-			str(entry_sig.get("dominant_color", "")).strip_edges().to_lower(),
+			str(entry_sig.get("cover_style", "")).strip_edges(),
+			sig_col.to_html(false),
+			1 if bool(entry_sig.get("is_fallback", false)) else 0,
 		])
 	var craft_sig: String = ";".join(sig_parts)
-	if craft_sig == _last_recent_books_craft_sig and not _recent_books_craft_entries.is_empty():
+	if craft_sig == _last_recent_books_craft_sig and _recent_books_craft_entries.size() == entries.size():
 		return
 
-	_clear_recent_books_craft()
 	_last_recent_books_craft_sig = craft_sig
+	_recent_books_craft_entries.clear()
+
+	# Reaproveita nós MeshInstance3D já alocados sem liberar/recriar a cada atualização.
+	while _recent_books_craft_nodes.size() < entries.size():
+		var new_idx: int = _recent_books_craft_nodes.size()
+		var pooled_node: MeshInstance3D = MeshInstance3D.new()
+		pooled_node.name = "RecentBookCraft_%02d" % new_idx
+		pooled_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pooled_node.visible = false
+		_recent_books_craft_root.add_child(pooled_node)
+		_recent_books_craft_nodes.append(pooled_node)
+
+	for hide_idx: int in range(entries.size(), _recent_books_craft_nodes.size()):
+		var extra_node: MeshInstance3D = _recent_books_craft_nodes[hide_idx]
+		if extra_node != null and is_instance_valid(extra_node):
+			extra_node.visible = false
 
 	var edges_mat: StandardMaterial3D = _material_factory.get_paper_material("page_edges", MATERIAL_TEX_SIZE)
 	var ribbon_mat: StandardMaterial3D = _material_factory.get_bookmark_ribbon_material(64)
 	var y_cursor: float = 0.0
 
-	for idx: int in range(ordered.size()):
-		var entry: Dictionary = ordered[idx]
-		var source_id: String = str(entry.get("source_id", "")).strip_edges()
+	for idx: int in range(entries.size()):
+		var entry: Dictionary = entries[idx]
+		var is_fallback: bool = bool(entry.get("is_fallback", false))
+		var source_id: String = "" if is_fallback else str(entry.get("source_id", "")).strip_edges()
 		var title: String = str(entry.get("title", source_id)).strip_edges()
 		var book_key: String = str(entry.get("book_key", source_id)).strip_edges()
 		if book_key.is_empty():
 			book_key = "recent_craft_%d" % idx
 		var page_count: int = maxi(int(entry.get("page_count", 1)), 1)
-		var dom_hex: String = str(entry.get("dominant_color", "")).strip_edges()
+		var cover_style: String = str(entry.get("cover_style", ProceduralTextureBakery.COVER_STYLE_LINEN))
+		var cover_color: Color = entry.get("cover_color", SourceRecord.DEFAULT_SPINE_COLOR) as Color
 
-		var is_top_volume: bool = (idx == 1)
-		var vol_w: float = 0.182 if is_top_volume else 0.206
-		var vol_l: float = 0.244 if is_top_volume else 0.276
+		var layer_idx: int = clampi(idx, 0, RECENT_BOOK_LAYER_WIDTHS.size() - 1)
+		var vol_w: float = RECENT_BOOK_LAYER_WIDTHS[layer_idx]
+		var vol_l: float = RECENT_BOOK_LAYER_LENGTHS[layer_idx]
 		var t_factor: float = ShelfBookGroup.compute_thickness_factor(page_count)
-		var vol_t: float = (
-			clampf(0.028 * t_factor, 0.024, 0.036)
-			if is_top_volume
-			else clampf(0.034 * t_factor, 0.028, 0.042)
+		var vol_t: float = clampf(
+			RECENT_BOOK_LAYER_BASE_THICKNESS[layer_idx] * t_factor,
+			RECENT_BOOK_LAYER_MIN_THICKNESS[layer_idx],
+			RECENT_BOOK_LAYER_MAX_THICKNESS[layer_idx]
 		)
-		var yaw_deg: float = 2.0 if is_top_volume else -4.0
-		var offset_xz: Vector2 = Vector2(0.004, -0.004) if is_top_volume else Vector2.ZERO
+
+		var yaw_deg: float = RECENT_BOOK_LAYER_YAW_DEG[layer_idx]
+		var offset_xz: Vector2 = RECENT_BOOK_LAYER_OFFSETS_XZ[layer_idx]
+		if idx > 0:
+			yaw_deg += ShelfBlock._hash_unit_signed(book_key, "stack_yaw") * 1.2
+			offset_xz += Vector2(
+				ShelfBlock._hash_unit_signed(book_key, "stack_ox") * 0.002,
+				ShelfBlock._hash_unit_signed(book_key, "stack_oz") * 0.002
+			)
 		var with_ribbon: bool = (idx == 0)
 
-		var book_mesh: ArrayMesh = ProceduralMeshBakery.build_recent_desk_book_mesh(
-			vol_w,
-			vol_l,
-			vol_t,
-			3,
-			with_ribbon,
-			811 + idx * 37
-		)
-		var book_node: MeshInstance3D = MeshInstance3D.new()
-		book_node.name = "RecentBookCraft_%02d" % idx
-		book_node.mesh = book_mesh
+		var book_mesh: ArrayMesh = _get_cached_recent_book_mesh(vol_w, vol_l, vol_t, with_ribbon, idx)
+		var book_node: MeshInstance3D = _recent_books_craft_nodes[idx]
 		var vol_basis: Basis = Basis(Vector3.UP, deg_to_rad(yaw_deg))
+		book_node.mesh = book_mesh
 		book_node.transform = Transform3D(vol_basis, Vector3(offset_xz.x, y_cursor, offset_xz.y))
-		book_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		book_node.visible = true
 
-		var cover_mat: StandardMaterial3D = _material_factory.get_recent_book_cover_material(
-			book_key,
-			dom_hex,
+		var cover_mat: StandardMaterial3D = _material_factory.get_bound_cover_material(
+			cover_color,
+			cover_style,
 			MATERIAL_TEX_SIZE
 		)
-		if book_mesh.get_surface_count() > 0:
+		var surf_count: int = book_mesh.get_surface_count()
+		if surf_count > 0:
 			book_node.set_surface_override_material(0, cover_mat)
-		if book_mesh.get_surface_count() > 1:
+		if surf_count > 1:
 			book_node.set_surface_override_material(1, edges_mat)
-		if book_mesh.get_surface_count() > 2:
+		if surf_count > 2:
 			book_node.set_surface_override_material(2, ribbon_mat)
-		_recent_books_craft_root.add_child(book_node)
 
 		var half_extents: Vector3 = Vector3(vol_w * 0.5, vol_t * 0.5, vol_l * 0.5)
 		var center_local: Vector3 = Vector3(offset_xz.x, y_cursor + vol_t * 0.5, offset_xz.y)
@@ -4560,6 +4789,10 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 			"index": idx,
 			"source_id": source_id,
 			"title": title,
+			"book_key": book_key,
+			"cover_style": cover_style,
+			"cover_color": cover_color,
+			"is_fallback": is_fallback,
 			"center_local": center_local,
 			"basis_local": vol_basis,
 			"half_extents": half_extents,
@@ -4601,6 +4834,8 @@ func _pick_recent_book_world(
 	var best_dist: float = local_max_dist + 1.0
 	var best_entry: Dictionary = {}
 	for entry: Dictionary in _recent_books_craft_entries:
+		if bool(entry.get("is_fallback", false)) or str(entry.get("source_id", "")).strip_edges().is_empty():
+			continue
 		var search_limit: float = best_dist if not best_entry.is_empty() else local_max_dist
 		var t_hit: float = ShelfPicking.intersect_ray_obb(
 			local_origin,
@@ -6901,6 +7136,7 @@ func _on_desk_cover_closed() -> void:
 		return
 	_restore_and_clear_carried_refs(true)
 	_refresh_all_shelf_postit_tabs()
+	_refresh_recent_books_stack()
 	_sync_desk_visual_shader_uniforms()
 	if _hud != null:
 		_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.book_returned"))
@@ -6913,6 +7149,7 @@ func _cancel_book_interaction(restore_on_shelf: bool) -> void:
 	_restore_and_clear_carried_refs(restore_on_shelf)
 	if _preview_panel != null:
 		_preview_panel.hide_preview(true)
+	_refresh_recent_books_stack()
 	_sync_desk_visual_shader_uniforms()
 
 

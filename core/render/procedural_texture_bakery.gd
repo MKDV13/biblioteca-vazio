@@ -22,6 +22,12 @@ const NEUTRAL_SEED_LEATHER: int = 202
 const NEUTRAL_SEED_LINEN: int = 221
 const NEUTRAL_SEED_MATTE_BOARD: int = 240
 
+const BINDING_GRAIN_DEFAULT_TEX_SIZE: int = 256
+const BINDING_GRAIN_MAX_TEX_SIZE: int = 256
+const SEED_BINDING_MICRO_LINEN: int = 271
+const SEED_BINDING_MICRO_LEATHER: int = 283
+const SEED_BINDING_MICRO_MATTE_BOARD: int = 293
+
 const PAPER_KIND_OPEN_PAGE: String = "open_page"
 const PAPER_KIND_PAPER_PAGE: String = "paper_page"
 const PAPER_KIND_PAGE_EDGES: String = "page_edges"
@@ -67,6 +73,13 @@ static func normalize_book_cover_style(style: String) -> String:
 	if clean == COVER_STYLE_LEATHER or clean == COVER_STYLE_LINEN:
 		return clean
 	return COVER_STYLE_MATTE_BOARD
+
+
+static func normalize_binding_micro_style(style: String) -> String:
+	var clean: String = style.strip_edges().to_lower()
+	if clean == COVER_STYLE_LEATHER or clean == COVER_STYLE_MATTE_BOARD:
+		return clean
+	return COVER_STYLE_LINEN
 
 
 static func normalize_paper_kind(kind: String) -> String:
@@ -577,7 +590,7 @@ static func bake_book_cover_maps(
 	)
 
 	var inv_size: float = 1.0 / float(safe_size)
-	var cell_px: int = maxi(1, safe_size / 32)
+	var cell_px: int = maxi(2, safe_size / 64)
 	var thread_cycles: float = float(safe_size) / float(cell_px * 2)
 	var base_r: float = base_color.r
 	var base_g: float = base_color.g
@@ -608,8 +621,8 @@ static func bake_book_cover_maps(
 				var wear: float = smoothstep(0.56, 0.90, n_macro)
 				height_val = clampf(pebble * 0.74 + n_micro * 0.14 + n_macro * 0.12 - crease * 0.22, 0.0, 1.0)
 				shade_mul = 0.76 + pebble * 0.26 + wear * 0.12 - crease * 0.14
-				var body_rough: float = 0.84 + (0.42 - 0.84) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
-				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.36, 0.94)
+				var body_rough: float = 0.86 + (0.56 - 0.86) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
+				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.50, 0.94)
 			elif is_linen:
 				# Trama entrelaçada horizontal (trama) + vertical (urdidura) alinhada ao cell_px (BUG-32)
 				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
@@ -622,7 +635,7 @@ static func bake_book_cover_maps(
 				var weave: float = strand_top * 0.72 + strand_under * 0.18 + (warp_ridge * weft_ridge) * 0.10
 				height_val = clampf(weave * 0.78 + n_micro * 0.14 + n_macro * 0.08, 0.0, 1.0)
 				shade_mul = 0.80 + weave * 0.28 + (n_macro - 0.5) * 0.10
-				rough_val = clampf(0.96 + (0.70 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
+				rough_val = clampf(0.96 + (0.74 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.72, 0.98)
 			else:
 				# Papelão/cartonagem envelhecida com fibras curtas e manchas sutis
 				var fiber_a: float = sin((u * 16.0 + v * 5.0 + n_det * 2.4) * TAU) * 0.5 + 0.5
@@ -663,7 +676,7 @@ static func bake_book_cover_maps(
 			albedo_bytes[off + 3] = 255
 			rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 
-	var normal_strength: float = 3.0 if is_leather else (2.6 if is_linen else 1.7)
+	var normal_strength: float = 2.1 if is_leather else (1.9 if is_linen else 1.4)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
@@ -721,7 +734,7 @@ static func bake_neutral_book_cover_style_maps(
 	)
 
 	var inv_size: float = 1.0 / float(safe_size)
-	var cell_px: int = maxi(1, safe_size / 32)
+	var cell_px: int = maxi(2, safe_size / 64)
 	var thread_cycles: float = float(safe_size) / float(cell_px * 2)
 
 	for y: int in range(safe_size):
@@ -746,8 +759,8 @@ static func bake_neutral_book_cover_style_maps(
 				var wear: float = smoothstep(0.56, 0.90, n_macro)
 				height_val = clampf(pebble * 0.74 + n_micro * 0.14 + n_macro * 0.12 - crease * 0.22, 0.0, 1.0)
 				lum_val = clampf(0.74 + pebble * 0.20 + wear * 0.08 - crease * 0.10, 0.68, 1.0)
-				var body_rough: float = 0.84 + (0.42 - 0.84) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
-				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.36, 0.94)
+				var body_rough: float = 0.86 + (0.56 - 0.86) * clampf(pebble * 0.72 + wear * 0.28, 0.0, 1.0)
+				rough_val = clampf(body_rough + (0.90 - body_rough) * (crease * 0.75), 0.50, 0.94)
 			elif is_linen:
 				var warp_profile: float = sin((u * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
 				var weft_profile: float = sin((v * thread_cycles + n_macro * 0.18) * TAU) * 0.5 + 0.5
@@ -759,7 +772,7 @@ static func bake_neutral_book_cover_style_maps(
 				var weave: float = strand_top * 0.72 + strand_under * 0.18 + (warp_ridge * weft_ridge) * 0.10
 				height_val = clampf(weave * 0.78 + n_micro * 0.14 + n_macro * 0.08, 0.0, 1.0)
 				lum_val = clampf(0.76 + weave * 0.22 + (n_macro - 0.5) * 0.06, 0.70, 1.0)
-				rough_val = clampf(0.96 + (0.70 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.66, 0.98)
+				rough_val = clampf(0.96 + (0.74 - 0.96) * (weave * 0.74 + n_macro * 0.26), 0.72, 0.98)
 			else:
 				var fiber_a: float = sin((u * 16.0 + v * 5.0 + n_det * 2.4) * TAU) * 0.5 + 0.5
 				var fiber_b: float = sin((u * 6.0 - v * 14.0 + n_micro * 2.1) * TAU) * 0.5 + 0.5
@@ -796,7 +809,7 @@ static func bake_neutral_book_cover_style_maps(
 			orm_bytes[orm_off] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
 			orm_bytes[orm_off + 1] = clampi(int(metal_val * 255.0 + 0.5), 0, 255)
 
-	var normal_strength: float = 3.0 if is_leather else (2.6 if is_linen else 1.7)
+	var normal_strength: float = 2.1 if is_leather else (1.9 if is_linen else 1.4)
 	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
 	var orm_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RG8, orm_bytes)
 	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
@@ -804,6 +817,137 @@ static func bake_neutral_book_cover_style_maps(
 	return {
 		"albedo": albedo_img,
 		"orm": orm_img,
+		"normal": normal_img,
+	}
+
+
+static func bake_binding_micro_texture_maps(
+	style: String = COVER_STYLE_LINEN,
+	seed_val: int = -1,
+	tex_size: int = BINDING_GRAIN_DEFAULT_TEX_SIZE
+) -> Dictionary:
+	var safe_size: int = clampi(clamp_tex_size(tex_size), MIN_TEX_SIZE, BINDING_GRAIN_MAX_TEX_SIZE)
+	var resolved_style: String = normalize_binding_micro_style(style)
+	var is_leather: bool = resolved_style == COVER_STYLE_LEATHER
+	var is_linen: bool = resolved_style == COVER_STYLE_LINEN
+	var resolved_seed: int = seed_val
+	if resolved_seed < 0:
+		resolved_seed = (
+			SEED_BINDING_MICRO_LEATHER
+			if is_leather
+			else (SEED_BINDING_MICRO_LINEN if is_linen else SEED_BINDING_MICRO_MATTE_BOARD)
+		)
+
+	var total_pixels: int = safe_size * safe_size
+	var albedo_bytes: PackedByteArray = PackedByteArray()
+	var rough_bytes: PackedByteArray = PackedByteArray()
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	albedo_bytes.resize(total_pixels * 4)
+	rough_bytes.resize(total_pixels)
+	heights.resize(total_pixels)
+
+	var macro_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		resolved_seed,
+		FastNoiseLite.TYPE_SIMPLEX_SMOOTH,
+		0.042,
+		2
+	)
+	var detail_noise: PackedFloat32Array = _sample_seamless_noise_rect(
+		safe_size,
+		safe_size,
+		resolved_seed + 59,
+		FastNoiseLite.TYPE_CELLULAR if is_leather else FastNoiseLite.TYPE_PERLIN,
+		0.26 if is_leather else 0.19,
+		1 if is_leather else 3,
+		FastNoiseLite.RETURN_DISTANCE2_SUB
+	)
+	var micro_noise: PackedFloat32Array = _sample_seamless_noise(
+		safe_size,
+		resolved_seed + 113,
+		FastNoiseLite.TYPE_PERLIN,
+		0.34,
+		2
+	)
+
+	var inv_size: float = 1.0 / float(safe_size)
+	var cell_px: int = maxi(2, safe_size / 64)
+	var thread_cycles: float = float(safe_size) / float(cell_px * 2)
+
+	for y: int in range(safe_size):
+		var v: float = (float(y) + 0.5) * inv_size
+		var row_offset: int = y * safe_size
+		var cell_y: int = y / cell_px
+		for x: int in range(safe_size):
+			var idx: int = row_offset + x
+			var u: float = (float(x) + 0.5) * inv_size
+			var n_macro: float = macro_noise[idx]
+			var n_det: float = detail_noise[idx]
+			var n_micro: float = micro_noise[idx]
+
+			var height_val: float = 0.5
+			var lum_val: float = 0.90
+			var rough_val: float = 0.88
+			var fr: float = 0.90
+			var fg: float = 0.89
+			var fb: float = 0.88
+
+			if is_leather:
+				var pebble: float = smoothstep(0.08, 0.70, n_det)
+				var crease: float = 1.0 - smoothstep(0.0, 0.22, n_det)
+				var sheen: float = smoothstep(0.55, 0.90, n_macro)
+				height_val = clampf(pebble * 0.68 + n_micro * 0.20 + n_macro * 0.12 - crease * 0.20, 0.0, 1.0)
+				lum_val = clampf(0.82 + pebble * 0.14 + sheen * 0.06 - crease * 0.08, 0.74, 1.0)
+				fr = lum_val
+				fg = lum_val * 0.990
+				fb = lum_val * 0.974
+				var body_rough: float = 0.86 + (0.58 - 0.86) * clampf(pebble * 0.68 + sheen * 0.32, 0.0, 1.0)
+				rough_val = clampf(body_rough + (0.92 - body_rough) * (crease * 0.70), 0.56, 0.94)
+			elif is_linen:
+				var warp_profile: float = sin((u * thread_cycles + (n_micro - 0.5) * 0.16) * TAU) * 0.5 + 0.5
+				var weft_profile: float = sin((v * thread_cycles + (n_micro - 0.5) * 0.16) * TAU) * 0.5 + 0.5
+				var warp_ridge: float = smoothstep(0.14, 0.86, warp_profile)
+				var weft_ridge: float = smoothstep(0.14, 0.86, weft_profile)
+				var over_warp: bool = ((x / cell_px) + cell_y) % 2 == 0
+				var strand_top: float = warp_ridge if over_warp else weft_ridge
+				var strand_under: float = weft_ridge if over_warp else warp_ridge
+				var weave: float = strand_top * 0.70 + strand_under * 0.20 + (warp_ridge * weft_ridge) * 0.10
+				height_val = clampf(weave * 0.68 + n_micro * 0.22 + n_macro * 0.10, 0.0, 1.0)
+				lum_val = clampf(0.84 + weave * 0.14 + (n_macro - 0.5) * 0.04, 0.78, 1.0)
+				fr = lum_val
+				fg = lum_val * 0.992
+				fb = lum_val * 0.978
+				rough_val = clampf(0.94 + (0.76 - 0.94) * (weave * 0.70 + n_macro * 0.30), 0.74, 0.96)
+			else:
+				var fiber_a: float = sin((u * 26.0 + v * 7.0 + n_det * 2.2) * TAU) * 0.5 + 0.5
+				var fiber_b: float = sin((u * 8.0 - v * 24.0 + n_micro * 2.0) * TAU) * 0.5 + 0.5
+				var fibers: float = fiber_a * 0.54 + fiber_b * 0.46
+				height_val = clampf(n_det * 0.42 + fibers * 0.32 + n_micro * 0.26, 0.0, 1.0)
+				lum_val = clampf(0.85 + height_val * 0.12 + (n_macro - 0.5) * 0.05, 0.78, 1.0)
+				fr = lum_val
+				fg = lum_val * 0.992
+				fb = lum_val * 0.978
+				rough_val = clampf(0.96 + (0.80 - 0.96) * (height_val * 0.65 + n_macro * 0.35), 0.78, 0.98)
+
+			heights[idx] = height_val
+			var off: int = idx * 4
+			albedo_bytes[off] = clampi(int(fr * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 1] = clampi(int(fg * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 2] = clampi(int(fb * 255.0 + 0.5), 0, 255)
+			albedo_bytes[off + 3] = 255
+			rough_bytes[idx] = clampi(int(rough_val * 255.0 + 0.5), 0, 255)
+
+	var normal_strength: float = 1.55 if is_leather else (1.35 if is_linen else 1.15)
+	var albedo_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_RGBA8, albedo_bytes)
+	var rough_img: Image = Image.create_from_data(safe_size, safe_size, false, Image.FORMAT_R8, rough_bytes)
+	var normal_img: Image = height_to_normal_image(heights, safe_size, safe_size, normal_strength, true)
+	albedo_img.generate_mipmaps(false)
+	rough_img.generate_mipmaps(false)
+	normal_img.generate_mipmaps(true)
+
+	return {
+		"albedo": albedo_img,
+		"roughness": rough_img,
 		"normal": normal_img,
 	}
 

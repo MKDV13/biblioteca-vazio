@@ -7,6 +7,8 @@ const FLOOR_DEFAULT_TEX_SIZE: int = ProceduralTextureBakery.FLOOR_DEFAULT_TEX_SI
 const DEFAULT_DUST_TEX_SIZE: int = ProceduralTextureBakery.DEFAULT_DUST_TEX_SIZE
 const DEFAULT_CONTACT_SHADOW_SIZE: int = ProceduralTextureBakery.DEFAULT_CONTACT_SHADOW_SIZE
 const BOOK_VARIANT_COUNT: int = 8
+const BOUND_COVER_MATERIAL_CACHE_LIMIT: int = 64
+const BINDING_COVER_UV_SCALE: Vector3 = Vector3(2.0, 2.0, 1.0)
 const COVER_NEUTRAL_ALBEDO_GAIN: float = 1.18
 const LIVE_PAGE_NORMAL_SCALE: float = 0.08
 const LIVE_PAGE_ROUGHNESS: float = 0.96
@@ -616,6 +618,8 @@ const BOOK_COVER_VARIANTS: Array[Dictionary] = [
 var _material_cache: Dictionary = {}
 var _aux_shader_pass_cache: Dictionary = {}
 var _shelf_book_arrays_cache: Dictionary = {}
+var _binding_micro_texture_cache: Dictionary = {}
+var _bound_cover_material_cache: Dictionary = {}
 
 var _prewarm_mutex: Mutex = Mutex.new()
 var _prewarm_cancel_requested: bool = false
@@ -652,6 +656,8 @@ func clear_cache() -> void:
 	_material_cache.clear()
 	_aux_shader_pass_cache.clear()
 	_shelf_book_arrays_cache.clear()
+	_binding_micro_texture_cache.clear()
+	_bound_cover_material_cache.clear()
 
 
 func get_cache_size() -> int:
@@ -1140,26 +1146,138 @@ func get_lamp_shade_inner_material(tex_size: int = DEFAULT_TEX_SIZE) -> Standard
 	return mat
 
 
+static func calibrate_cover_tint(raw_color: Color) -> Color:
+	var h: float = raw_color.h
+	var s: float = minf(raw_color.s, 0.64)
+	var v: float = clampf(raw_color.v, 0.30, 0.56)
+	var cal: Color = Color.from_hsv(h, s, v, 1.0)
+	return Color(
+		clampf(cal.r, 0.08, 0.85),
+		clampf(cal.g, 0.08, 0.85),
+		clampf(cal.b, 0.08, 0.85),
+		1.0
+	)
+
+
+func get_binding_micro_textures(
+	style: String = ProceduralTextureBakery.COVER_STYLE_LINEN,
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> Dictionary:
+	var resolved_style: String = ProceduralTextureBakery.normalize_binding_micro_style(style)
+	var safe_size: int = clampi(
+		ProceduralTextureBakery.clamp_tex_size(tex_size),
+		ProceduralTextureBakery.MIN_TEX_SIZE,
+		ProceduralTextureBakery.BINDING_GRAIN_MAX_TEX_SIZE
+	)
+	var cache_key: String = "%s:%d" % [resolved_style, safe_size]
+	if _binding_micro_texture_cache.has(cache_key):
+		return _binding_micro_texture_cache[cache_key] as Dictionary
+
+	var maps: Dictionary = ProceduralTextureBakery.bake_binding_micro_texture_maps(
+		resolved_style,
+		-1,
+		safe_size
+	)
+	_generate_maps_mipmaps(maps)
+
+	var bundle: Dictionary = {}
+	var albedo_img: Image = maps.get("albedo", null) as Image
+	if albedo_img != null and not albedo_img.is_empty():
+		bundle["albedo"] = ImageTexture.create_from_image(albedo_img)
+	var rough_img: Image = maps.get("roughness", null) as Image
+	if rough_img != null and not rough_img.is_empty():
+		bundle["roughness"] = ImageTexture.create_from_image(rough_img)
+	var normal_img: Image = maps.get("normal", null) as Image
+	if normal_img != null and not normal_img.is_empty():
+		bundle["normal"] = ImageTexture.create_from_image(normal_img)
+
+	_binding_micro_texture_cache[cache_key] = bundle
+	return bundle
+
+
+func get_binding_micro_texture_cache_size() -> int:
+	return _binding_micro_texture_cache.size()
+
+
+func get_bound_cover_material(
+	tint_color: Color,
+	style: String = ProceduralTextureBakery.COVER_STYLE_LINEN,
+	tex_size: int = DEFAULT_TEX_SIZE
+) -> StandardMaterial3D:
+	var resolved_style: String = ProceduralTextureBakery.normalize_binding_micro_style(style)
+	var safe_size: int = clampi(
+		ProceduralTextureBakery.clamp_tex_size(tex_size),
+		ProceduralTextureBakery.MIN_TEX_SIZE,
+		ProceduralTextureBakery.BINDING_GRAIN_MAX_TEX_SIZE
+	)
+	var calibrated: Color = calibrate_cover_tint(tint_color)
+	var r_byte: int = clampi(int(round(calibrated.r * 255.0)), 0, 255)
+	var g_byte: int = clampi(int(round(calibrated.g * 255.0)), 0, 255)
+	var b_byte: int = clampi(int(round(calibrated.b * 255.0)), 0, 255)
+	var cache_key: String = "bound_cover:%s:%02x%02x%02x:%d" % [resolved_style, r_byte, g_byte, b_byte, safe_size]
+	if _bound_cover_material_cache.has(cache_key):
+		return _bound_cover_material_cache[cache_key] as StandardMaterial3D
+
+	if _bound_cover_material_cache.size() >= BOUND_COVER_MATERIAL_CACHE_LIMIT:
+		var keys: Array = _bound_cover_material_cache.keys()
+		if not keys.is_empty():
+			_bound_cover_material_cache.erase(keys[0])
+
+	var textures: Dictionary = get_binding_micro_textures(resolved_style, safe_size)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = calibrated
+	mat.metallic = 0.0
+	if resolved_style == ProceduralTextureBakery.COVER_STYLE_LEATHER:
+		mat.metallic_specular = 0.30
+		mat.normal_scale = 0.38
+	elif resolved_style == ProceduralTextureBakery.COVER_STYLE_LINEN:
+		mat.metallic_specular = 0.22
+		mat.normal_scale = 0.34
+	else:
+		mat.metallic_specular = 0.20
+		mat.normal_scale = 0.30
+	mat.roughness = 1.0
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.normal_enabled = true
+	mat.uv1_scale = BINDING_COVER_UV_SCALE
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = false
+
+	var albedo_tex: ImageTexture = textures.get("albedo", null) as ImageTexture
+	if albedo_tex != null:
+		mat.albedo_texture = albedo_tex
+	var rough_tex: ImageTexture = textures.get("roughness", null) as ImageTexture
+	if rough_tex != null:
+		mat.roughness_texture = rough_tex
+	var normal_tex: ImageTexture = textures.get("normal", null) as ImageTexture
+	if normal_tex != null:
+		mat.normal_texture = normal_tex
+
+	_bound_cover_material_cache[cache_key] = mat
+	return mat
+
+
 func get_recent_book_cover_material(
 	book_key: String,
 	dominant_color_hex: String = "",
-	tex_size: int = DEFAULT_TEX_SIZE
+	tex_size: int = DEFAULT_TEX_SIZE,
+	preferred_style: String = ""
 ) -> StandardMaterial3D:
-	var safe_size: int = clampi(ProceduralTextureBakery.clamp_tex_size(tex_size), ProceduralTextureBakery.MIN_TEX_SIZE, 256)
-	var base_mat: StandardMaterial3D = get_book_cover_material(book_key, safe_size)
+	var variant: Dictionary = resolve_book_cover_variant(book_key)
+	var clean_style: String = preferred_style.strip_edges()
+	var resolved_style: String = (
+		ProceduralTextureBakery.normalize_binding_micro_style(clean_style)
+		if not clean_style.is_empty()
+		else str(variant["style"])
+	)
 	var clean_hex: String = dominant_color_hex.strip_edges()
-	if clean_hex.is_empty() or not Color.html_is_valid(clean_hex):
-		return base_mat
-
-	var cache_key: String = "recent_book_cover:%s:%s:%d" % [book_key.strip_edges(), clean_hex.to_lower(), safe_size]
-	if _material_cache.has(cache_key):
-		return _material_cache[cache_key] as StandardMaterial3D
-
-	var tinted: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
-	var dom_col: Color = Color.html(clean_hex)
-	tinted.albedo_color = dom_col.lerp(Color(0.88, 0.84, 0.78, 1.0), 0.28)
-	_material_cache[cache_key] = tinted
-	return tinted
+	var base_col: Color = (
+		Color.html(clean_hex)
+		if (not clean_hex.is_empty() and Color.html_is_valid(clean_hex))
+		else (variant["base_color"] as Color)
+	)
+	return get_bound_cover_material(base_col, resolved_style, tex_size)
 
 
 func get_bookmark_ribbon_material(tex_size: int = 64) -> StandardMaterial3D:
@@ -1902,13 +2020,17 @@ static func _finalize_book_cover_material(
 	maps: Dictionary,
 	already_mipmapped: bool
 ) -> StandardMaterial3D:
-	var normal_scale: float = 0.36
+	var normal_scale: float = 0.32
+	var metallic_spec: float = 0.20
 	if style == ProceduralTextureBakery.COVER_STYLE_LEATHER:
-		normal_scale = 0.52
+		normal_scale = 0.44
+		metallic_spec = 0.30
 	elif style == ProceduralTextureBakery.COVER_STYLE_LINEN:
-		normal_scale = 0.46
+		normal_scale = 0.38
+		metallic_spec = 0.22
 
 	var mat: StandardMaterial3D = _build_pbr_material(maps, normal_scale, 0.0, not already_mipmapped)
+	mat.metallic_specular = metallic_spec
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = false
