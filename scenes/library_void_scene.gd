@@ -4171,7 +4171,7 @@ func _sync_taygeta_architecture(animated: bool = false) -> void:
 	var drum_r: float = float(_current_architecture_tier_info.get("drum_radius", 0.0))
 	var effective_arena: float = float(_current_architecture_tier_info.get("arena_radius", TaygetaArchitecture.TIER_0_ARENA_RADIUS))
 	if open_ground:
-		var has_perimeter_shelves: bool = total_shelves > TaygetaArchitecture.FLOOR_INNER_AND_WING_CAPACITY
+		var has_perimeter_shelves: bool = total_shelves > TaygetaArchitecture.INNER_RING_CAPACITY
 		if not has_perimeter_shelves:
 			for shelf: ShelfBlock in _active_shelves:
 				if is_instance_valid(shelf) and shelf.get_ring_index() >= 2 and shelf.get_elevation_tier() == 0:
@@ -4214,6 +4214,13 @@ func refresh_localization() -> void:
 	for shelf: ShelfBlock in _active_shelves:
 		if is_instance_valid(shelf):
 			shelf.refresh_localization()
+			if (
+				shelf.projection != null
+				and shelf.projection.query_kind == "apocrypha"
+				and ApocryphaStateStore.get_projection_wing_slot_index(shelf.projection) > 0
+			):
+				shelf.projection.title = "%s II" % ApocryphaCatalog.get_category_label(shelf.projection.query_value)
+				shelf.set_shelf_ordinal(0)
 	_invalidate_live_page_generation(true, false)
 	_invalidate_apocrypha_page_cache(true)
 	if not _active_apocryphal_book_id.is_empty() and _book_anim_state.has_active_book():
@@ -4742,6 +4749,13 @@ func _save_apocrypha_state_if_configured() -> void:
 	_apocrypha_store.save_to_file(_apocrypha_state_path)
 
 
+func _resolve_apocrypha_slot_descriptor(proj: ShelfProjection) -> Dictionary:
+	if proj == null:
+		return TaygetaArchitecture.compute_apocrypha_wing_slot("", 0)
+	var wing_slot_index: int = ApocryphaStateStore.get_projection_wing_slot_index(proj)
+	return TaygetaArchitecture.compute_apocrypha_wing_slot(proj.query_value, wing_slot_index)
+
+
 func _sync_apocryphal_shelves_if_raised() -> void:
 	if not _has_raised_shelves() or _view_mode != "all" or _shelves_root == null:
 		return
@@ -4766,7 +4780,7 @@ func _sync_apocryphal_shelves_if_raised() -> void:
 			var old_shelf: ShelfBlock = _active_shelves[found_idx]
 			if old_shelf.projection.items.size() == apoc_proj.items.size():
 				continue
-			var slot_desc: Dictionary = TaygetaArchitecture.compute_apocrypha_wing_slot(apoc_proj.query_value)
+			var slot_desc: Dictionary = _resolve_apocrypha_slot_descriptor(apoc_proj)
 			var slot_xf_existing: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
 			var target_y_existing: float = float(slot_desc.get("target_y", slot_xf_existing.origin.y))
 			var replacement: ShelfBlock = ShelfBlock.new()
@@ -4785,9 +4799,14 @@ func _sync_apocryphal_shelves_if_raised() -> void:
 			var q_idx: int = _shelf_cascade_projections.find(queued_ids[apoc_proj.shelf_id])
 			if q_idx >= 0:
 				_shelf_cascade_projections[q_idx] = apoc_proj
+				var q_slot_desc: Dictionary = _resolve_apocrypha_slot_descriptor(apoc_proj)
+				if q_idx < _shelf_cascade_slot_descriptors.size():
+					_shelf_cascade_slot_descriptors[q_idx] = q_slot_desc
+				if q_idx < _shelf_cascade_slots.size() and q_slot_desc.has("transform"):
+					_shelf_cascade_slots[q_idx] = q_slot_desc["transform"] as Transform3D
 			continue
 
-		var slot_desc: Dictionary = TaygetaArchitecture.compute_apocrypha_wing_slot(apoc_proj.query_value)
+		var slot_desc: Dictionary = _resolve_apocrypha_slot_descriptor(apoc_proj)
 		var slot_xf: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
 		var target_y: float = float(slot_desc.get("target_y", slot_xf.origin.y))
 		var new_shelf: ShelfBlock = ShelfBlock.new()
@@ -8264,7 +8283,7 @@ func _compute_slot_descriptors_for_projections(projections: Array[ShelfProjectio
 	var user_cursor: int = 0
 	for proj: ShelfProjection in projections:
 		if proj != null and proj.query_kind == "apocrypha":
-			descriptors.append(TaygetaArchitecture.compute_apocrypha_wing_slot(proj.query_value))
+			descriptors.append(_resolve_apocrypha_slot_descriptor(proj))
 		else:
 			if user_cursor < user_slots.size():
 				descriptors.append(user_slots[user_cursor])
@@ -8297,7 +8316,7 @@ func _resync_raised_shelf_slots_for_architecture() -> void:
 			continue
 		var new_slot: Dictionary
 		if shelf.projection != null and shelf.projection.query_kind == "apocrypha":
-			new_slot = TaygetaArchitecture.compute_apocrypha_wing_slot(shelf.projection.query_value)
+			new_slot = _resolve_apocrypha_slot_descriptor(shelf.projection)
 		else:
 			new_slot = user_slots[user_cursor] if user_cursor < user_slots.size() else {}
 			user_cursor += 1
@@ -8320,7 +8339,7 @@ func _resync_raised_shelf_slots_for_architecture() -> void:
 		var q_proj: ShelfProjection = _shelf_cascade_projections[i]
 		var q_slot: Dictionary
 		if q_proj != null and q_proj.query_kind == "apocrypha":
-			q_slot = TaygetaArchitecture.compute_apocrypha_wing_slot(q_proj.query_value)
+			q_slot = _resolve_apocrypha_slot_descriptor(q_proj)
 		else:
 			q_slot = user_slots[user_cursor] if user_cursor < user_slots.size() else {}
 			user_cursor += 1

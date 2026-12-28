@@ -34,21 +34,20 @@ const CENTRAL_DAIS_OUTER_RADIUS: float = 2.35
 
 const INNER_RING_RADIUS: float = 7.00
 const INNER_RING_CAPACITY: int = 16
-const EAST_WING_CAPACITY: int = 4
-const FLOOR_INNER_AND_WING_CAPACITY: int = 20
 const PERIMETER_RING_CAPACITY: int = 16
 const PERIMETER_MIN_RADIUS: float = 12.90
 
 const WING_X_OFFSET: float = 9.30
-const WING_Z_INNER: float = 2.20
-const WING_Z_OUTER: float = 4.50
+const APOCRYPHA_GONDOLA_X: float = 9.30
+const APOCRYPHA_GONDOLA_Z_PRIMARY: float = 2.93
+const APOCRYPHA_GONDOLA_Z_SECONDARY: float = 3.37
+const APOCRYPHA_GONDOLA_SLOTS_PER_CORNER: int = 2
 const QUADRANT_ANGLES_DEG: Array[float] = [
 	-18.0, 18.0, -36.0, 36.0, -54.0, 54.0, -72.0, 72.0,
 	-108.0, 108.0, -126.0, 126.0, -144.0, 144.0, -162.0, 162.0,
 ]
 
 const RING_0_CAPACITY: int = INNER_RING_CAPACITY
-const RING_1_CAPACITY: int = EAST_WING_CAPACITY
 const UPPER_GALLERY_CAPACITY: int = 12
 
 const RING_0_RADIUS: float = INNER_RING_RADIUS
@@ -136,7 +135,7 @@ static func compute_growth_tier(
 	var tier_name: String = "Vazio Puro"
 	var arena_radius: float = (
 		TIER_0_PERIMETER_ARENA_RADIUS
-		if safe_shelves > FLOOR_INNER_AND_WING_CAPACITY
+		if safe_shelves > INNER_RING_CAPACITY
 		else TIER_0_ARENA_RADIUS
 	)
 	var drum_radius: float = 0.0
@@ -230,29 +229,59 @@ static func compute_growth_tier(
 	}
 
 
-static func compute_apocrypha_wing_slot(category: String) -> Dictionary:
+static func compute_apocrypha_wing_slot(category: String, wing_slot_index: int = 0) -> Dictionary:
 	var clean_cat: String = category.strip_edges().to_lower()
-	var slot_index: int = 103
-	var pos: Vector3 = Vector3(-WING_X_OFFSET, 0.0, WING_Z_OUTER)
-	var look_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+	var safe_wing_slot: int = clampi(wing_slot_index, 0, APOCRYPHA_GONDOLA_SLOTS_PER_CORNER - 1)
+	var z_abs: float = APOCRYPHA_GONDOLA_Z_PRIMARY if safe_wing_slot == 0 else APOCRYPHA_GONDOLA_Z_SECONDARY
+	var resolved_cat: String = "misc"
+	var corner: String = "northwest"
+	var base_slot_index: int = 103
+	var x_sign: float = -1.0
+	var z_sign: float = -1.0
 	match clean_cat:
 		"history":
-			slot_index = 100
-			pos = Vector3(-WING_X_OFFSET, 0.0, -WING_Z_INNER)
-			look_dir = Vector3(0.0, 0.0, -1.0)
+			resolved_cat = "history"
+			corner = "northeast"
+			base_slot_index = 100
+			x_sign = 1.0
+			z_sign = -1.0
 		"curiosities":
-			slot_index = 101
-			pos = Vector3(-WING_X_OFFSET, 0.0, -WING_Z_OUTER)
-			look_dir = Vector3(0.0, 0.0, 1.0)
+			resolved_cat = "curiosities"
+			corner = "southeast"
+			base_slot_index = 101
+			x_sign = 1.0
+			z_sign = 1.0
 		"events":
-			slot_index = 102
-			pos = Vector3(-WING_X_OFFSET, 0.0, WING_Z_INNER)
-			look_dir = Vector3(0.0, 0.0, 1.0)
+			resolved_cat = "events"
+			corner = "southwest"
+			base_slot_index = 102
+			x_sign = -1.0
+			z_sign = 1.0
 		_:
-			slot_index = 103
-			pos = Vector3(-WING_X_OFFSET, 0.0, WING_Z_OUTER)
-			look_dir = Vector3(0.0, 0.0, -1.0)
-	return _make_wing_shelf_slot(slot_index, 1, 0, pos, look_dir, false, 0, "west_apocrypha")
+			resolved_cat = "misc"
+			corner = "northwest"
+			base_slot_index = 103
+			x_sign = -1.0
+			z_sign = -1.0
+	var pos: Vector3 = Vector3(x_sign * APOCRYPHA_GONDOLA_X, 0.0, z_sign * z_abs)
+	# Frente do ShelfBlock (lombadas e HeaderLabel) fica em -Z local:
+	# slot 0 olha para o corredor E-O (z = 0); slot 1 olha para fora, costas com costas (2 cm de folga).
+	var look_z: float = -z_sign if safe_wing_slot == 0 else z_sign
+	var look_dir: Vector3 = Vector3(0.0, 0.0, look_z)
+	var slot: Dictionary = _make_wing_shelf_slot(
+		base_slot_index + safe_wing_slot * 10,
+		1,
+		0,
+		pos,
+		look_dir,
+		false,
+		0,
+		"apocrypha_" + corner
+	)
+	slot["apocrypha_category"] = resolved_cat
+	slot["apocrypha_corner"] = corner
+	slot["apocrypha_wing_slot"] = safe_wing_slot
+	return slot
 
 
 static func compute_taygeta_shelf_slots(
@@ -272,57 +301,30 @@ static func compute_taygeta_shelf_slots(
 	var open_ground_floor: bool = bool(tier_info.get("open_ground_floor", tier_num == 0))
 
 	var inner_count: int = mini(shelf_count, INNER_RING_CAPACITY)
-	var east_wing_count: int = mini(maxi(shelf_count - INNER_RING_CAPACITY, 0), EAST_WING_CAPACITY)
-	var overflow_count: int = maxi(shelf_count - FLOOR_INNER_AND_WING_CAPACITY, 0)
+	var overflow_count: int = maxi(shelf_count - INNER_RING_CAPACITY, 0)
 
 	# 1. Anel Interno — 4 arcos x 4 em R = 7.00 m (preenchimento frontal-simétrico, 4 corredores cardeais abertos)
 	for local_idx: int in range(inner_count):
 		var angle_rad: float = deg_to_rad(QUADRANT_ANGLES_DEG[local_idx])
 		slots.append(_make_shelf_slot(local_idx, 0, 0, 0.0, INNER_RING_RADIUS, angle_rad, false, 0))
 
-	# 2. Ala Externa Leste (+X) — estantes 17..20 (espelho da Ala Oeste Ø, térreo caminhável direto)
-	var east_positions: Array[Vector3] = [
-		Vector3(WING_X_OFFSET, 0.0, -WING_Z_INNER),
-		Vector3(WING_X_OFFSET, 0.0, -WING_Z_OUTER),
-		Vector3(WING_X_OFFSET, 0.0, WING_Z_INNER),
-		Vector3(WING_X_OFFSET, 0.0, WING_Z_OUTER),
-	]
-	var east_look_dirs: Array[Vector3] = [
-		Vector3(0.0, 0.0, -1.0),
-		Vector3(0.0, 0.0, 1.0),
-		Vector3(0.0, 0.0, 1.0),
-		Vector3(0.0, 0.0, -1.0),
-	]
-	for local_idx: int in range(east_wing_count):
-		var slot_idx: int = INNER_RING_CAPACITY + local_idx
-		slots.append(_make_wing_shelf_slot(
-			slot_idx,
-			1,
-			0,
-			east_positions[local_idx],
-			east_look_dirs[local_idx],
-			false,
-			tier_num,
-			"east_wing"
-		))
-
 	if overflow_count <= 0:
 		return slots
 
 	var r_upper: float = (drum_radius - 1.65) if drum_radius > 0.0 else 11.75
 
-	# 3. Transbordo (estantes 21+)
+	# 2. Transbordo (estantes 17+): os 4 cantos externos sao exclusivos das 4 categorias apocrifas.
 	if open_ground_floor:
 		var r_perim: float = maxf(PERIMETER_MIN_RADIUS, drum_radius - 0.50)
 		var perim_count: int = mini(overflow_count, PERIMETER_RING_CAPACITY)
 		for local_idx: int in range(perim_count):
-			var slot_idx: int = FLOOR_INNER_AND_WING_CAPACITY + local_idx
+			var slot_idx: int = INNER_RING_CAPACITY + local_idx
 			var angle_rad: float = deg_to_rad(QUADRANT_ANGLES_DEG[local_idx])
 			slots.append(_make_shelf_slot(slot_idx, 2, 0, 0.0, r_perim, angle_rad, false, tier_num))
 
 		var remaining_after_perim: int = overflow_count - perim_count
 		if remaining_after_perim > 0:
-			var base_idx: int = FLOOR_INNER_AND_WING_CAPACITY + perim_count
+			var base_idx: int = INNER_RING_CAPACITY + perim_count
 			if drum_floors >= 2:
 				var upper_cursor: int = 0
 				var elev_tier: int = 1
@@ -347,7 +349,7 @@ static func compute_taygeta_shelf_slots(
 					var angle_rad: float = deg_to_rad(QUADRANT_ANGLES_DEG[ring_pos])
 					slots.append(_make_shelf_slot(slot_idx, 3 + ring_step, 0, 0.0, r_extra + float(ring_step) * 2.8, angle_rad, false, tier_num))
 	else:
-		# Modos Taygeta puros (térreo cenográfico fechado): estantes 21+ vão para galerias superiores (2º+ andar)
+		# Modos Taygeta puros (térreo cenográfico fechado): estantes 17+ vão para galerias superiores (2º+ andar)
 		var upper_cursor: int = 0
 		var elev_tier: int = 1
 		while upper_cursor < overflow_count:
@@ -356,7 +358,7 @@ static func compute_taygeta_shelf_slots(
 			var step_u_rad: float = deg_to_rad(22.0)
 			var span_u_rad: float = step_u_rad * float(maxi(level_count - 1, 0))
 			for local_idx: int in range(level_count):
-				var slot_idx: int = FLOOR_INNER_AND_WING_CAPACITY + upper_cursor + local_idx
+				var slot_idx: int = INNER_RING_CAPACITY + upper_cursor + local_idx
 				var t: float = 0.5 if level_count == 1 else float(local_idx) / float(level_count - 1)
 				var angle: float = lerpf(-span_u_rad * 0.5, span_u_rad * 0.5, t)
 				slots.append(_make_shelf_slot(slot_idx, 1, elev_tier, target_y, r_upper, angle, true, tier_num))

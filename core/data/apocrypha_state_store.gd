@@ -5,6 +5,10 @@ const SCHEMA_VERSION: String = "1.0.0"
 const DEFAULT_PATH: String = "user://apocrypha_state.json"
 const STANDALONE_ROW_LABEL: String = "Avulsos"
 const STANDALONE_ROW_INDEX: int = 1000
+# 6 fileiras maximas (ShelfBookGroup.MAX_SHELF_ROWS) x 12 livros confortaveis por fileira (inner_width ~1.64 m).
+const BOOKS_PER_APOCRYPHA_ROW_CAPACITY: int = 12
+const MAX_BOOKS_PER_APOCRYPHA_SHELF: int = ShelfBookGroup.MAX_SHELF_ROWS * BOOKS_PER_APOCRYPHA_ROW_CAPACITY
+const MAX_APOCRYPHA_SHELVES_PER_CATEGORY: int = TaygetaArchitecture.APOCRYPHA_GONDOLA_SLOTS_PER_CORNER
 
 var _path: String = DEFAULT_PATH
 var _entries: Dictionary = {}
@@ -260,12 +264,51 @@ static func build_book_projection(
 	return ShelfProjection.new(source_id, title, "apocrypha", clean_id, items)
 
 
-func build_apocrypha_shelf_projections() -> Array[ShelfProjection]:
+static func get_projection_wing_slot_index(projection: ShelfProjection) -> int:
+	if projection == null:
+		return 0
+	if projection.has_meta("wing_slot_index"):
+		return clampi(int(projection.get_meta("wing_slot_index")), 0, MAX_APOCRYPHA_SHELVES_PER_CATEGORY - 1)
+	if projection.has_meta("apocrypha_wing_slot_index"):
+		return clampi(int(projection.get_meta("apocrypha_wing_slot_index")), 0, MAX_APOCRYPHA_SHELVES_PER_CATEGORY - 1)
+	if projection.shelf_id.ends_with("_2"):
+		return 1
+	return 0
+
+
+static func _build_apocrypha_category_projection(
+	category: String,
+	book_projs: Array[ShelfProjection],
+	wing_slot_index: int
+) -> ShelfProjection:
+	var shelf_items: Array[ShelfItem] = []
+	for book_proj: ShelfProjection in book_projs:
+		if book_proj == null:
+			continue
+		for item: ShelfItem in book_proj.items:
+			shelf_items.append(item)
+	if shelf_items.is_empty():
+		return null
+	var base_id: String = ApocryphaCatalog.SOURCE_ID_PREFIX + category
+	var base_label: String = ApocryphaCatalog.get_category_label(category)
+	var shelf_id: String = base_id if wing_slot_index == 0 else "%s_%d" % [base_id, wing_slot_index + 1]
+	var title: String = base_label if wing_slot_index == 0 else "%s II" % base_label
+	var proj: ShelfProjection = ShelfProjection.new(shelf_id, title, "apocrypha", category, shelf_items)
+	proj.set_meta("wing_slot_index", wing_slot_index)
+	proj.set_meta("apocrypha_wing_slot_index", wing_slot_index)
+	proj.set_meta("apocrypha_category", category)
+	return proj
+
+
+func build_apocrypha_shelf_projections(
+	max_books_per_shelf: int = MAX_BOOKS_PER_APOCRYPHA_SHELF
+) -> Array[ShelfProjection]:
 	var projections: Array[ShelfProjection] = []
 	var active_cats: Array[String] = get_active_categories()
 	if active_cats.is_empty():
 		return projections
 
+	var capacity: int = maxi(max_books_per_shelf, 1)
 	var discovered_ids: Array[String] = get_discovered_book_ids()
 
 	for cat: String in active_cats:
@@ -315,7 +358,7 @@ func build_apocrypha_shelf_projections() -> Array[ShelfProjection]:
 				return str(a["series_id"]) < str(b["series_id"])
 		)
 
-		var shelf_items: Array[ShelfItem] = []
+		var ordered_book_projs: Array[ShelfProjection] = []
 
 		# Séries primeiro, agrupadas na mesma prateleira e em ordem canônica (series_order)
 		for row_idx: int in range(ordered_series.size()):
@@ -340,9 +383,8 @@ func build_apocrypha_shelf_projections() -> Array[ShelfProjection]:
 					row_idx,
 					int(rec["discovered_order"])
 				)
-				if book_proj != null:
-					for item: ShelfItem in book_proj.items:
-						shelf_items.append(item)
+				if book_proj != null and not book_proj.items.is_empty():
+					ordered_book_projs.append(book_proj)
 
 		# Avulsos na sequência exata em que foram descobertos (discovered_order)
 		standalone_books.sort_custom(
@@ -360,18 +402,25 @@ func build_apocrypha_shelf_projections() -> Array[ShelfProjection]:
 				STANDALONE_ROW_INDEX,
 				int(rec["discovered_order"])
 			)
-			if book_proj != null:
-				for item: ShelfItem in book_proj.items:
-					shelf_items.append(item)
+			if book_proj != null and not book_proj.items.is_empty():
+				ordered_book_projs.append(book_proj)
 
-		if not shelf_items.is_empty():
-			projections.append(ShelfProjection.new(
-				ApocryphaCatalog.SOURCE_ID_PREFIX + cat,
-				ApocryphaCatalog.get_category_label(cat),
-				"apocrypha",
-				cat,
-				shelf_items
-			))
+		if ordered_book_projs.is_empty():
+			continue
+
+		if ordered_book_projs.size() <= capacity:
+			var primary_proj: ShelfProjection = _build_apocrypha_category_projection(cat, ordered_book_projs, 0)
+			if primary_proj != null:
+				projections.append(primary_proj)
+		else:
+			var primary_books: Array[ShelfProjection] = ordered_book_projs.slice(0, capacity)
+			var secondary_books: Array[ShelfProjection] = ordered_book_projs.slice(capacity)
+			var primary_proj: ShelfProjection = _build_apocrypha_category_projection(cat, primary_books, 0)
+			if primary_proj != null:
+				projections.append(primary_proj)
+			var secondary_proj: ShelfProjection = _build_apocrypha_category_projection(cat, secondary_books, 1)
+			if secondary_proj != null:
+				projections.append(secondary_proj)
 
 	return projections
 

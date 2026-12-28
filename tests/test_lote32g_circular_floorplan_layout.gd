@@ -223,27 +223,23 @@ func test_circular_floorplan_quadrants_cardinal_corridors_and_east_wing() -> boo
 			printerr("  [32G] Slot %d invadiu corredor Sul (min |x|=%.3f)." % [i, min_abs_x])
 			ok = false
 
-	# 4 vagas Ala Leste (+X) espelho da Ala Oeste
-	var expected_east_pos: Array[Vector3] = [
-		Vector3(9.30, 0.0, -2.20),
-		Vector3(9.30, 0.0, -4.50),
-		Vector3(9.30, 0.0, 2.20),
-		Vector3(9.30, 0.0, 4.50),
-	]
+	# Slots 16..19 ocupam o anel perimetral térreo, não uma ala leste.
 	for k: int in range(4):
 		var s: Dictionary = user_slots[16 + k]
 		var pos: Vector3 = s["position"] as Vector3
-		if not pos.is_equal_approx(expected_east_pos[k]):
-			printerr("  [32G] Slot Ala Leste %d inesperado: %s (esperado %s)." % [16 + k, str(pos), str(expected_east_pos[k])])
+		var r: float = Vector2(pos.x, pos.z).length()
+		if absf(r - TaygetaArchitecture.PERIMETER_MIN_RADIUS) > 0.01 or absf(pos.y) > 0.001:
+			printerr("  [32G] Slot perimetral %d deveria estar em R=12.90, y=0 (obtido R=%.3f, y=%.3f)." % [16 + k, r, pos.y])
 			ok = false
-		if int(s["ring_index"]) != 1 or int(s["elevation_tier"]) != 0 or bool(s["summonable"]):
-			printerr("  [32G] Slot Ala Leste %d deveria ser caminhável direto (ring=1, elev=0, summonable=false)." % [16 + k])
+		if int(s["ring_index"]) != 2 or int(s["elevation_tier"]) != 0 or bool(s["summonable"]):
+			printerr("  [32G] Slot perimetral %d deveria ser térreo e não summonable." % [16 + k])
 			ok = false
 
-	# Junta as 4 Ø e valida distância >= 2.15 m + zero OBB overlap
+	# Junta as 4 gôndolas Ø completas; slots costas com costas são intencionalmente próximos.
 	var all_floor_slots: Array[Dictionary] = user_slots.duplicate()
 	for cat: String in ["history", "curiosities", "events", "misc"]:
-		all_floor_slots.append(TaygetaArchitecture.compute_apocrypha_wing_slot(cat))
+		for wing_slot: int in range(TaygetaArchitecture.APOCRYPHA_GONDOLA_SLOTS_PER_CORNER):
+			all_floor_slots.append(TaygetaArchitecture.compute_apocrypha_wing_slot(cat, wing_slot))
 
 	for i: int in range(all_floor_slots.size()):
 		var pi: Vector3 = all_floor_slots[i]["position"] as Vector3
@@ -251,7 +247,9 @@ func test_circular_floorplan_quadrants_cardinal_corridors_and_east_wing() -> boo
 		for j: int in range(i + 1, all_floor_slots.size()):
 			var pj: Vector3 = all_floor_slots[j]["position"] as Vector3
 			var dist: float = pi.distance_to(pj)
-			if dist < 2.15:
+			var category_i: String = str(all_floor_slots[i].get("apocrypha_category", ""))
+			var category_j: String = str(all_floor_slots[j].get("apocrypha_category", ""))
+			if dist < 2.15 and (category_i.is_empty() or category_i != category_j):
 				printerr("  [32G] Distância insuficiente entre slots %d e %d: %.3f m." % [i, j, dist])
 				ok = false
 			var obb_j: Array[Vector2] = _slot_obb_corners_xz(all_floor_slots[j])
@@ -269,10 +267,10 @@ func test_apocrypha_west_wing_dedicated_fixed_and_direct_clickable() -> bool:
 	var ok: bool = true
 
 	var expected: Dictionary = {
-		"history": {"pos": Vector3(-9.30, 0.0, -2.20), "fwd": Vector3(0.0, 0.0, -1.0)},
-		"curiosities": {"pos": Vector3(-9.30, 0.0, -4.50), "fwd": Vector3(0.0, 0.0, 1.0)},
-		"events": {"pos": Vector3(-9.30, 0.0, 2.20), "fwd": Vector3(0.0, 0.0, 1.0)},
-		"misc": {"pos": Vector3(-9.30, 0.0, 4.50), "fwd": Vector3(0.0, 0.0, -1.0)},
+		"history": {"corner": "northeast", "pos": Vector3(9.30, 0.0, -2.93), "fwd": Vector3(0.0, 0.0, 1.0)},
+		"curiosities": {"corner": "southeast", "pos": Vector3(9.30, 0.0, 2.93), "fwd": Vector3(0.0, 0.0, -1.0)},
+		"events": {"corner": "southwest", "pos": Vector3(-9.30, 0.0, 2.93), "fwd": Vector3(0.0, 0.0, -1.0)},
+		"misc": {"corner": "northwest", "pos": Vector3(-9.30, 0.0, -2.93), "fwd": Vector3(0.0, 0.0, 1.0)},
 	}
 	for cat_var: Variant in expected.keys():
 		var cat: String = str(cat_var)
@@ -289,6 +287,9 @@ func test_apocrypha_west_wing_dedicated_fixed_and_direct_clickable() -> bool:
 			ok = false
 		if bool(slot["summonable"]) or int(slot["ring_index"]) != 1 or int(slot["elevation_tier"]) != 0:
 			printerr("  [32G] Categoria Ø '%s' deveria ser ring=1, elev=0, summonable=false." % cat)
+			ok = false
+		if str(slot.get("apocrypha_corner", "")) != str(exp_data["corner"]):
+			printerr("  [32G] Categoria Ø '%s' não foi roteada ao canto %s." % [cat, str(exp_data["corner"])])
 			ok = false
 
 	# Descoberta incremental sobre 20 estantes de usuário já erguidas na cena
@@ -400,10 +401,10 @@ func test_organic_open_ground_and_perimeter_vs_pure_taygeta_closed_ground() -> b
 					printerr("  [32G] Intradorso da 1ª varanda em organic tier %d abaixo de 3.55m: %.3f." % [int(cfg["tier"]), balcony_min_y])
 					ok = false
 
-	# Em organic (tier 2, 24 estantes), slots 20..23 vão para perímetro térreo real (y=0, summonable=false)
+	# Em organic (tier 2, 24 estantes), slots 16..23 vão para perímetro térreo real.
 	var org_t2: Dictionary = TaygetaArchitecture.compute_growth_tier(24, 0, TaygetaArchitecture.MODE_ORGANIC)
 	var org_slots_24: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(24, org_t2, 42)
-	for idx: int in range(20, 24):
+	for idx: int in range(16, 24):
 		var s: Dictionary = org_slots_24[idx]
 		var pos: Vector3 = s["position"] as Vector3
 		var r: float = Vector2(pos.x, pos.z).length()
@@ -414,15 +415,23 @@ func test_organic_open_ground_and_perimeter_vs_pure_taygeta_closed_ground() -> b
 			printerr("  [32G] Slot perimetral %d com raio menor que 12.90m: %.3f." % [idx, r])
 			ok = false
 
-	# Em organic (tier 3, 38 estantes), 20..35 no perímetro térreo e 36..37 na galeria elevada
+	# Em organic (tier 3, 38 estantes), 16..31 no perímetro térreo e 32+ na galeria elevada.
 	var org_t3: Dictionary = TaygetaArchitecture.compute_growth_tier(38, 0, TaygetaArchitecture.MODE_ORGANIC)
 	var org_slots_38: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(38, org_t3, 42)
-	if int(org_slots_38[35]["elevation_tier"]) != 0 or bool(org_slots_38[35]["summonable"]):
-		printerr("  [32G] Slot 35 em organic tier 3 ainda deveria estar no perímetro térreo.")
-		ok = false
-	if int(org_slots_38[36]["elevation_tier"]) < 1 or not bool(org_slots_38[36]["summonable"]):
-		printerr("  [32G] Slot 36 (37ª estante) em organic tier 3 deveria subir para galeria elevada.")
-		ok = false
+	for idx: int in range(16, 32):
+		var floor_slot: Dictionary = org_slots_38[idx]
+		var floor_pos: Vector3 = floor_slot["position"] as Vector3
+		var floor_radius: float = Vector2(floor_pos.x, floor_pos.z).length()
+		if int(floor_slot["elevation_tier"]) != 0 or absf(floor_pos.y) > 0.001 or bool(floor_slot["summonable"]):
+			printerr("  [32G] Slot %d em organic tier 3 deveria estar no perímetro térreo." % idx)
+			ok = false
+		if floor_radius < TaygetaArchitecture.PERIMETER_MIN_RADIUS - 0.01:
+			printerr("  [32G] Slot perimetral %d abaixo de R=12.90 (%.3f)." % [idx, floor_radius])
+			ok = false
+	for idx: int in range(32, org_slots_38.size()):
+		if int(org_slots_38[idx]["elevation_tier"]) < 1 or not bool(org_slots_38[idx]["summonable"]):
+			printerr("  [32G] Slot %d (33ª estante ou posterior) em organic tier 3 deveria subir." % idx)
+			ok = false
 
 	# 2. Modos Taygeta Puros (tier_1/2/3): open_ground_floor = false, drum_start_floor = 0, y=0 fechado
 	for mode: String in [TaygetaArchitecture.MODE_TIER_1, TaygetaArchitecture.MODE_TIER_2, TaygetaArchitecture.MODE_TIER_3]:

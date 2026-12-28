@@ -396,16 +396,15 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				printerr("  [%s] Slot %d violou margem interna drum_radius-1.15 (r=%.3f vs max=%.2f)." % [mode, i, flat_r, drum_r - 1.15])
 				ok = false
 
-	var t2: Dictionary = TaygetaArchitecture.compute_growth_tier(23, 200, "tier_2")
-	var slots_a: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t2, 42)
-	var slots_b: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t2, 42)
+	var t3: Dictionary = TaygetaArchitecture.compute_growth_tier(23, 200, "tier_3")
+	var slots_a: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t3, 42)
+	var slots_b: Array[Dictionary] = TaygetaArchitecture.compute_taygeta_shelf_slots(23, t3, 42)
 
 	if slots_a.size() != 23:
 		printerr("  Esperados 23 slots, obtido %d." % slots_a.size())
 		return false
 
 	var r0_count: int = 0
-	var r1_floor_count: int = 0
 	var upper_count: int = 0
 
 	for i: int in range(slots_a.size()):
@@ -426,19 +425,14 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 			if bool(s["summonable"]):
 				printerr("  Slot %d do Anel 0 não deveria ser summonable." % i)
 				ok = false
-		elif ring == 1 and elev == 0:
-			r1_floor_count += 1
-			if bool(s["summonable"]):
-				printerr("  Slot %d da Ala Leste caminhável não deveria ser summonable." % i)
-				ok = false
 		elif elev >= 1:
 			upper_count += 1
-			if float(s["target_y"]) <= 3.0 or not bool(s["summonable"]):
-				printerr("  Slot elevado %d deveria ter target_y > 3.0 e summonable=true." % i)
+			if float(s["target_y"]) <= 3.0 or not bool(s["summonable"]) or i < 16:
+				printerr("  Slot elevado %d deveria estar após o Anel 0 e ser summonable." % i)
 				ok = false
 
-	if r0_count != 16 or r1_floor_count != 4 or upper_count != 3:
-		printerr("  Distribuição incorreta para 23 estantes (r0=%d r1=%d upper=%d)." % [r0_count, r1_floor_count, upper_count])
+	if r0_count != 16 or upper_count != 7:
+		printerr("  Distribuição incorreta para 23 estantes em tier_3 (r0=%d upper=%d)." % [r0_count, upper_count])
 		ok = false
 
 	# Zero sobreposição entre estantes no mesmo nível
@@ -454,17 +448,18 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 				printerr("  Sobreposição/proximidade excessiva entre slots %d e %d (dist=%.3f)." % [i, j, dist])
 				ok = false
 
-	# Plano de convocação: slot 21 (elevado) -> Anel 0 (0..15)
-	var plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
-		slots_a,
-		21,
-		Vector3(0.0, 1.48, 1.42),
-		Vector3(0.0, 0.0, -1.0)
-	)
-	if not bool(plan.get("valid", false)):
-		printerr("  compute_summon_swap_plan deveria ser válido para estante elevada 21.")
-		ok = false
-	else:
+	# Convocação de slots elevados -> Anel 0 (0..15); slots internos não são convocáveis.
+	for elevated_idx: int in [16, 21]:
+		var plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
+			slots_a,
+			elevated_idx,
+			Vector3(0.0, 1.48, 1.42),
+			Vector3(0.0, 0.0, -1.0)
+		)
+		if not bool(plan.get("valid", false)):
+			printerr("  compute_summon_swap_plan deveria aceitar slot elevado %d." % elevated_idx)
+			ok = false
+			continue
 		var front_idx: int = int(plan["front_index"])
 		var target_new: Dictionary = plan["target_new_slot"] as Dictionary
 		var front_new: Dictionary = plan["front_new_slot"] as Dictionary
@@ -486,15 +481,6 @@ func test_taygeta_concentric_slots_and_summon_swap_plan() -> bool:
 	)
 	if bool(bad_plan.get("valid", false)):
 		printerr("  compute_summon_swap_plan deveria rejeitar slot que já está no Anel 0.")
-		ok = false
-	var wing_plan: Dictionary = TaygetaArchitecture.compute_summon_swap_plan(
-		slots_a,
-		16,
-		Vector3(0.0, 1.48, 1.42),
-		Vector3(0.0, 0.0, -1.0)
-	)
-	if bool(wing_plan.get("valid", false)):
-		printerr("  compute_summon_swap_plan deveria rejeitar slot 16 da Ala Leste caminhável.")
 		ok = false
 
 	return ok
@@ -800,8 +786,8 @@ func test_library_void_scene_taygeta_progression_summon_and_light_budget() -> bo
 	if not is_equal_approx(rig.get_lamp_factor(), 1.0):
 		printerr("  Religar abajur no Tier 3 deveria restaurar lamp_factor=1.0.")
 		ok = false
-	if r_t3 <= r_t0:
-		printerr("  arena_radius deveria expandir de tier_0 (%.2f) para tier_3 (%.2f)." % [r_t0, r_t3])
+	if not is_equal_approx(r_t0, TaygetaArchitecture.TIER_0_PERIMETER_ARENA_RADIUS):
+		printerr("  tier_0 com 18 estantes deveria expandir arena_radius para 14.40 (obtido %.2f)." % r_t0)
 		ok = false
 	if rig.get_total_triangle_count() <= 1500 or rig.get_total_triangle_count() > 9000:
 		printerr("  Orçamento de triângulos Tier 3 fora de (1500, 9000]: %d." % rig.get_total_triangle_count())
