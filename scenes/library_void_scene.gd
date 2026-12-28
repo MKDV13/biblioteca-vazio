@@ -22,6 +22,11 @@ const CONTACT_SHADOW_IDX_LECTERN: int = 4
 const CONTACT_SHADOW_IDX_MODE_SWITCH: int = 5
 const CONTACT_SHADOW_IDX_LAMP: int = 6
 const CONTACT_SHADOW_IDX_POSTIT_BASE: int = 7
+const SHELF_SHADOW_Y: float = 0.0014
+const SHELF_SHADOW_QUAD_WIDTH: float = 5.8
+const SHELF_SHADOW_QUAD_DEPTH: float = 5.8
+const DESK_LAMP_BASE_RADIUS: float = 0.135
+const DESK_LAMP_BASE_CONTACT_STRENGTH: float = 0.30
 const PSYCH_GPU_DUST_SHADER_CODE: String = """shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, cull_disabled;
 
@@ -302,6 +307,9 @@ var _postit_pads: Dictionary = {}
 var _postit_pad_shadow_indices: Dictionary = {}
 var _contact_shadows_multimesh: MultiMeshInstance3D = null
 var _contact_shadow_transforms: Array[Transform3D] = []
+var _shelf_shadows_multimesh: MultiMeshInstance3D = null
+var _shelf_shadows_material: ShaderMaterial = null
+var _shelf_shadow_transforms: Array[Transform3D] = []
 var _last_shelf_ray_hit_dist: float = RAYCAST_MAX_DISTANCE + 1.0
 var _pending_postit_color: String = ""
 var _pending_postit_press_pos: Vector2 = Vector2.ZERO
@@ -363,6 +371,7 @@ var _recent_books_craft_entries: Array[Dictionary] = []
 var _last_recent_books_craft_sig: String = ""
 var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
+var _floor_shadow_material: ShaderMaterial = null
 var _desk_bounce_material: ShaderMaterial = null
 var _lectern_bounce_material: ShaderMaterial = null
 var _lamp_brass_fresnel_material: ShaderMaterial = null
@@ -372,6 +381,12 @@ var _last_synced_lamp_world_pos: Vector3 = Vector3.ZERO
 var _last_synced_book_bounce_pos: Vector3 = Vector3.ZERO
 var _last_synced_book_open_factor: float = -1.0
 var _last_synced_lamp_lit_factor: float = -1.0
+var _last_synced_book_caster_xz: Vector4 = Vector4.ZERO
+var _last_synced_book_caster_height: float = -1.0
+var _last_synced_book_caster_active: float = -1.0
+var _last_synced_stack_caster_xz: Vector4 = Vector4.ZERO
+var _last_synced_stack_caster_height: float = -1.0
+var _last_synced_stack_caster_active: float = -1.0
 var _shader_uniform_sync_writes: int = 0
 var _desk_top_hover_material: StandardMaterial3D = null
 var _desk_wood_node: MeshInstance3D = null
@@ -679,12 +694,15 @@ func _ready() -> void:
 	_shelves_root = Node3D.new()
 	_shelves_root.name = "ShelvesRoot"
 	add_child(_shelves_root)
+	_build_shelf_shadows_multimesh()
 
 	_taygeta_rig = TaygetaArchitectureRig.new()
 	_taygeta_rig.name = "TaygetaArchitectureRig"
 	_taygeta_rig.set_material_factory(_material_factory)
 	add_child(_taygeta_rig)
 	_taygeta_rig.set_lamp_factor(clampf(_lamp_switch_factor, 0.0, 1.0) * clampf(_lamp_flicker_factor, 0.0, 2.0))
+	_shader_sync_initialized = false
+	_sync_desk_visual_shader_uniforms()
 
 	_menger_rig = MengerSpongeRig.new()
 	_menger_rig.name = "MengerSpongeRig"
@@ -1210,6 +1228,51 @@ func _compute_book_bounce_world_pos() -> Vector3:
 	return DESK_BOOK_FLAT_POS + Vector3(0.0, 0.05, 0.0)
 
 
+func _compute_desk_caster_book(is_book_open: bool) -> Dictionary:
+	if is_book_open and not _lectern_pulled:
+		var book_pos: Vector3 = DESK_BOOK_FLAT_POS
+		if _desk_book_rig != null and is_instance_valid(_desk_book_rig):
+			book_pos = _desk_book_rig.position
+		return {
+			"xz": Vector4(book_pos.x, book_pos.z, 0.22, 0.15),
+			"height": 0.055,
+			"active": 1.0,
+		}
+	if _desk_lectern_root != null and is_instance_valid(_desk_lectern_root):
+		var lec_pos: Vector3 = _desk_lectern_root.position
+		var half_x: float = 0.23 if is_book_open else (LECTERN_WIDTH * 0.5)
+		var half_z: float = 0.15 if is_book_open else (LECTERN_DEPTH * 0.5)
+		var caster_h: float = 0.165 if is_book_open else 0.14
+		return {
+			"xz": Vector4(lec_pos.x, lec_pos.z, half_x, half_z),
+			"height": caster_h,
+			"active": 1.0,
+		}
+	return {
+		"xz": Vector4(DeskTactileMath.LECTERN_REST_XZ.x, DeskTactileMath.LECTERN_REST_XZ.y, LECTERN_WIDTH * 0.5, LECTERN_DEPTH * 0.5),
+		"height": 0.0,
+		"active": 0.0,
+	}
+
+
+func _compute_desk_caster_stack() -> Dictionary:
+	if _recent_books_craft_entries.is_empty() or _recent_books_craft_root == null or not is_instance_valid(_recent_books_craft_root):
+		return {
+			"xz": Vector4(RECENT_BOOK_POS_XZ.x, RECENT_BOOK_POS_XZ.y, 0.103, 0.138),
+			"height": 0.0,
+			"active": 0.0,
+		}
+	var max_h: float = 0.0
+	for entry: Dictionary in _recent_books_craft_entries:
+		max_h = maxf(max_h, float(entry.get("y_max_local", 0.0)))
+	var root_pos: Vector3 = _recent_books_craft_root.position
+	return {
+		"xz": Vector4(root_pos.x, root_pos.z, 0.103, 0.138),
+		"height": maxf(max_h, 0.028),
+		"active": 1.0,
+	}
+
+
 func _sync_desk_visual_shader_uniforms() -> void:
 	var eff: float = (
 		clampf(_lamp_switch_factor, 0.0, 1.0)
@@ -1224,13 +1287,33 @@ func _sync_desk_visual_shader_uniforms() -> void:
 	var target_book_open: float = clampf(eff, 0.0, 1.0) if (is_book_open and eff > 0.005) else 0.0
 	var lamp_pos: Vector3 = _compute_lamp_world_pos()
 	var book_pos: Vector3 = _compute_book_bounce_world_pos()
+	var book_caster: Dictionary = _compute_desk_caster_book(is_book_open)
+	var stack_caster: Dictionary = _compute_desk_caster_stack()
+	var book_caster_xz: Vector4 = book_caster["xz"] as Vector4
+	var book_caster_h: float = float(book_caster["height"])
+	var book_caster_active: float = float(book_caster["active"])
+	var stack_caster_xz: Vector4 = stack_caster["xz"] as Vector4
+	var stack_caster_h: float = float(stack_caster["height"])
+	var stack_caster_active: float = float(stack_caster["active"])
 
 	var lamp_pos_changed: bool = (not _shader_sync_initialized) or (lamp_pos.distance_squared_to(_last_synced_lamp_world_pos) > 0.000001)
 	var book_pos_changed: bool = (not _shader_sync_initialized) or (book_pos.distance_squared_to(_last_synced_book_bounce_pos) > 0.000001)
 	var book_open_changed: bool = (not _shader_sync_initialized) or (absf(target_book_open - _last_synced_book_open_factor) > 0.0005)
 	var lamp_lit_changed: bool = (not _shader_sync_initialized) or (absf(eff - _last_synced_lamp_lit_factor) > 0.0005)
+	var book_caster_changed: bool = (
+		(not _shader_sync_initialized)
+		or (book_caster_xz.distance_squared_to(_last_synced_book_caster_xz) > 0.000001)
+		or (absf(book_caster_h - _last_synced_book_caster_height) > 0.0005)
+		or (absf(book_caster_active - _last_synced_book_caster_active) > 0.0005)
+	)
+	var stack_caster_changed: bool = (
+		(not _shader_sync_initialized)
+		or (stack_caster_xz.distance_squared_to(_last_synced_stack_caster_xz) > 0.000001)
+		or (absf(stack_caster_h - _last_synced_stack_caster_height) > 0.0005)
+		or (absf(stack_caster_active - _last_synced_stack_caster_active) > 0.0005)
+	)
 
-	if not (lamp_pos_changed or book_pos_changed or book_open_changed or lamp_lit_changed):
+	if not (lamp_pos_changed or book_pos_changed or book_open_changed or lamp_lit_changed or book_caster_changed or stack_caster_changed):
 		return
 
 	_shader_sync_initialized = true
@@ -1244,6 +1327,12 @@ func _sync_desk_visual_shader_uniforms() -> void:
 			_lamp_brass_fresnel_material.set_shader_parameter("lamp_world_pos", lamp_pos)
 		if _lamp_metal_fresnel_material != null:
 			_lamp_metal_fresnel_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _floor_shadow_material != null:
+			_floor_shadow_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _shelf_shadows_material != null:
+			_shelf_shadows_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _taygeta_rig != null:
+			_taygeta_rig.set_lamp_world_pos(lamp_pos)
 		_shader_uniform_sync_writes += 1
 
 	if book_pos_changed:
@@ -1264,6 +1353,7 @@ func _sync_desk_visual_shader_uniforms() -> void:
 
 	if lamp_lit_changed:
 		_last_synced_lamp_lit_factor = eff
+		var eff_clamped: float = clampf(eff, 0.0, 1.0)
 		if _desk_bounce_material != null:
 			_desk_bounce_material.set_shader_parameter("lamp_lit_factor", eff)
 		if _lectern_bounce_material != null:
@@ -1273,6 +1363,30 @@ func _sync_desk_visual_shader_uniforms() -> void:
 			_lamp_brass_fresnel_material.set_shader_parameter("lamp_lit_factor", eff)
 		if _lamp_metal_fresnel_material != null:
 			_lamp_metal_fresnel_material.set_shader_parameter("lamp_lit_factor", eff)
+		if _floor_shadow_material != null:
+			_floor_shadow_material.set_shader_parameter("lamp_lit_factor", eff_clamped)
+		if _shelf_shadows_material != null:
+			_shelf_shadows_material.set_shader_parameter("lamp_lit_factor", eff_clamped)
+		_shader_uniform_sync_writes += 1
+
+	if book_caster_changed:
+		_last_synced_book_caster_xz = book_caster_xz
+		_last_synced_book_caster_height = book_caster_h
+		_last_synced_book_caster_active = book_caster_active
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("desk_caster_book_xz", book_caster_xz)
+			_desk_bounce_material.set_shader_parameter("desk_caster_book_height", book_caster_h)
+			_desk_bounce_material.set_shader_parameter("desk_caster_book_active", book_caster_active)
+		_shader_uniform_sync_writes += 1
+
+	if stack_caster_changed:
+		_last_synced_stack_caster_xz = stack_caster_xz
+		_last_synced_stack_caster_height = stack_caster_h
+		_last_synced_stack_caster_active = stack_caster_active
+		if _desk_bounce_material != null:
+			_desk_bounce_material.set_shader_parameter("desk_caster_stack_xz", stack_caster_xz)
+			_desk_bounce_material.set_shader_parameter("desk_caster_stack_height", stack_caster_h)
+			_desk_bounce_material.set_shader_parameter("desk_caster_stack_active", stack_caster_active)
 		_shader_uniform_sync_writes += 1
 
 
@@ -2707,10 +2821,14 @@ func _build_floor() -> void:
 	var plane: PlaneMesh = PlaneMesh.new()
 	plane.size = Vector2(140.0, 140.0)
 	floor_mesh_node.mesh = plane
-	floor_mesh_node.material_override = _material_factory.get_wood_material(
+	var floor_base_mat: StandardMaterial3D = _material_factory.get_wood_material(
 		"floor_wood",
 		MATERIAL_TEX_SIZE
 	)
+	_floor_shadow_material = (
+		_material_factory.get_floor_analytical_shadow_material(floor_base_mat).duplicate() as ShaderMaterial
+	)
+	floor_mesh_node.material_override = _floor_shadow_material
 	floor_body.add_child(floor_mesh_node)
 
 	_floor_compass_ring = MeshInstance3D.new()
@@ -2760,6 +2878,14 @@ func _build_desk_and_warm_light() -> void:
 			Vector3(lamp_x - 0.24, DESK_SURFACE_Y + 0.02, lamp_z + 0.16),
 			DESK_BOUNCE_STRENGTH_NORMAL
 		).duplicate() as ShaderMaterial
+	)
+	_desk_bounce_material.set_shader_parameter(
+		"lamp_base_xz_radius",
+		Vector3(lamp_x, lamp_z, DESK_LAMP_BASE_RADIUS)
+	)
+	_desk_bounce_material.set_shader_parameter(
+		"lamp_base_contact_strength",
+		DESK_LAMP_BASE_CONTACT_STRENGTH
 	)
 	_desk_wood_node = MeshInstance3D.new()
 	_desk_wood_node.name = "DeskWoodMesh"
@@ -3122,6 +3248,77 @@ func get_contact_shadow_transform(idx: int) -> Transform3D:
 	if idx < 0 or idx >= _contact_shadow_transforms.size():
 		return Transform3D.IDENTITY
 	return _contact_shadow_transforms[idx]
+
+
+func get_shelf_shadow_multimesh() -> MultiMeshInstance3D:
+	return _shelf_shadows_multimesh
+
+
+func get_shelf_shadow_count() -> int:
+	return _shelf_shadow_transforms.size()
+
+
+func get_shelf_shadow_transform(idx: int) -> Transform3D:
+	if idx < 0 or idx >= _shelf_shadow_transforms.size():
+		return Transform3D.IDENTITY
+	return _shelf_shadow_transforms[idx]
+
+
+func _build_shelf_shadows_multimesh() -> void:
+	if _shelves_root == null or _material_factory == null:
+		return
+	_shelf_shadows_multimesh = MultiMeshInstance3D.new()
+	_shelf_shadows_multimesh.name = "ShelfShadowsMultiMesh"
+	_shelf_shadows_multimesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shelf_shadows_multimesh.extra_cull_margin = 16.0
+	_shelf_shadows_multimesh.visible = false
+
+	var unit_plane: PlaneMesh = PlaneMesh.new()
+	unit_plane.size = Vector2(1.0, 1.0)
+
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = false
+	mm.mesh = unit_plane
+	mm.instance_count = 0
+
+	_shelf_shadows_material = (
+		_material_factory.get_shelf_projected_shadow_material().duplicate() as ShaderMaterial
+	)
+	_shelf_shadows_multimesh.multimesh = mm
+	_shelf_shadows_multimesh.material_override = _shelf_shadows_material
+	_shelf_shadow_transforms.clear()
+	_shelves_root.add_child(_shelf_shadows_multimesh)
+
+
+func _rebuild_shelf_shadows_multimesh() -> void:
+	_shelf_shadow_transforms.clear()
+	if _shelf_shadows_multimesh == null or _shelf_shadows_multimesh.multimesh == null:
+		return
+	for shelf: ShelfBlock in _active_shelves:
+		if not is_instance_valid(shelf):
+			continue
+		if shelf.get_elevation_tier() != 0:
+			continue
+		var slot_desc: Dictionary = shelf.get_slot_descriptor()
+		var pos: Vector3 = shelf.position
+		var yaw: float = shelf.rotation.y
+		if not slot_desc.is_empty():
+			var fallback_xf: Transform3D = slot_desc.get("transform", Transform3D.IDENTITY) as Transform3D
+			pos = slot_desc.get("position", fallback_xf.origin) as Vector3
+			yaw = float(slot_desc.get("yaw", fallback_xf.basis.get_euler().y))
+		var basis: Basis = Basis(Vector3.UP, yaw) * Basis.from_scale(
+			Vector3(SHELF_SHADOW_QUAD_WIDTH, 1.0, SHELF_SHADOW_QUAD_DEPTH)
+		)
+		var xf: Transform3D = Transform3D(basis, Vector3(pos.x, SHELF_SHADOW_Y, pos.z))
+		_shelf_shadow_transforms.append(xf)
+
+	var mm: MultiMesh = _shelf_shadows_multimesh.multimesh
+	mm.instance_count = _shelf_shadow_transforms.size()
+	for i: int in range(_shelf_shadow_transforms.size()):
+		mm.set_instance_transform(i, _shelf_shadow_transforms[i])
+	_shelf_shadows_multimesh.visible = not _shelf_shadow_transforms.is_empty()
 
 
 func _build_desk_contact_shadows_multimesh(desk_root: StaticBody3D) -> void:
@@ -3771,6 +3968,7 @@ func _remove_all_apocryphal_shelves_immediate() -> void:
 		elif is_instance_valid(shelf):
 			remaining_active.append(shelf)
 	_active_shelves = remaining_active
+	_rebuild_shelf_shadows_multimesh()
 
 	if not _shelf_cascade_projections.is_empty():
 		var kept_projs: Array[ShelfProjection] = []
@@ -4238,6 +4436,7 @@ func _refresh_recent_books_stack() -> void:
 				"center": Vector3.ZERO,
 			})
 	_rebuild_recent_books_craft(entries)
+	_sync_desk_visual_shader_uniforms()
 
 
 func _clear_recent_books_craft() -> void:
@@ -4601,6 +4800,7 @@ func _sync_apocryphal_shelves_if_raised() -> void:
 		new_shelf.rise_to(target_y)
 		_active_shelves.append(new_shelf)
 
+	_rebuild_shelf_shadows_multimesh()
 	_sync_shelves_raised_ui()
 
 
@@ -7043,7 +7243,14 @@ func _apply_lectern_pulled(
 			tween.set_ease(Tween.EASE_IN_OUT)
 			tween.tween_property(_desk_lectern_root, "position", target_pose.origin, LECTERN_SLIDE_DURATION_SEC)
 			tween.tween_property(_desk_lectern_root, "rotation:y", target_pose.basis.get_euler().y, LECTERN_SLIDE_DURATION_SEC)
-			tween.tween_method(func(_t: float) -> void: _sync_lectern_contact_shadow(), 0.0, 1.0, LECTERN_SLIDE_DURATION_SEC)
+			tween.tween_method(
+				func(_t: float) -> void:
+					_sync_lectern_contact_shadow()
+					_sync_desk_visual_shader_uniforms(),
+				0.0,
+				1.0,
+				LECTERN_SLIDE_DURATION_SEC
+			)
 			tween.chain().tween_callback(_on_lectern_tween_finished)
 
 	_sync_desk_book_mount(animated)
@@ -8026,6 +8233,7 @@ func summon_shelf_to_front(shelf_index: int, animated: bool = true) -> bool:
 
 	target_shelf.reposition_to_slot(target_new_slot, animated)
 	front_shelf.reposition_to_slot(front_new_slot, animated)
+	_rebuild_shelf_shadows_multimesh()
 
 	_pulse_dust_turbulence(0.70)
 	if _audio_player != null:
@@ -8120,6 +8328,7 @@ func _resync_raised_shelf_slots_for_architecture() -> void:
 			_shelf_cascade_slot_descriptors[i] = q_slot
 		if i < _shelf_cascade_slots.size() and q_slot.has("transform"):
 			_shelf_cascade_slots[i] = q_slot["transform"] as Transform3D
+	_rebuild_shelf_shadows_multimesh()
 
 
 func _present_projections(projections: Array[ShelfProjection], detail: String) -> void:
@@ -8209,6 +8418,7 @@ func _spawn_next_shelf(token: int) -> void:
 	_shelves_root.add_child(shelf)
 	shelf.rise_to(target_y)
 	_active_shelves.append(shelf)
+	_rebuild_shelf_shadows_multimesh()
 	_sync_shelves_raised_ui()
 	if not _search_highlight_source_ids.is_empty():
 		shelf.apply_search_highlight(_search_highlight_source_ids)
@@ -8258,6 +8468,7 @@ func _retire_active_shelves(submerge_architecture: bool = true) -> void:
 			shelf.sink_and_free(0.0)
 			_retiring_shelves.append(shelf)
 	_active_shelves.clear()
+	_rebuild_shelf_shadows_multimesh()
 	if submerge_architecture and _taygeta_rig != null:
 		_taygeta_rig.set_emerged(false, true)
 	_sync_shelves_raised_ui()

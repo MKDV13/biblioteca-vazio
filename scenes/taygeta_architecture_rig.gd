@@ -142,6 +142,9 @@ var _balustrades_mm: MultiMeshInstance3D = null
 var _drum_material: ShaderMaterial = null
 var _stone_shell_material: ShaderMaterial = null
 var _balustrade_material: ShaderMaterial = null
+var _dais_shadow_material: ShaderMaterial = null
+var _dais_stone_instance_mat: StandardMaterial3D = null
+var _dais_brass_instance_mat: StandardMaterial3D = null
 
 var _current_tier_info: Dictionary = TaygetaArchitecture.compute_growth_tier(0, 0, TaygetaArchitecture.MODE_TIER_0)
 var _current_tier: int = 0
@@ -149,6 +152,7 @@ var _open_ground_floor: bool = true
 var _drum_start_floor: int = 1
 var _emerged: bool = false
 var _lamp_factor: float = 1.0
+var _lamp_world_pos: Vector3 = Vector3(0.54, 1.34, 0.04)
 var _active_tween: Tween = null
 var _instance_counts: Dictionary = {
 	"drum_floors": 0,
@@ -189,6 +193,29 @@ func set_lamp_factor(factor: float) -> void:
 
 func get_lamp_factor() -> float:
 	return _lamp_factor
+
+
+func set_lamp_world_pos(world_pos: Vector3) -> void:
+	var safe_pos: Vector3 = world_pos
+	if (
+		is_nan(safe_pos.x) or is_inf(safe_pos.x)
+		or is_nan(safe_pos.y) or is_inf(safe_pos.y)
+		or is_nan(safe_pos.z) or is_inf(safe_pos.z)
+	):
+		safe_pos = Vector3(0.54, 1.34, 0.04)
+	if safe_pos.distance_squared_to(_lamp_world_pos) <= 0.000001:
+		return
+	_lamp_world_pos = safe_pos
+	if _dais_shadow_material != null:
+		_dais_shadow_material.set_shader_parameter("lamp_world_pos", _lamp_world_pos)
+
+
+func get_lamp_world_pos() -> Vector3:
+	return _lamp_world_pos
+
+
+func get_dais_shadow_material() -> ShaderMaterial:
+	return _dais_shadow_material
 
 
 func get_current_tier() -> int:
@@ -456,6 +483,10 @@ func _sync_shader_uniforms() -> void:
 		mat.set_shader_parameter("fade_start", fade_start)
 		mat.set_shader_parameter("abyss_color", ABYSS_COLOR)
 
+	if _dais_shadow_material != null:
+		_dais_shadow_material.set_shader_parameter("lamp_world_pos", _lamp_world_pos)
+		_dais_shadow_material.set_shader_parameter("lamp_lit_factor", clampf(_lamp_factor, 0.0, 1.0))
+
 
 func _ensure_nodes() -> void:
 	if _nodes_built:
@@ -544,8 +575,16 @@ func _apply_materials() -> void:
 	var brass_mat: StandardMaterial3D = factory.get_lamp_metal_material(MATERIAL_TEX_SIZE)
 	var dais_mat: StandardMaterial3D = _get_dais_stone_material()
 
-	_central_dais_stone_mesh.material_override = dais_mat
-	_central_dais_brass_mesh.material_override = brass_mat
+	if _dais_shadow_material == null:
+		_dais_shadow_material = factory.get_desk_shadow_multiply_pass_material().duplicate() as ShaderMaterial
+	if _dais_stone_instance_mat == null:
+		_dais_stone_instance_mat = dais_mat.duplicate() as StandardMaterial3D
+		_dais_stone_instance_mat.next_pass = _dais_shadow_material
+	_dais_brass_instance_mat = brass_mat.duplicate() as StandardMaterial3D
+	_dais_brass_instance_mat.next_pass = _dais_shadow_material
+
+	_central_dais_stone_mesh.material_override = _dais_stone_instance_mat
+	_central_dais_brass_mesh.material_override = _dais_brass_instance_mat
 	_brass_rings_mesh.material_override = brass_mat
 	_bookshelf_drum_mesh.material_override = _drum_material
 	_stone_shell_mesh.material_override = _stone_shell_material

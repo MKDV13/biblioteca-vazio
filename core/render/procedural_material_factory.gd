@@ -358,6 +358,15 @@ uniform float varnish_spec_strength : hint_range(0.0, 0.5) = 0.09;
 uniform vec3 book_bounce_pos = vec3(0.04, 0.86, 0.05);
 uniform float book_open_factor : hint_range(0.0, 1.0) = 0.0;
 
+uniform vec4 desk_caster_book_xz = vec4(0.04, -0.34, 0.22, 0.14);
+uniform float desk_caster_book_height : hint_range(0.0, 1.0) = 0.14;
+uniform float desk_caster_book_active : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 desk_caster_stack_xz = vec4(-0.70, -0.02, 0.103, 0.138);
+uniform float desk_caster_stack_height : hint_range(0.0, 1.0) = 0.0;
+uniform float desk_caster_stack_active : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 lamp_base_xz_radius = vec3(0.88, -0.30, 0.135);
+uniform float lamp_base_contact_strength : hint_range(0.0, 1.0) = 0.0;
+
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec3 v_vert_color;
@@ -367,6 +376,46 @@ float bayer4(ivec2 p) {
 	int y = p.y & 3;
 	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
 	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
+float compute_desk_box_shadow(vec3 p, vec3 lamp_pos, vec4 caster_xz, float height, float active_f) {
+	if (active_f <= 0.001 || height <= 0.001) {
+		return 0.0;
+	}
+	vec3 d = lamp_pos - p;
+	if (d.y <= 0.04) {
+		return 0.0;
+	}
+	float t_top = clamp(height / d.y, 0.0, 0.90);
+	vec2 rel = p.xz - caster_xz.xy;
+	vec2 half_ext = max(caster_xz.zw, vec2(0.01, 0.01));
+	vec2 v = d.xz;
+	float inv_vx = (abs(v.x) > 0.0001) ? (1.0 / v.x) : (v.x >= 0.0 ? 10000.0 : -10000.0);
+	float inv_vz = (abs(v.y) > 0.0001) ? (1.0 / v.y) : (v.y >= 0.0 ? 10000.0 : -10000.0);
+	float tx1 = (-half_ext.x - rel.x) * inv_vx;
+	float tx2 = (half_ext.x - rel.x) * inv_vx;
+	float tz1 = (-half_ext.y - rel.y) * inv_vz;
+	float tz2 = (half_ext.y - rel.y) * inv_vz;
+	float t_in = max(min(tx1, tx2), min(tz1, tz2));
+	float t_out = min(max(tx1, tx2), max(tz1, tz2));
+	float t_seg = clamp(0.5 * (t_in + t_out), 0.0, t_top);
+
+	vec2 hit_seg = rel + v * t_seg;
+	vec2 q_seg = abs(hit_seg) - half_ext;
+	float sdf_seg = length(max(q_seg, vec2(0.0))) + min(max(q_seg.x, q_seg.y), 0.0);
+
+	vec2 hit_top = rel + v * t_top;
+	vec2 q_top = abs(hit_top) - half_ext;
+	float sdf_top = length(max(q_top, vec2(0.0))) + min(max(q_top.x, q_top.y), 0.0);
+
+	float best_sdf = sdf_seg;
+	float best_t = t_seg;
+	if (sdf_top < sdf_seg) {
+		best_sdf = sdf_top;
+		best_t = t_top;
+	}
+	float penumbra = 0.010 + 0.14 * best_t;
+	return (1.0 - smoothstep(-penumbra * 0.45, penumbra, best_sdf)) * clamp(active_f, 0.0, 1.0);
 }
 
 void vertex() {
@@ -388,24 +437,37 @@ void fragment() {
 	if (has_roughness_texture) {
 		rough = texture(roughness_texture, scaled_uv).r * roughness_val;
 	}
-	ALBEDO = col;
+
+	vec3 N = normalize(v_world_normal);
+	vec3 V = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	float lit_gate = min(clamp(lamp_lit_factor, 0.0, 2.0), clamp(lamp_flicker, 0.0, 2.0));
+	float lit_clamped = clamp(lit_gate, 0.0, 1.0);
+
+	float tabletop_mask = smoothstep(0.78, 0.818, v_world_pos.y) * (1.0 - smoothstep(0.828, 0.86, v_world_pos.y)) * smoothstep(0.70, 0.92, N.y);
+	float book_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_book_xz, desk_caster_book_height, desk_caster_book_active);
+	float stack_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_stack_xz, desk_caster_stack_height, desk_caster_stack_active);
+	float desk_obj_occ = max(book_occ, stack_occ) * tabletop_mask;
+	float lamp_base_d = length(v_world_pos.xz - lamp_base_xz_radius.xy);
+	float lamp_base_ao = (1.0 - smoothstep(lamp_base_xz_radius.z * 0.72, lamp_base_xz_radius.z * 1.42, lamp_base_d)) * lamp_base_contact_strength * tabletop_mask;
+	float desk_shadow_atten = max(1.0 - desk_obj_occ * lit_clamped * 0.56 - lamp_base_ao * 0.36, 0.28);
+	float spec_suppress = clamp(desk_obj_occ * lit_clamped * 0.90 + lamp_base_ao, 0.0, 1.0);
+
+	ALBEDO = col * desk_shadow_atten;
 	ROUGHNESS = clamp(rough, 0.05, 1.0);
 	METALLIC = clamp(metallic_val, 0.0, 1.0);
+	SPECULAR = mix(0.5, 0.06, spec_suppress);
 	if (has_normal_texture) {
 		NORMAL_MAP = texture(normal_texture, scaled_uv).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
 
-	vec3 N = normalize(v_world_normal);
-	vec3 V = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 to_bounce = bounce_origin - v_world_pos;
 	float dist = length(to_bounce);
 	vec3 bounce_dir = to_bounce / max(dist, 0.0001);
 	float att = 1.0 / (1.0 + dist * dist * bounce_falloff);
 	float hemi = clamp(dot(N, bounce_dir) * 0.5 + 0.5, 0.0, 1.0);
-	vec3 lamp_bounce = ALBEDO * vec3(1.0, 0.59, 0.24) * bounce_strength * att * hemi * lamp_flicker;
+	vec3 lamp_bounce = ALBEDO * vec3(1.0, 0.59, 0.24) * bounce_strength * att * hemi * lamp_flicker * mix(1.0, 0.45, spec_suppress);
 
-	float lit_gate = min(clamp(lamp_lit_factor, 0.0, 2.0), clamp(lamp_flicker, 0.0, 2.0));
 	vec3 to_lamp = lamp_world_pos - v_world_pos;
 	float lamp_dist = length(to_lamp);
 	vec3 L = to_lamp / max(lamp_dist, 0.0001);
@@ -417,7 +479,7 @@ void fragment() {
 	float gloss = clamp(1.0 - rough * 0.72, 0.15, 1.0);
 	float fresnel_wood = 0.04 + 0.96 * pow(1.0 - ndotv, 4.0);
 	float varnish_spec = (pow(ndoth, 28.0) * ndotl * 0.85 + fresnel_wood * 0.22 * ndotl) * gloss * lamp_att * varnish_spec_strength * lit_gate;
-	vec3 varnish_col = vec3(1.0, 0.80, 0.50) * varnish_spec;
+	vec3 varnish_col = vec3(1.0, 0.80, 0.50) * varnish_spec * (1.0 - spec_suppress);
 
 	vec3 to_book = book_bounce_pos - v_world_pos;
 	float book_dist = length(to_book);
@@ -428,6 +490,236 @@ void fragment() {
 
 	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
 	EMISSION = max(lamp_bounce + book_bounce + varnish_col + vec3(dither), vec3(0.0));
+}
+"""
+
+const FLOOR_ANALYTICAL_SHADOW_SHADER_CODE: String = """shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_albedo_texture = false;
+uniform sampler2D roughness_texture : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_roughness_texture = false;
+uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_normal_texture = false;
+uniform float normal_scale : hint_range(0.0, 2.0) = 1.05;
+uniform vec2 uv_scale = vec2(106.4, 106.4);
+uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
+uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
+uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.74;
+uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.24;
+
+varying vec3 v_world_pos;
+
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
+float eval_desk_leg_shadow(vec3 p, vec3 d, float d_xz_sq, float t_leg_max, vec2 leg_xz, float light_radius) {
+	float t_leg = (d_xz_sq > 0.00001) ? clamp(dot(leg_xz - p.xz, d.xz) / d_xz_sq, 0.0, t_leg_max) : 0.0;
+	vec2 ray_xz = p.xz + d.xz * t_leg;
+	vec2 q_leg = abs(ray_xz - leg_xz) - vec2(0.040, 0.040);
+	float leg_sdf = length(max(q_leg, vec2(0.0))) + min(max(q_leg.x, q_leg.y), 0.0);
+	float penumbra = light_radius * t_leg + 0.006;
+	return 1.0 - smoothstep(-penumbra * 0.5, penumbra, leg_sdf);
+}
+
+float compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
+	vec3 d = lamp_pos - p;
+	if (d.y <= 0.05) {
+		return 0.0;
+	}
+	float light_radius = 0.15;
+	float occ = 0.0;
+
+	float t_top = (0.79 - p.y) / d.y;
+	if (t_top > 0.0 && t_top < 1.0) {
+		vec2 hit_xz = p.xz + d.xz * t_top;
+		vec2 q_top = abs(hit_xz) - vec2(1.10, 0.525);
+		float top_sdf = length(max(q_top, vec2(0.0))) + min(max(q_top.x, q_top.y), 0.0);
+		float penumbra_top = clamp(light_radius * t_top + 0.015, 0.02, 0.35);
+		occ = max(occ, 1.0 - smoothstep(-penumbra_top, penumbra_top, top_sdf));
+	}
+
+	float t_leg_max = clamp((0.74 - p.y) / d.y, 0.0, 1.0);
+	if (t_leg_max > 0.001) {
+		float d_xz_sq = dot(d.xz, d.xz);
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, -0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, -0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, 0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, 0.420), light_radius));
+	}
+
+	return clamp(occ, 0.0, 1.0);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 scaled_uv = UV * uv_scale;
+	vec3 col = vec3(1.0);
+	if (has_albedo_texture) {
+		col = texture(albedo_texture, scaled_uv).rgb;
+	}
+	float rough = 0.85;
+	if (has_roughness_texture) {
+		rough = texture(roughness_texture, scaled_uv).r;
+	}
+	float desk_occ = compute_desk_floor_shadow(v_world_pos, lamp_world_pos);
+	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
+	float shadow_amt = desk_occ * lit * shadow_intensity;
+	float atten = max(1.0 - shadow_amt, min_ambient_floor);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+
+	ALBEDO = max(col * atten + vec3(dither * 0.5), vec3(0.0));
+	ROUGHNESS = clamp(mix(rough, 0.96, shadow_amt * 0.55), 0.08, 1.0);
+	SPECULAR = mix(0.5, 0.04, clamp(desk_occ * lit, 0.0, 1.0));
+	METALLIC = 0.0;
+	if (has_normal_texture) {
+		NORMAL_MAP = texture(normal_texture, scaled_uv).rgb;
+		NORMAL_MAP_DEPTH = normal_scale;
+	}
+}
+"""
+
+const DESK_SHADOW_MULTIPLY_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_mul, depth_draw_never, cull_back, unshaded, fog_disabled;
+
+uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
+uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
+uniform float shadow_intensity : hint_range(0.0, 1.0) = 0.74;
+uniform float min_ambient_floor : hint_range(0.05, 1.0) = 0.24;
+
+varying vec3 v_world_pos;
+
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
+float eval_desk_leg_shadow(vec3 p, vec3 d, float d_xz_sq, float t_leg_max, vec2 leg_xz, float light_radius) {
+	float t_leg = (d_xz_sq > 0.00001) ? clamp(dot(leg_xz - p.xz, d.xz) / d_xz_sq, 0.0, t_leg_max) : 0.0;
+	vec2 ray_xz = p.xz + d.xz * t_leg;
+	vec2 q_leg = abs(ray_xz - leg_xz) - vec2(0.040, 0.040);
+	float leg_sdf = length(max(q_leg, vec2(0.0))) + min(max(q_leg.x, q_leg.y), 0.0);
+	float penumbra = light_radius * t_leg + 0.006;
+	return 1.0 - smoothstep(-penumbra * 0.5, penumbra, leg_sdf);
+}
+
+float compute_desk_floor_shadow(vec3 p, vec3 lamp_pos) {
+	vec3 d = lamp_pos - p;
+	if (d.y <= 0.05) {
+		return 0.0;
+	}
+	float light_radius = 0.15;
+	float occ = 0.0;
+
+	float t_top = (0.79 - p.y) / d.y;
+	if (t_top > 0.0 && t_top < 1.0) {
+		vec2 hit_xz = p.xz + d.xz * t_top;
+		vec2 q_top = abs(hit_xz) - vec2(1.10, 0.525);
+		float top_sdf = length(max(q_top, vec2(0.0))) + min(max(q_top.x, q_top.y), 0.0);
+		float penumbra_top = clamp(light_radius * t_top + 0.015, 0.02, 0.35);
+		occ = max(occ, 1.0 - smoothstep(-penumbra_top, penumbra_top, top_sdf));
+	}
+
+	float t_leg_max = clamp((0.74 - p.y) / d.y, 0.0, 1.0);
+	if (t_leg_max > 0.001) {
+		float d_xz_sq = dot(d.xz, d.xz);
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, -0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, -0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(-0.985, 0.420), light_radius));
+		occ = max(occ, eval_desk_leg_shadow(p, d, d_xz_sq, t_leg_max, vec2(0.985, 0.420), light_radius));
+	}
+
+	return clamp(occ, 0.0, 1.0);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	float desk_occ = compute_desk_floor_shadow(v_world_pos, lamp_world_pos);
+	float atten = max(1.0 - desk_occ * clamp(lamp_lit_factor, 0.0, 1.0) * shadow_intensity, min_ambient_floor);
+	float dither = bayer4(ivec2(FRAGCOORD.xy)) / 255.0;
+	ALBEDO = vec3(clamp(atten + dither * 0.5, min_ambient_floor, 1.0));
+}
+"""
+
+const SHELF_PROJECTED_SHADOW_SHADER_CODE: String = """shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
+
+uniform vec4 shadow_color : source_color = vec4(0.025, 0.018, 0.014, 1.0);
+uniform vec3 lamp_world_pos = vec3(0.54, 1.34, 0.04);
+uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
+uniform float contact_opacity : hint_range(0.0, 1.0) = 0.56;
+uniform float projected_opacity : hint_range(0.0, 1.0) = 0.48;
+
+varying vec3 v_world_pos;
+varying vec3 v_shelf_center;
+varying vec3 v_shelf_right;
+varying vec3 v_shelf_fwd;
+
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int b = (((x ^ y) & 1) << 3) | ((y & 1) << 2) | ((((x >> 1) ^ (y >> 1)) & 1) << 1) | ((y >> 1) & 1);
+	return (float(b) + 0.5) / 16.0 - 0.5;
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_shelf_center = MODEL_MATRIX[3].xyz;
+	v_shelf_right = normalize(MODEL_MATRIX[0].xyz);
+	v_shelf_fwd = normalize(MODEL_MATRIX[2].xyz);
+}
+
+void fragment() {
+	vec3 rel = v_world_pos - v_shelf_center;
+	vec3 r_axis = normalize(v_shelf_right);
+	vec3 f_axis = normalize(v_shelf_fwd);
+	vec2 local_xz = vec2(dot(rel, r_axis), dot(rel, f_axis));
+
+	vec2 half_shelf = vec2(0.95, 0.21);
+	vec2 q_base = abs(local_xz) - half_shelf;
+	float sdf_base = length(max(q_base, vec2(0.0))) + min(max(q_base.x, q_base.y), 0.0);
+	float contact_alpha = (1.0 - smoothstep(-0.04, 0.16, sdf_base)) * contact_opacity;
+
+	vec2 away_world = v_shelf_center.xz - lamp_world_pos.xz;
+	float dist_lamp = length(away_world);
+	vec2 away_dir_w = (dist_lamp > 0.001) ? (away_world / dist_lamp) : vec2(0.0, 1.0);
+	vec2 away_local_raw = vec2(dot(away_dir_w, r_axis.xz), dot(away_dir_w, f_axis.xz));
+	float away_local_len = length(away_local_raw);
+	vec2 away_local = (away_local_len > 0.001) ? (away_local_raw / away_local_len) : vec2(0.0, 1.0);
+
+	float shadow_len = clamp(1.25 + dist_lamp * 0.14, 1.40, 2.35);
+	float t_s = clamp(dot(local_xz, away_local), 0.0, shadow_len);
+	vec2 shifted = local_xz - away_local * t_s;
+	vec2 q_proj = abs(shifted) - half_shelf;
+	float sdf_proj = length(max(q_proj, vec2(0.0))) + min(max(q_proj.x, q_proj.y), 0.0);
+	float t_norm = clamp(t_s / max(shadow_len, 0.01), 0.0, 1.0);
+	float penumbra = mix(0.08, 0.52, t_norm);
+	float proj_shape = 1.0 - smoothstep(-0.04, penumbra, sdf_proj);
+	float tail_fade = pow(clamp(1.0 - t_norm, 0.0, 1.0), 1.45);
+	float lamp_range_fade = 1.0 - smoothstep(10.5, 16.0, dist_lamp);
+	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
+	float proj_alpha = proj_shape * tail_fade * lamp_range_fade * projected_opacity * lit;
+
+	vec2 uv_c = abs(UV * 2.0 - vec2(1.0));
+	float quad_edge_fade = 1.0 - smoothstep(0.84, 0.99, max(uv_c.x, uv_c.y));
+	float alpha = max(contact_alpha * mix(0.45, 1.0, lit), proj_alpha) * quad_edge_fade;
+	float dither = (bayer4(ivec2(FRAGCOORD.xy)) / 255.0) * step(0.001, alpha);
+
+	ALBEDO = shadow_color.rgb;
+	ALPHA = clamp(alpha + dither, 0.0, 0.72);
 }
 """
 
@@ -1332,6 +1624,14 @@ func get_faux_bounce_material(
 	mat.set_shader_parameter("varnish_spec_strength", 0.09)
 	mat.set_shader_parameter("book_bounce_pos", Vector3(0.04, 0.86, 0.05))
 	mat.set_shader_parameter("book_open_factor", 0.0)
+	mat.set_shader_parameter("desk_caster_book_xz", Vector4(0.04, -0.34, 0.22, 0.14))
+	mat.set_shader_parameter("desk_caster_book_height", 0.14)
+	mat.set_shader_parameter("desk_caster_book_active", 0.0)
+	mat.set_shader_parameter("desk_caster_stack_xz", Vector4(-0.70, -0.02, 0.103, 0.138))
+	mat.set_shader_parameter("desk_caster_stack_height", 0.0)
+	mat.set_shader_parameter("desk_caster_stack_active", 0.0)
+	mat.set_shader_parameter("lamp_base_xz_radius", Vector3(0.88, -0.30, 0.135))
+	mat.set_shader_parameter("lamp_base_contact_strength", 0.0)
 
 	if base_mat != null:
 		mat.set_shader_parameter("albedo_color", base_mat.albedo_color)
@@ -1362,6 +1662,88 @@ func get_faux_bounce_material(
 		mat.set_shader_parameter("has_albedo_texture", false)
 		mat.set_shader_parameter("has_roughness_texture", false)
 		mat.set_shader_parameter("has_normal_texture", false)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_floor_analytical_shadow_material(base_mat: StandardMaterial3D) -> ShaderMaterial:
+	var base_id: int = base_mat.get_instance_id() if base_mat != null else 0
+	var cache_key: String = "floor_analytical_shadow:%d" % base_id
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = FLOOR_ANALYTICAL_SHADOW_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
+	mat.set_shader_parameter("lamp_lit_factor", 1.0)
+	mat.set_shader_parameter("shadow_intensity", 0.74)
+	mat.set_shader_parameter("min_ambient_floor", 0.24)
+
+	if base_mat != null:
+		mat.set_shader_parameter("normal_scale", base_mat.normal_scale)
+		mat.set_shader_parameter("uv_scale", Vector2(base_mat.uv1_scale.x, base_mat.uv1_scale.y))
+		var has_albedo: bool = base_mat.albedo_texture != null
+		mat.set_shader_parameter("has_albedo_texture", has_albedo)
+		if has_albedo:
+			mat.set_shader_parameter("albedo_texture", base_mat.albedo_texture)
+		var has_rough: bool = base_mat.roughness_texture != null
+		mat.set_shader_parameter("has_roughness_texture", has_rough)
+		if has_rough:
+			mat.set_shader_parameter("roughness_texture", base_mat.roughness_texture)
+		var has_normal: bool = base_mat.normal_texture != null
+		mat.set_shader_parameter("has_normal_texture", has_normal)
+		if has_normal:
+			mat.set_shader_parameter("normal_texture", base_mat.normal_texture)
+	else:
+		mat.set_shader_parameter("normal_scale", FLOOR_NORMAL_SCALE)
+		mat.set_shader_parameter("uv_scale", Vector2(FLOOR_PLANAR_UV_SCALE.x, FLOOR_PLANAR_UV_SCALE.y))
+		mat.set_shader_parameter("has_albedo_texture", false)
+		mat.set_shader_parameter("has_roughness_texture", false)
+		mat.set_shader_parameter("has_normal_texture", false)
+
+	_material_cache[cache_key] = mat
+	return mat
+
+
+func get_desk_shadow_multiply_pass_material() -> ShaderMaterial:
+	var cache_key: String = "desk_shadow_mul_pass"
+	if _aux_shader_pass_cache.has(cache_key):
+		return _aux_shader_pass_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = DESK_SHADOW_MULTIPLY_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
+	mat.set_shader_parameter("lamp_lit_factor", 1.0)
+	mat.set_shader_parameter("shadow_intensity", 0.74)
+	mat.set_shader_parameter("min_ambient_floor", 0.24)
+
+	_aux_shader_pass_cache[cache_key] = mat
+	return mat
+
+
+func get_shelf_projected_shadow_material() -> ShaderMaterial:
+	var cache_key: String = "shelf_projected_shadow"
+	if _material_cache.has(cache_key):
+		return _material_cache[cache_key] as ShaderMaterial
+
+	var shader: Shader = Shader.new()
+	shader.code = SHELF_PROJECTED_SHADOW_SHADER_CODE
+
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = shader
+	mat.render_priority = -1
+	mat.set_shader_parameter("shadow_color", Color(0.025, 0.018, 0.014, 1.0))
+	mat.set_shader_parameter("lamp_world_pos", Vector3(0.54, 1.34, 0.04))
+	mat.set_shader_parameter("lamp_lit_factor", 1.0)
+	mat.set_shader_parameter("contact_opacity", 0.56)
+	mat.set_shader_parameter("projected_opacity", 0.48)
 
 	_material_cache[cache_key] = mat
 	return mat
