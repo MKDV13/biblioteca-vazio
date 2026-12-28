@@ -196,6 +196,9 @@ func _initialize() -> void:
 	var lote33b_suite: TestLote33bBackToBackApocrypha = TestLote33bBackToBackApocrypha.new()
 	_run_suite("TestLote33bBackToBackApocrypha", lote33b_suite.get_tests())
 
+	var lote33c_suite: TestLote33cUpdateChecker = TestLote33cUpdateChecker.new()
+	_run_suite("TestLote33cUpdateChecker", lote33c_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

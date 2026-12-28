@@ -76,6 +76,15 @@ var _fov_value_label: Label = null
 var _headbob_checkbox: CheckBox = null
 var _restore_button: Button = null
 var _close_button: Button = null
+var _update_request: HTTPRequest = null
+var _update_version_label: Label = null
+var _update_check_button: Button = null
+var _update_status_label: Label = null
+var _update_open_release_button: Button = null
+var _update_check_in_progress: bool = false
+var _update_status_key: String = ""
+var _update_status_params: Dictionary = {}
+var _latest_release_url: String = ""
 var _scroll_container: ScrollContainer = null
 var _main_panel: PanelContainer = null
 
@@ -176,6 +185,14 @@ func refresh_localization() -> void:
 		_phobias_header_label.text = Localization.t("settings.phobias_header")
 	if _footer_note_label != null:
 		_footer_note_label.text = Localization.t("settings.footer_note")
+	if _update_version_label != null:
+		_update_version_label.text = Localization.t("update.current_version", {"version": UpdateChecker.get_current_version()})
+	if _update_check_button != null:
+		_update_check_button.text = Localization.t("update.check")
+	if _update_open_release_button != null:
+		_update_open_release_button.text = Localization.t("update.open_release")
+	if _update_status_label != null and not _update_status_key.is_empty():
+		_update_status_label.text = Localization.t(_update_status_key, _update_status_params)
 
 	for header_entry: Dictionary in _section_headers:
 		var lbl: Label = header_entry.get("label", null) as Label
@@ -888,8 +905,116 @@ func _build_ui() -> void:
 	_headbob_checkbox.toggled.connect(_on_headbob_toggled)
 	form.add_child(_headbob_checkbox)
 
+	_add_section_header(form, "update.section")
+	_update_version_label = Label.new()
+	_update_version_label.name = "CurrentVersionLabel"
+	_update_version_label.text = Localization.t("update.current_version", {"version": UpdateChecker.get_current_version()})
+	_update_version_label.add_theme_font_size_override("font_size", 12)
+	form.add_child(_update_version_label)
+
+	_update_check_button = Button.new()
+	_update_check_button.name = "CheckUpdatesButton"
+	_update_check_button.text = Localization.t("update.check")
+	_update_check_button.pressed.connect(_on_update_check_pressed)
+	form.add_child(_update_check_button)
+
+	_update_status_label = Label.new()
+	_update_status_label.name = "UpdateStatusLabel"
+	_update_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_update_status_label.add_theme_font_size_override("font_size", 12)
+	form.add_child(_update_status_label)
+
+	_update_open_release_button = Button.new()
+	_update_open_release_button.name = "OpenReleaseButton"
+	_update_open_release_button.text = Localization.t("update.open_release")
+	_update_open_release_button.visible = false
+	_update_open_release_button.pressed.connect(_on_open_release_pressed)
+	form.add_child(_update_open_release_button)
+
 	_footer_note_label = Label.new()
 	_footer_note_label.text = Localization.t("settings.footer_note")
 	_footer_note_label.add_theme_font_size_override("font_size", 11)
 	_footer_note_label.add_theme_color_override("font_color", Color(0.72, 0.65, 0.55, 1.0))
 	root_vbox.add_child(_footer_note_label)
+
+	_update_request = HTTPRequest.new()
+	_update_request.name = "UpdateHTTPRequest"
+	_update_request.timeout = 8.0
+	_update_request.max_redirects = 3
+	_update_request.request_completed.connect(_on_update_request_completed)
+	add_child(_update_request)
+
+
+func _on_update_check_pressed() -> void:
+	if _update_check_in_progress:
+		return
+	if _update_request == null or not is_inside_tree():
+		_set_update_status("update.error")
+		return
+
+	_update_check_in_progress = true
+	_update_check_button.disabled = true
+	_update_open_release_button.visible = false
+	_latest_release_url = ""
+	_set_update_status("update.checking")
+	var headers: PackedStringArray = PackedStringArray([
+		"User-Agent: Biblioteca-UpdateChecker/1.0",
+		"Accept: application/vnd.github+json",
+		"X-GitHub-Api-Version: 2022-11-28",
+	])
+	var request_error: Error = _update_request.request(
+		UpdateChecker.GITHUB_API_URL,
+		headers,
+		HTTPClient.METHOD_GET
+	)
+	if request_error != OK:
+		_finish_update_check("update.error")
+
+
+func _on_update_request_completed(
+	result: int,
+	response_code: int,
+	_response_headers: PackedStringArray,
+	body: PackedByteArray
+) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS:
+		_finish_update_check("update.error")
+		return
+	if response_code == 403 or response_code == 429:
+		_finish_update_check("update.rate_limited")
+		return
+	if response_code != 200:
+		_finish_update_check("update.error")
+		return
+
+	var release: Dictionary = UpdateChecker.parse_github_release_payload(body.get_string_from_utf8())
+	if not bool(release.get("valid", false)):
+		_finish_update_check("update.error")
+		return
+
+	var latest_tag: String = str(release["tag_name"])
+	if UpdateChecker.is_update_available(UpdateChecker.get_current_version(), latest_tag):
+		_latest_release_url = str(release["html_url"])
+		_update_open_release_button.visible = true
+		_finish_update_check("update.available", {"tag": latest_tag})
+	else:
+		_finish_update_check("update.latest")
+
+
+func _finish_update_check(status_key: String, params: Dictionary = {}) -> void:
+	_update_check_in_progress = false
+	if _update_check_button != null:
+		_update_check_button.disabled = false
+	_set_update_status(status_key, params)
+
+
+func _set_update_status(status_key: String, params: Dictionary = {}) -> void:
+	_update_status_key = status_key
+	_update_status_params = params.duplicate()
+	if _update_status_label != null:
+		_update_status_label.text = Localization.t(status_key, params)
+
+
+func _on_open_release_pressed() -> void:
+	if _latest_release_url.begins_with(UpdateChecker.RELEASES_URL_PREFIX):
+		OS.shell_open(_latest_release_url)
