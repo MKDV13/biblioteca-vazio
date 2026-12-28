@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Nie udało się odczytać dokumentu przez sidecar.",
   "media.warning_prefix": "[Uwaga] {text}",
   "media.empty_text_content": "(Pusta zawartość tekstowa dla tego lokalizatora.)",
-  "media.truncated_notice": "[Tekst skrócony przez limit odczytu na żądanie.]"
+  "media.truncated_notice": "[Tekst skrócony przez limit odczytu na żądanie.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} tomów",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Katalogowanie w toku",
+  "dread.page_footnote.crossref": "Odsyłacz: {title}",
+  "dread.hud.real_clock_timestamp": "Ostatni zapis lektury: {time}"
 }

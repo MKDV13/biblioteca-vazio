@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Échec de lecture du document via sidecar.",
   "media.warning_prefix": "[Avis] {text}",
   "media.empty_text_content": "(Contenu textuel vide pour ce locateur.)",
-  "media.truncated_notice": "[Texte tronqué par la limite de lecture à la demande.]"
+  "media.truncated_notice": "[Texte tronqué par la limite de lecture à la demande.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} volumes",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Catalogage en cours",
+  "dread.page_footnote.crossref": "Renvoi : {title}",
+  "dread.hud.real_clock_timestamp": "Dernière lecture enregistrée : {time}"
 }

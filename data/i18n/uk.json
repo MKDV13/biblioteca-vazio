@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Не вдалося прочитати документ через sidecar.",
   "media.warning_prefix": "[Увага] {text}",
   "media.empty_text_content": "(Порожній текстовий вміст для цього локатора.)",
-  "media.truncated_notice": "[Текст обрізано лімітом читання на вимогу.]"
+  "media.truncated_notice": "[Текст обрізано лімітом читання на вимогу.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} томів",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Каталогізація триває",
+  "dread.page_footnote.crossref": "Перехресне посилання: {title}",
+  "dread.hud.real_clock_timestamp": "Останній запис читання: {time}"
 }

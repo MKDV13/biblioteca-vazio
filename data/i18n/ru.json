@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Не удалось прочитать документ через sidecar.",
   "media.warning_prefix": "[Предупреждение] {text}",
   "media.empty_text_content": "(Пустое текстовое содержимое для этого локатора.)",
-  "media.truncated_notice": "[Текст усечён лимитом чтения по требованию.]"
+  "media.truncated_notice": "[Текст усечён лимитом чтения по требованию.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} томов",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Каталогизация: в процессе",
+  "dread.page_footnote.crossref": "Перекрёстная ссылка: {title}",
+  "dread.hud.real_clock_timestamp": "Последняя запись чтения: {time}"
 }

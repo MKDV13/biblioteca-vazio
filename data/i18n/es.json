@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Error al leer el documento mediante sidecar.",
   "media.warning_prefix": "[Aviso] {text}",
   "media.empty_text_content": "(Contenido de texto vacío para este localizador.)",
-  "media.truncated_notice": "[Texto truncado por el límite de lectura bajo demanda.]"
+  "media.truncated_notice": "[Texto truncado por el límite de lectura bajo demanda.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} volúmenes",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Catalogación en curso",
+  "dread.page_footnote.crossref": "Referencia cruzada: {title}",
+  "dread.hud.real_clock_timestamp": "Última lectura registrada: {time}"
 }

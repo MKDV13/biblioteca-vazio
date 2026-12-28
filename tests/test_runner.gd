@@ -202,6 +202,9 @@ func _initialize() -> void:
 	var lote33d_suite: TestLote33dRecentBooksStack = TestLote33dRecentBooksStack.new()
 	_run_suite("TestLote33dRecentBooksStack", lote33d_suite.get_tests())
 
+	var lote34_suite: TestLote34ArchivalDread = TestLote34ArchivalDread.new()
+	_run_suite("TestLote34ArchivalDread", lote34_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

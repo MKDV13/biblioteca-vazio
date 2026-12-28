@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Failed to read document via sidecar.",
   "media.warning_prefix": "[Warning] {text}",
   "media.empty_text_content": "(Empty text content for this locator.)",
-  "media.truncated_notice": "[Text truncated by on-demand reading limit.]"
+  "media.truncated_notice": "[Text truncated by on-demand reading limit.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} volumes",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Cataloguing in progress",
+  "dread.page_footnote.crossref": "Cross-reference: {title}",
+  "dread.hud.real_clock_timestamp": "Last reading recorded: {time}"
 }

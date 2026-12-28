@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Belge sidecar üzerinden okunamadı.",
   "media.warning_prefix": "[Uyarı] {text}",
   "media.empty_text_content": "(Bu konum belirteci için metin içeriği boş.)",
-  "media.truncated_notice": "[Metin isteğe bağlı okuma sınırı nedeniyle kesildi.]"
+  "media.truncated_notice": "[Metin isteğe bağlı okuma sınırı nedeniyle kesildi.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} cilt",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Kataloglama sürüyor",
+  "dread.page_footnote.crossref": "Çapraz başvuru: {title}",
+  "dread.hud.real_clock_timestamp": "Son okuma kaydı: {time}"
 }

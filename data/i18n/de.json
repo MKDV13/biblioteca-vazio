@@ -586,5 +586,10 @@
   "media.err_sidecar_default": "Dokument konnte nicht über Sidecar gelesen werden.",
   "media.warning_prefix": "[Hinweis] {text}",
   "media.empty_text_content": "(Leerer Textinhalt für diesen Locator.)",
-  "media.truncated_notice": "[Text durch On-Demand-Leselimit gekürzt.]"
+  "media.truncated_notice": "[Text durch On-Demand-Leselimit gekürzt.]",
+  "dread.window_title.extra_volume": "{base_title} — {count} Bände",
+  "dread.window_title.clock": "{base_title} — {time}",
+  "dread.window_title.cataloging": "{base_title} — Katalogisierung läuft",
+  "dread.page_footnote.crossref": "Querverweis: {title}",
+  "dread.hud.real_clock_timestamp": "Zuletzt erfasst: {time}"
 }
