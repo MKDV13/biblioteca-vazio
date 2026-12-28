@@ -58,6 +58,7 @@ var _sfx_3d_transient: Array[bool] = []
 var _sfx_3d_cursor: int = 0
 
 var _ambient_stream: AudioStreamWAV = null
+var _menger_ambient_stream: AudioStreamWAV = null
 var _rain_stream: AudioStreamWAV = null
 var _thud_streams: Dictionary = {}
 var _postit_foley_streams: Dictionary = {}
@@ -70,6 +71,7 @@ var _lectern_slide_streams: Dictionary = {}
 var _book_pickup_stream: AudioStreamWAV = null
 var _book_cover_open_stream: AudioStreamWAV = null
 var _psych_sfx_cache: Dictionary = {}
+var _menger_sfx_cache: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
@@ -81,6 +83,7 @@ var _current_rain_intensity: float = 0.0
 var _ambient_duck_factor: float = 1.0
 var _ambient_duck_target: float = 1.0
 var _ambient_duck_hold_remaining: float = 0.0
+var _menger_mode: bool = false
 
 var _prewarm_mutex: Mutex = Mutex.new()
 var _prewarm_task_id: int = -1
@@ -271,6 +274,7 @@ func _exit_tree() -> void:
 	_sfx_3d_base_volumes.clear()
 	_sfx_3d_transient.clear()
 	_ambient_stream = null
+	_menger_ambient_stream = null
 	_rain_stream = null
 	_thud_streams.clear()
 	_postit_foley_streams.clear()
@@ -283,6 +287,7 @@ func _exit_tree() -> void:
 	_book_pickup_stream = null
 	_book_cover_open_stream = null
 	_psych_sfx_cache.clear()
+	_menger_sfx_cache.clear()
 	_click_stream = null
 	_retreat_stream = null
 	_lamp_crackle_stream = null
@@ -681,6 +686,69 @@ func get_ambient_stream() -> AudioStreamWAV:
 	return _ambient_stream
 
 
+func set_menger_mode(active: bool) -> void:
+	_menger_mode = active
+	if _ambient_player == null:
+		return
+	var next_stream: AudioStreamWAV = _get_menger_ambient_stream() if active else get_ambient_stream()
+	if _ambient_player.stream == next_stream:
+		return
+	_ambient_player.stop()
+	_ambient_player.stream = next_stream
+	_apply_ambient_player_state()
+	if not _is_headless and not _muted and next_stream != null:
+		_ambient_player.play()
+
+
+func is_menger_mode() -> bool:
+	return _menger_mode
+
+
+func get_menger_cue_stream(cue_id: String) -> AudioStreamWAV:
+	var clean_id: String = cue_id.strip_edges().to_lower()
+	if not [
+		"pulse_clean",
+		"pulse_tuning_fork",
+		"pulse_anomalous",
+		"relic_pickup",
+		"relic_extract",
+	].has(clean_id):
+		return null
+	if not _menger_sfx_cache.has(clean_id):
+		_menger_sfx_cache[clean_id] = _finalize_oneshot_wav(
+			_synthesize_menger_cue_pcm(clean_id)
+		)
+	return _menger_sfx_cache[clean_id] as AudioStreamWAV
+
+
+func play_menger_acoustic_pulse(
+	is_anomalous: bool,
+	has_tuning_fork: bool,
+	world_pos: Vector3
+) -> void:
+	var cue_id: String = "pulse_anomalous" if is_anomalous else (
+		"pulse_tuning_fork" if has_tuning_fork else "pulse_clean"
+	)
+	_play_sfx_3d(
+		get_menger_cue_stream(cue_id),
+		world_pos,
+		SFX_VOLUME_DB - 4.0,
+		false,
+		_next_pitch_variation(0.98, 1.02)
+	)
+
+
+func play_menger_relic_chime(is_extraction: bool = false) -> void:
+	var cue_id: String = "relic_extract" if is_extraction else "relic_pickup"
+	_play_sfx(get_menger_cue_stream(cue_id), SFX_VOLUME_DB - 5.0)
+
+
+func _get_menger_ambient_stream() -> AudioStreamWAV:
+	if _menger_ambient_stream == null:
+		_menger_ambient_stream = _finalize_loop_wav(_synthesize_menger_ambient_pcm())
+	return _menger_ambient_stream
+
+
 func get_rain_stream() -> AudioStreamWAV:
 	if _rain_stream == null:
 		_rain_stream = _finalize_loop_wav(_synthesize_rain_loop_pcm(RAIN_DURATION_SEC))
@@ -938,7 +1006,7 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 		_book_cover_open_stream = _finalize_oneshot_wav(buffers["book_cover_open"] as PackedByteArray)
 
 	if _ambient_player != null and _ambient_player.stream == null and _ambient_stream != null:
-		_ambient_player.stream = _ambient_stream
+		_ambient_player.stream = _get_menger_ambient_stream() if _menger_mode else _ambient_stream
 		_apply_ambient_player_state()
 		if not _is_headless and not _muted and not _ambient_player.playing:
 			_ambient_player.play()
@@ -2118,6 +2186,132 @@ static func _synthesize_ambient_drone_pcm(duration_sec: float) -> PackedByteArra
 		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
 	return pcm
+
+
+static func _synthesize_menger_ambient_pcm() -> PackedByteArray:
+	var duration_sec: float = AMBIENT_DURATION_SEC
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 35041
+	var low_alpha: float = compute_one_pole_alpha(96.0, MIX_RATE)
+	var mid_alpha: float = compute_one_pole_alpha(310.0, MIX_RATE)
+	var low_lp: float = 0.0
+	var mid_lp: float = 0.0
+	var phase_a: float = 0.0
+	var phase_b: float = 0.0
+	var phase_c: float = 0.0
+	var f_a: float = clamp_nyquist_hz(43.5, MIX_RATE)
+	var f_b: float = clamp_nyquist_hz(57.0, MIX_RATE)
+	var f_c: float = clamp_nyquist_hz(71.0, MIX_RATE)
+	for idx: int in range(sample_count):
+		var white: float = rng.randf_range(-1.0, 1.0)
+		low_lp = lerpf(low_lp, white, low_alpha)
+		mid_lp = lerpf(mid_lp, low_lp, mid_alpha)
+		phase_a += TAU * f_a / float(MIX_RATE)
+		phase_b += TAU * f_b / float(MIX_RATE)
+		phase_c += TAU * f_c / float(MIX_RATE)
+		var t: float = float(idx) / float(MIX_RATE)
+		var slow_breath: float = 0.86 + 0.14 * sin(TAU * 0.5 * t)
+		samples[idx] = (
+			(low_lp * 0.32 + (mid_lp - low_lp * 0.48) * 0.22)
+			+ sin(phase_a) * 0.07
+			+ sin(phase_b) * 0.045
+			+ sin(phase_c) * 0.025
+		) * slow_breath * 0.20
+
+	var crossfade_samples: int = mini(int(round(0.06 * float(MIX_RATE))), sample_count / 4)
+	for idx: int in range(crossfade_samples):
+		var weight: float = float(idx) / float(maxi(crossfade_samples, 1))
+		var tail_idx: int = sample_count - crossfade_samples + idx
+		samples[tail_idx] = lerpf(samples[tail_idx], samples[idx], weight)
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+	for idx: int in range(sample_count):
+		pcm.encode_s16(idx * 2, _encode_safe_s16(samples[idx]))
+	return pcm
+
+
+static func _synthesize_menger_cue_pcm(cue_id: String) -> PackedByteArray:
+	var duration_sec: float = 0.46
+	var center_hz: float = 460.0
+	var tone_a_hz: float = 74.0
+	var tone_b_hz: float = 111.0
+	var target_peak: float = 0.58
+	match cue_id:
+		"pulse_tuning_fork":
+			duration_sec = 0.58
+			center_hz = 780.0
+			tone_a_hz = 512.0
+			tone_b_hz = 768.0
+			target_peak = 0.54
+		"pulse_anomalous":
+			duration_sec = 0.68
+			center_hz = 295.0
+			tone_a_hz = 63.0
+			tone_b_hz = 91.0
+			target_peak = 0.52
+		"relic_pickup":
+			duration_sec = 0.34
+			center_hz = 1040.0
+			tone_a_hz = 392.0
+			tone_b_hz = 587.0
+			target_peak = 0.48
+		"relic_extract":
+			duration_sec = 0.72
+			center_hz = 680.0
+			tone_a_hz = 440.0
+			tone_b_hz = 660.0
+			target_peak = 0.52
+
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 35053 + absi(cue_id.hash() % 10000)
+	var lp_a: float = 0.0
+	var lp_b: float = 0.0
+	var lp_alpha_a: float = compute_one_pole_alpha(520.0, MIX_RATE)
+	var lp_alpha_b: float = compute_one_pole_alpha(2450.0, MIX_RATE)
+	var bp: PackedFloat32Array = _compute_biquad_bp_coeffs(center_hz, 1.35, MIX_RATE)
+	var x1: float = 0.0
+	var x2: float = 0.0
+	var y1: float = 0.0
+	var y2: float = 0.0
+	var phase_a: float = 0.0
+	var phase_b: float = 0.0
+	var safe_tone_a: float = clamp_nyquist_hz(tone_a_hz, MIX_RATE)
+	var safe_tone_b: float = clamp_nyquist_hz(tone_b_hz, MIX_RATE)
+
+	for idx: int in range(sample_count):
+		var progress: float = float(idx) / float(maxi(sample_count - 1, 1))
+		var t: float = float(idx) / float(MIX_RATE)
+		var white: float = rng.randf_range(-1.0, 1.0)
+		lp_a = lerpf(lp_a, white, lp_alpha_a)
+		lp_b = lerpf(lp_b, lp_a, lp_alpha_b)
+		var shaped_noise: float = (lp_a - lp_b) * 1.25 + lp_b * 0.42
+		var resonator: float = bp[0] * shaped_noise + bp[2] * x2 - bp[3] * y1 - bp[4] * y2
+		x2 = x1
+		x1 = shaped_noise
+		y2 = y1
+		y1 = resonator
+		phase_a += TAU * safe_tone_a / float(MIX_RATE)
+		phase_b += TAU * safe_tone_b / float(MIX_RATE)
+
+		var attack: float = smoothstep(0.0, 0.018, t)
+		var release: float = 1.0 - smoothstep(0.58, 1.0, progress)
+		var envelope: float = attack * release
+		var tones: float = sin(phase_a) * 0.14 + sin(phase_b) * 0.08
+		if cue_id == "pulse_anomalous":
+			tones = sin(phase_a) * 0.09 + sin(phase_b * 1.013) * 0.08
+		elif cue_id == "relic_pickup" or cue_id == "relic_extract":
+			var chime_env: float = exp(-t * 3.8) * smoothstep(0.0, 0.012, t)
+			tones *= chime_env
+		samples[idx] = (resonator * 1.8 + shaped_noise * 0.28 + tones) * envelope
+
+	_apply_two_pole_lowpass(samples, 2400.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, target_peak, 0.008)
 
 
 static func _synthesize_rain_loop_pcm(duration_sec: float) -> PackedByteArray:

@@ -178,3 +178,113 @@ static func resolve_walk_position(
 	cur = wrap_toroidal_xz(cur)
 	cur.y = FLOOR_Y
 	return cur
+
+
+static func resolve_walk_step_with_sector_delta(
+	current_pos: Vector3,
+	proposed_pos: Vector3,
+	radius: float = PLAYER_RADIUS
+) -> Dictionary:
+	var cur: Vector3 = wrap_toroidal_xz(Vector3(current_pos.x, FLOOR_Y, current_pos.z))
+	var dx: float = proposed_pos.x - current_pos.x
+	var dz: float = proposed_pos.z - current_pos.z
+
+	if absf(dx) > 0.00001:
+		var try_x: Vector3 = Vector3(cur.x + dx, FLOOR_Y, cur.z)
+		if not is_point_inside_solid(try_x, radius):
+			cur.x += dx
+		elif absf(dx) > 0.0005:
+			var lo_x: float = 0.0
+			var hi_x: float = dx
+			for _step: int in range(4):
+				var mid_x: float = (lo_x + hi_x) * 0.5
+				if not is_point_inside_solid(Vector3(cur.x + mid_x, FLOOR_Y, cur.z), radius):
+					lo_x = mid_x
+				else:
+					hi_x = mid_x
+			cur.x += lo_x
+
+	if absf(dz) > 0.00001:
+		var try_z: Vector3 = Vector3(cur.x, FLOOR_Y, cur.z + dz)
+		if not is_point_inside_solid(try_z, radius):
+			cur.z += dz
+		elif absf(dz) > 0.0005:
+			var lo_z: float = 0.0
+			var hi_z: float = dz
+			for _step: int in range(4):
+				var mid_z: float = (lo_z + hi_z) * 0.5
+				if not is_point_inside_solid(Vector3(cur.x, FLOOR_Y, cur.z + mid_z), radius):
+					lo_z = mid_z
+				else:
+					hi_z = mid_z
+			cur.z += lo_z
+
+	var half: float = CELL_SIZE * 0.5
+	var delta_x: int = int(floor((cur.x + half) / CELL_SIZE))
+	var delta_z: int = int(floor((cur.z + half) / CELL_SIZE))
+	cur = wrap_toroidal_xz(cur)
+	cur.y = FLOOR_Y
+	return {
+		"position": cur,
+		"delta_x": delta_x,
+		"delta_z": delta_z,
+		"wrapped": delta_x != 0 or delta_z != 0,
+	}
+
+
+static func get_relic_niche_anchors() -> Array[Dictionary]:
+	var anchors: Array[Dictionary] = [
+		{
+			"id": "north_west",
+			"wall_pos": Vector3(-4.5, FLOOR_Y, 9.0),
+			"stand_pos": Vector3(-3.6, FLOOR_Y, 9.0),
+			"normal": Vector3.RIGHT,
+		},
+		{
+			"id": "north_east",
+			"wall_pos": Vector3(4.5, FLOOR_Y, 9.0),
+			"stand_pos": Vector3(3.6, FLOOR_Y, 9.0),
+			"normal": Vector3.LEFT,
+		},
+		{
+			"id": "south_west",
+			"wall_pos": Vector3(-9.0, FLOOR_Y, -4.5),
+			"stand_pos": Vector3(-9.0, FLOOR_Y, -3.6),
+			"normal": Vector3.BACK,
+		},
+		{
+			"id": "south_east",
+			"wall_pos": Vector3(9.0, FLOOR_Y, 4.5),
+			"stand_pos": Vector3(9.0, FLOOR_Y, 3.6),
+			"normal": Vector3.FORWARD,
+		},
+	]
+	for anchor: Dictionary in anchors:
+		var normal: Vector3 = anchor["normal"] as Vector3
+		anchor["yaw_rad"] = atan2(normal.x, normal.z)
+	return anchors
+
+
+static func get_skewable_corner_pillar_indices() -> PackedInt32Array:
+	var indices: PackedInt32Array = PackedInt32Array()
+	var seen_positions: Dictionary = {}
+	var transforms: Array[Transform3D] = build_render_instance_transforms(true)
+	for idx: int in range(transforms.size()):
+		var origin: Vector3 = transforms[idx].origin
+		if not (is_equal_approx(origin.y, -3.0) or is_equal_approx(origin.y, 0.0)):
+			continue
+		var wrapped: Vector3 = wrap_toroidal_xz(origin)
+		var adjacent_to_corridor: bool = (
+			absf(absf(wrapped.x) - 4.5) <= SUB_CUBE_SIZE * 0.5
+			or absf(absf(wrapped.z) - 4.5) <= SUB_CUBE_SIZE * 0.5
+		)
+		if not adjacent_to_corridor:
+			continue
+		if not is_point_inside_solid(Vector3(wrapped.x, origin.y, wrapped.z)):
+			continue
+		var key: String = "%.1f|%.1f|%.1f" % [wrapped.x, origin.y, wrapped.z]
+		if seen_positions.has(key):
+			continue
+		seen_positions[key] = true
+		indices.append(idx)
+	return indices

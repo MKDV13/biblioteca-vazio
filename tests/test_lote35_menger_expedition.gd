@@ -1,0 +1,594 @@
+class_name TestLote35MengerExpedition
+extends RefCounted
+
+const LOCALES: Array[String] = [
+	"pt_br", "en", "es", "ru", "de", "fr", "it", "pl", "uk", "tr",
+]
+const TEMP_STORE_PATH: String = "user://tmp_test_lote35_expedition.json"
+const TEMP_SCHEMA_PATH: String = "user://tmp_test_lote35_schema.json"
+const TEMP_CORRUPT_PATH: String = "user://tmp_test_lote35_corrupt.json"
+const RELIC_IDS: Array[String] = [
+	MengerRelicCatalog.ID_SLIP_01,
+	MengerRelicCatalog.ID_SLIP_02,
+	MengerRelicCatalog.ID_SLIP_03,
+	MengerRelicCatalog.ID_SLIP_04,
+	MengerRelicCatalog.ID_SLIP_05,
+	MengerRelicCatalog.ID_TUNING_FORK,
+	MengerRelicCatalog.ID_AMBER_LOUPE,
+	MengerRelicCatalog.ID_CODEX,
+]
+
+
+func get_tests() -> Array[Dictionary]:
+	return [
+		{"name": "test_menger_math_sector_deltas_niches_and_pillar_indices", "callable": Callable(self, "test_menger_math_sector_deltas_niches_and_pillar_indices")},
+		{"name": "test_relic_catalog_readable_definitions_and_apocrypha_count", "callable": Callable(self, "test_relic_catalog_readable_definitions_and_apocrypha_count")},
+		{"name": "test_expedition_store_atomic_roundtrip_and_validation", "callable": Callable(self, "test_expedition_store_atomic_roundtrip_and_validation")},
+		{"name": "test_expedition_state_transitions_collection_and_pulse", "callable": Callable(self, "test_expedition_state_transitions_collection_and_pulse")},
+		{"name": "test_menger_audio_cues_cache_mode_and_teardown", "callable": Callable(self, "test_menger_audio_cues_cache_mode_and_teardown")},
+		{"name": "test_menger_i18n_key_parity_and_placeholders", "callable": Callable(self, "test_menger_i18n_key_parity_and_placeholders")},
+	]
+
+
+func _check(condition: bool, message: String) -> bool:
+	if condition:
+		return true
+	printerr("  [35A] %s" % message)
+	return false
+
+
+func _remove_file(path: String) -> void:
+	var absolute_path: String = ProjectSettings.globalize_path(path)
+	for suffix: String in ["", CatalogRepository.TEMP_SUFFIX, CatalogRepository.BACKUP_SUFFIX]:
+		var target: String = absolute_path + suffix
+		if FileAccess.file_exists(target):
+			DirAccess.remove_absolute(target)
+
+
+func _write_text(path: String, text: String) -> bool:
+	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		printerr("  [35A] Não foi possível criar arquivo temporário: %s." % path)
+		return false
+	file.store_string(text)
+	file.close()
+	return true
+
+
+func _load_json_dict(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {}
+	var text: String = file.get_as_text()
+	file.close()
+	var parser: JSON = JSON.new()
+	if parser.parse(text) != OK or not (parser.data is Dictionary):
+		return {}
+	return parser.data as Dictionary
+
+
+func _extract_placeholders(text: String) -> Array[String]:
+	var regex: RegEx = RegEx.new()
+	regex.compile("\\{[a-zA-Z0-9_]+\\}")
+	var found: Array[String] = []
+	for match_result: RegExMatch in regex.search_all(text):
+		var placeholder: String = match_result.get_string()
+		if not found.has(placeholder):
+			found.append(placeholder)
+	found.sort()
+	return found
+
+
+func test_menger_math_sector_deltas_niches_and_pillar_indices() -> bool:
+	var ok: bool = true
+	var spawn: Vector3 = MengerSpongeMath.get_spawn_position()
+	var normal: Dictionary = MengerSpongeMath.resolve_walk_step_with_sector_delta(
+		spawn,
+		spawn + Vector3(2.0, 0.0, -3.0)
+	)
+	ok = _check(
+		(normal["position"] as Vector3).distance_to(Vector3(2.0, MengerSpongeMath.FLOOR_Y, -3.0)) < 0.01
+		and int(normal["delta_x"]) == 0
+		and int(normal["delta_z"]) == 0
+		and not bool(normal["wrapped"]),
+		"passo livre ou deltas de setor divergentes."
+	) and ok
+
+	var wall_start: Vector3 = Vector3(-3.5, MengerSpongeMath.FLOOR_Y, -5.5)
+	var wall_target: Vector3 = Vector3(-6.0, MengerSpongeMath.FLOOR_Y, -7.5)
+	var slid: Dictionary = MengerSpongeMath.resolve_walk_step_with_sector_delta(wall_start, wall_target)
+	var slid_pos: Vector3 = slid["position"] as Vector3
+	ok = _check(
+		slid_pos.distance_to(MengerSpongeMath.resolve_walk_position(wall_start, wall_target)) < 0.001
+		and not MengerSpongeMath.is_point_inside_solid(
+			slid_pos,
+			MengerSpongeMath.PLAYER_RADIUS - 0.01
+		)
+		and slid_pos.z < wall_start.z - 1.5
+		and slid_pos.x >= -4.5 + MengerSpongeMath.PLAYER_RADIUS - 0.15,
+		"deslizamento junto à parede divergiu do resolvedor analítico."
+	) and ok
+
+	var wrap_cases: Array[Dictionary] = [
+		{"from": Vector3(13.2, MengerSpongeMath.FLOOR_Y, 0.0), "to": Vector3(14.0, MengerSpongeMath.FLOOR_Y, 0.0), "dx": 1, "dz": 0},
+		{"from": Vector3(-13.2, MengerSpongeMath.FLOOR_Y, 0.0), "to": Vector3(-14.0, MengerSpongeMath.FLOOR_Y, 0.0), "dx": -1, "dz": 0},
+		{"from": Vector3(0.0, MengerSpongeMath.FLOOR_Y, 13.2), "to": Vector3(0.0, MengerSpongeMath.FLOOR_Y, 14.0), "dx": 0, "dz": 1},
+		{"from": Vector3(0.0, MengerSpongeMath.FLOOR_Y, -13.2), "to": Vector3(0.0, MengerSpongeMath.FLOOR_Y, -14.0), "dx": 0, "dz": -1},
+	]
+	for test_case: Dictionary in wrap_cases:
+		var from_pos: Vector3 = test_case["from"] as Vector3
+		var to_pos: Vector3 = test_case["to"] as Vector3
+		var resolved: Dictionary = MengerSpongeMath.resolve_walk_step_with_sector_delta(from_pos, to_pos)
+		var final_pos: Vector3 = resolved["position"] as Vector3
+		ok = _check(
+			int(resolved["delta_x"]) == int(test_case["dx"])
+			and int(resolved["delta_z"]) == int(test_case["dz"])
+			and bool(resolved["wrapped"])
+			and final_pos.distance_to(MengerSpongeMath.resolve_walk_position(from_pos, to_pos)) < 0.001
+			and final_pos.x >= -13.5 and final_pos.x < 13.5
+			and final_pos.z >= -13.5 and final_pos.z < 13.5
+			and is_equal_approx(final_pos.y, MengerSpongeMath.FLOOR_Y),
+			"cruzamento toroidal retornou delta ou posição incorreta: %s." % str(test_case)
+		) and ok
+
+	var anchors: Array[Dictionary] = MengerSpongeMath.get_relic_niche_anchors()
+	ok = _check(anchors.size() == 4, "o catálogo geométrico não retornou quatro nichos.") and ok
+	for anchor: Dictionary in anchors:
+		var wall: Vector3 = anchor["wall_pos"] as Vector3
+		var stand: Vector3 = anchor["stand_pos"] as Vector3
+		ok = _check(
+			(absf(absf(wall.x) - 4.5) < 0.001 or absf(absf(wall.z) - 4.5) < 0.001)
+			and not MengerSpongeMath.is_point_inside_solid(stand, MengerSpongeMath.PLAYER_RADIUS)
+			and stand.distance_to(spawn) > 5.0
+			and stand.distance_to(MengerSpongeMath.get_return_beacon_position()) > 5.0
+			and anchor.has("id") and anchor.has("normal") and anchor.has("yaw_rad"),
+			"âncora de nicho inválida ou em zona de keepout: %s." % str(anchor)
+		) and ok
+
+	var pillar_indices: PackedInt32Array = MengerSpongeMath.get_skewable_corner_pillar_indices()
+	ok = _check(not pillar_indices.is_empty(), "não foram encontrados pilares de quina inclináveis.") and ok
+	for pillar_idx: int in pillar_indices:
+		ok = _check(
+			pillar_idx >= 0 and pillar_idx < 624,
+			"índice de pilar fora do intervalo 0..623: %d." % pillar_idx
+		) and ok
+	ok = _check(
+		MengerSpongeMath.build_level2_cell_centers().size() == 400
+		and MengerSpongeMath.build_render_instance_transforms(true).size() == 624,
+		"as contagens legadas de 400 voxels ou 624 transforms regrediram."
+	) and ok
+	return ok
+
+
+func test_relic_catalog_readable_definitions_and_apocrypha_count() -> bool:
+	var ok: bool = true
+	var relics: Array[Dictionary] = MengerRelicCatalog.get_all_relics()
+	var seen: Dictionary = {}
+	var kinds: Dictionary = {"slip": 0, "tool": 0, "codex": 0}
+	for relic: Dictionary in relics:
+		var relic_id: String = str(relic.get("id", ""))
+		seen[relic_id] = true
+		var kind: String = str(relic.get("kind", ""))
+		kinds[kind] = int(kinds.get(kind, 0)) + 1
+	ok = _check(
+		relics.size() == MengerRelicCatalog.RELIC_COUNT
+		and seen.size() == MengerRelicCatalog.RELIC_COUNT
+		and int(kinds.get("slip", 0)) == 5
+		and int(kinds.get("tool", 0)) == 2
+		and int(kinds.get("codex", 0)) == 1
+		and MengerRelicCatalog.is_readable_relic(MengerRelicCatalog.ID_SLIP_01)
+		and MengerRelicCatalog.is_readable_relic(MengerRelicCatalog.ID_CODEX)
+		and not MengerRelicCatalog.is_readable_relic(MengerRelicCatalog.ID_TUNING_FORK),
+		"contagem, unicidade ou classificação de leitura das oito relíquias divergiu."
+	) and ok
+
+	for readable_id: String in [
+		MengerRelicCatalog.ID_SLIP_01,
+		MengerRelicCatalog.ID_SLIP_02,
+		MengerRelicCatalog.ID_SLIP_03,
+		MengerRelicCatalog.ID_SLIP_04,
+		MengerRelicCatalog.ID_SLIP_05,
+		MengerRelicCatalog.ID_CODEX,
+	]:
+		var book_def: Dictionary = MengerRelicCatalog.build_readable_book_def(readable_id)
+		var pages_var: Variant = book_def.get("pages", null)
+		ok = _check(
+			not book_def.is_empty()
+			and str(book_def.get("id", "")) == readable_id
+			and pages_var is Array and (pages_var as Array).size() == 3,
+			"book_def legível ausente ou incompatível com o renderer: %s." % readable_id
+		) and ok
+		if pages_var is Array and not (pages_var as Array).is_empty():
+			var render_context: Dictionary = ApocryphaPageRenderer.build_render_context(book_def)
+			var page_image: Image = ApocryphaPageRenderer.render_single_page_image(
+				book_def,
+				0,
+				"right",
+				128,
+				128,
+				render_context
+			)
+			ok = _check(
+				page_image != null and not page_image.is_empty(),
+				"render_single_page_image() não produziu imagem para %s." % readable_id
+			) and ok
+
+	ok = _check(
+		ApocryphaCatalog.get_book_count() == 16,
+		"o catálogo de apócrifos deixou de conter exatamente 16 livros."
+	) and ok
+	return ok
+
+
+func test_expedition_store_atomic_roundtrip_and_validation() -> bool:
+	_remove_file(TEMP_STORE_PATH)
+	_remove_file(TEMP_SCHEMA_PATH)
+	_remove_file(TEMP_CORRUPT_PATH)
+	var ok: bool = true
+	var store: MengerExpeditionStore = MengerExpeditionStore.new()
+	var added: Array[String] = store.record_extraction(
+		[
+			MengerRelicCatalog.ID_SLIP_01,
+			MengerRelicCatalog.ID_TUNING_FORK,
+			MengerRelicCatalog.ID_SLIP_01,
+			"unknown_relic",
+		],
+		4,
+		3
+	)
+	ok = _check(
+		added == [MengerRelicCatalog.ID_SLIP_01, MengerRelicCatalog.ID_TUNING_FORK]
+		and store.get_extracted_relic_ids().size() == 2
+		and store.has_tuning_fork()
+		and not store.has_amber_loupe()
+		and not store.has_codex(),
+		"record_extraction() não filtrou ou deduplicou IDs de forma estável."
+	) and ok
+	ok = _check(
+		store.mark_relic_read(MengerRelicCatalog.ID_SLIP_01)
+		and not store.mark_relic_read(MengerRelicCatalog.ID_TUNING_FORK),
+		"mark_relic_read() aceitou ferramenta ou recusou ficha extraída."
+	) and ok
+	store.record_extraction(
+		[
+			MengerRelicCatalog.ID_AMBER_LOUPE,
+			MengerRelicCatalog.ID_CODEX,
+			MengerRelicCatalog.ID_SLIP_02,
+			MengerRelicCatalog.ID_SLIP_03,
+			MengerRelicCatalog.ID_SLIP_04,
+			MengerRelicCatalog.ID_SLIP_05,
+		],
+		6,
+		2
+	)
+	store.record_rearchive(5, 4)
+	ok = _check(
+		store.has_amber_loupe()
+		and store.has_codex()
+		and store.get_extracted_slip_ids().size() == 5
+		and store.max_depth_reached == 6
+		and store.total_extractions == 2
+		and store.total_rearchives == 1
+		and store.total_sectors_visited == 9,
+		"flags, tipos ou contadores de progressão divergiram."
+	) and ok
+	ok = _check(
+		store.save_to_path(TEMP_STORE_PATH)
+		and not FileAccess.file_exists(ProjectSettings.globalize_path(TEMP_STORE_PATH) + CatalogRepository.TEMP_SUFFIX),
+		"gravação atômica falhou ou deixou arquivo .tmp."
+	) and ok
+
+	var loaded: MengerExpeditionStore = MengerExpeditionStore.new()
+	ok = _check(
+		loaded.load_from_path(TEMP_STORE_PATH)
+		and loaded.to_dict() == store.to_dict()
+		and loaded.read_relic_ids == [MengerRelicCatalog.ID_SLIP_01],
+		"round-trip de persistência não preservou estado."
+	) and ok
+
+	ok = _check(
+		_write_text(TEMP_SCHEMA_PATH, "{\"schema_version\":\"9.9.9\"}")
+		and not loaded.load_from_path(TEMP_SCHEMA_PATH)
+		and loaded.extracted_relic_ids.is_empty()
+		and loaded.last_error.contains("schema_version"),
+		"schema incompatível não foi rejeitado com estado limpo e erro."
+	) and ok
+	ok = _check(
+		_write_text(TEMP_CORRUPT_PATH, "{\"schema_version\":")
+		and not loaded.load_from_path(TEMP_CORRUPT_PATH)
+		and loaded.extracted_relic_ids.is_empty()
+		and loaded.last_error.contains("invalid"),
+		"JSON corrompido não foi rejeitado com estado limpo e erro."
+	) and ok
+
+	_remove_file(TEMP_STORE_PATH)
+	_remove_file(TEMP_SCHEMA_PATH)
+	_remove_file(TEMP_CORRUPT_PATH)
+	return ok
+
+
+func _find_seed_with_anomaly(coord: Vector2i, anomaly: int) -> int:
+	var probe: MengerExpeditionState = MengerExpeditionState.new()
+	for candidate_seed: int in range(1, 2000):
+		probe.begin_expedition(candidate_seed, ArchivalDreadState.STAGE_0_ORDINARY, [])
+		var info: Dictionary = probe.evaluate_sector(coord)
+		if int(info.get("anomaly", MengerExpeditionState.ANOMALY_NONE)) == anomaly:
+			return candidate_seed
+	return -1
+
+
+func test_expedition_state_transitions_collection_and_pulse() -> bool:
+	var ok: bool = true
+	var state: MengerExpeditionState = MengerExpeditionState.new()
+	state.begin_expedition(3501, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	var anchor_info: Dictionary = state.evaluate_sector(Vector2i.ZERO)
+	ok = _check(
+		anchor_info == {
+			"coord": Vector2i.ZERO,
+			"display_coord": "0·0",
+			"depth": 0,
+			"is_anchor": true,
+			"anomaly": MengerExpeditionState.ANOMALY_NONE,
+			"anomaly_active": false,
+			"has_relic": false,
+			"relic_id": "",
+			"niche_anchor_index": -1,
+			"skew_pillar_index": -1,
+		},
+		"o setor âncora não retornou estado limpo canônico."
+	) and ok
+
+	var deterministic_a: Dictionary = state.evaluate_sector(Vector2i(1, 1))
+	var deterministic_b: Dictionary = state.evaluate_sector(Vector2i(1, 1))
+	ok = _check(
+		deterministic_a == deterministic_b,
+		"evaluate_sector() não é determinístico para a mesma run."
+	) and ok
+
+	var impossible_seed: int = _find_seed_with_anomaly(
+		Vector2i(1, 0),
+		MengerExpeditionState.ANOMALY_IMPOSSIBLE_COORD
+	)
+	if impossible_seed >= 0:
+		state.begin_expedition(impossible_seed, ArchivalDreadState.STAGE_0_ORDINARY, [])
+		var impossible_info: Dictionary = state.evaluate_sector(Vector2i(1, 0))
+		ok = _check(
+			str(impossible_info["display_coord"]) != "1·0",
+			"coordenada impossível não divergiu da coordenada canônica."
+		) and ok
+	else:
+		ok = _check(false, "não foi encontrada seed determinística para coordenada impossível.") and ok
+
+	var anomaly_seed: int = _find_seed_with_anomaly(Vector2i(1, 0), MengerExpeditionState.ANOMALY_PILLAR_SKEW)
+	if anomaly_seed < 0:
+		anomaly_seed = _find_seed_with_anomaly(Vector2i(1, 0), MengerExpeditionState.ANOMALY_ACOUSTIC_DISSONANCE)
+	state.begin_expedition(anomaly_seed, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	var entered: Dictionary = state.step_sector_transition(1, 0)
+	var entered_info: Dictionary = entered.get("sector_info", {}) as Dictionary
+	ok = _check(
+		str(entered.get("outcome", "")) == "entered_sector"
+		and bool(entered_info.get("anomaly_active", false)),
+		"setor de teste não entrou com anomalia ativa."
+	) and ok
+	if int(entered_info.get("anomaly", 0)) == MengerExpeditionState.ANOMALY_PILLAR_SKEW:
+		var pillars: PackedInt32Array = MengerSpongeMath.get_skewable_corner_pillar_indices()
+		ok = _check(
+			pillars.has(int(entered_info.get("skew_pillar_index", -1))),
+			"anomalia de pilar selecionou um índice inexistente."
+		) and ok
+	var retreat: Dictionary = state.step_sector_transition(-1, 0)
+	ok = _check(
+		str(retreat.get("outcome", "")) == "anomaly_retreat_ok"
+		and state.sector == Vector2i.ZERO
+		and state.neutralized_sectors.has("1,0")
+		and not bool(state.evaluate_sector(Vector2i(1, 0)).get("anomaly_active", true)),
+		"recuo pelo corredor de entrada não neutralizou o setor."
+	) and ok
+
+	var rearchive_seed: int = _find_seed_with_anomaly(Vector2i(1, 0), MengerExpeditionState.ANOMALY_PILLAR_SKEW)
+	if rearchive_seed < 0:
+		rearchive_seed = anomaly_seed
+	state.begin_expedition(rearchive_seed, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	state.step_sector_transition(1, 0)
+	var collected: Dictionary = state.collect_current_sector_relic()
+	ok = _check(
+		bool(collected.get("collected", false))
+		and not str(collected.get("relic_id", "")).is_empty(),
+		"o nicho elegível não permitiu coleta determinística."
+	) and ok
+	var rearchived: Dictionary = state.step_sector_transition(1, 0)
+	ok = _check(
+		str(rearchived.get("outcome", "")) == "rearchived"
+		and (rearchived.get("lost_relic_ids", []) as Array).size() == 1
+		and state.carried_relic_ids.is_empty()
+		and state.sector == Vector2i.ZERO,
+		"ignorar anomalia não re-arquivou nem descartou a carga."
+	) and ok
+
+	state.begin_expedition(3502, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	state.step_sector_transition(1, 0)
+	var picked: Dictionary = state.collect_current_sector_relic()
+	var returned: Dictionary = state.step_sector_transition(-1, 0)
+	if str(returned.get("outcome", "")) == "anomaly_retreat_ok":
+		returned = state.step_sector_transition(0, 0)
+	if state.sector != Vector2i.ZERO:
+		state.neutralized_sectors[_coord_key_for_test(state.sector)] = true
+		returned = state.step_sector_transition(-1, 0)
+	var extraction: Dictionary = state.extract_at_anchor()
+	ok = _check(
+		bool(picked.get("collected", false))
+		and bool(extraction.get("extracted", false))
+		and (extraction.get("relic_ids", []) as Array).size() == 1,
+		"coleta não foi extraída ao retornar à âncora."
+	) and ok
+
+	state.begin_expedition(3503, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	state.step_sector_transition(1, 0)
+	var aborted: Dictionary = state.abort_expedition()
+	ok = _check(
+		bool(aborted.get("aborted", false))
+		and state.carried_relic_ids.is_empty()
+		and not state.active
+		and state.sector == Vector2i.ZERO,
+		"abort_expedition() não descartou a carga e limpou a run."
+	) and ok
+
+	state.begin_expedition(3504, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	var pulse: Dictionary = state.trigger_acoustic_pulse(true, true)
+	ok = _check(
+		bool(pulse.get("triggered", false))
+		and is_equal_approx(float(pulse["cooldown_remaining"]), MengerExpeditionState.PULSE_COOLDOWN_FORK_SEC)
+		and float(pulse["wave_radius"]) == MengerExpeditionState.PULSE_WAVE_RADIUS_FORK
+		and bool(pulse["highlight_seams"])
+		and int(pulse["distance_to_anchor"]) == 0,
+		"upgrades de pulso não aplicaram recarga, raio, destaque e distância."
+	) and ok
+	ok = _check(
+		not bool(state.trigger_acoustic_pulse(false, false)["triggered"]),
+		"pulso foi aceito durante cooldown."
+	) and ok
+	state.tick(2.0)
+	var base_pulse: Dictionary = state.trigger_acoustic_pulse(false, false)
+	ok = _check(
+		bool(base_pulse.get("triggered", false))
+		and is_equal_approx(float(base_pulse["cooldown_remaining"]), MengerExpeditionState.PULSE_COOLDOWN_BASE_SEC)
+		and float(base_pulse["wave_radius"]) == MengerExpeditionState.PULSE_WAVE_RADIUS_BASE
+		and not bool(base_pulse["highlight_seams"]),
+		"pulso base não respeitou cooldown e raio sem ferramentas."
+	) and ok
+
+	var stage_zero: MengerExpeditionState = MengerExpeditionState.new()
+	var stage_three: MengerExpeditionState = MengerExpeditionState.new()
+	stage_zero.begin_expedition(3510, ArchivalDreadState.STAGE_0_ORDINARY, [])
+	stage_three.begin_expedition(3510, ArchivalDreadState.STAGE_3_CATALOGED_READER, [])
+	var anomalies_zero: int = 0
+	var anomalies_three: int = 0
+	var stage_outcome_changed: bool = false
+	for x: int in range(-5, 6):
+		for y: int in range(-5, 6):
+			var coord: Vector2i = Vector2i(x, y)
+			if coord == Vector2i.ZERO:
+				continue
+			var zero_anomaly: int = int(stage_zero.evaluate_sector(coord)["anomaly"])
+			var three_anomaly: int = int(stage_three.evaluate_sector(coord)["anomaly"])
+			if zero_anomaly != MengerExpeditionState.ANOMALY_NONE:
+				anomalies_zero += 1
+			if three_anomaly != MengerExpeditionState.ANOMALY_NONE:
+				anomalies_three += 1
+			if zero_anomaly != three_anomaly:
+				stage_outcome_changed = true
+	ok = _check(
+		stage_outcome_changed and anomalies_three >= anomalies_zero,
+		"anomalias não variaram de modo estável entre os Estágios 0 e 3."
+	) and ok
+	return ok
+
+
+func _coord_key_for_test(coord: Vector2i) -> String:
+	return "%d,%d" % [coord.x, coord.y]
+
+
+func test_menger_audio_cues_cache_mode_and_teardown() -> bool:
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var audio: VoidAudioPlayer = VoidAudioPlayer.new()
+	audio._ready()
+	audio.flush_prewarm_sync()
+	var ok: bool = true
+	for cue_id: String in [
+		"pulse_clean",
+		"pulse_tuning_fork",
+		"pulse_anomalous",
+		"relic_pickup",
+		"relic_extract",
+	]:
+		var stream: AudioStreamWAV = audio.get_menger_cue_stream(cue_id)
+		ok = _check(
+			stream != null
+			and stream.mix_rate == VoidAudioPlayer.MIX_RATE
+			and stream.format == AudioStreamWAV.FORMAT_16_BITS
+			and not stream.stereo
+			and stream.data.size() > 0
+			and stream == audio.get_menger_cue_stream(cue_id),
+			"cue Menger ausente, inválido ou não cacheado: %s." % cue_id
+		) and ok
+
+	audio.set_menger_mode(true)
+	ok = _check(
+		audio.is_menger_mode()
+		and audio._ambient_player.stream == audio._menger_ambient_stream
+		and audio._menger_ambient_stream != null
+		and audio._menger_ambient_stream.mix_rate == VoidAudioPlayer.MIX_RATE
+		and audio._menger_ambient_stream.loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"drone do Sub-Acervo não foi instalado em modo Menger."
+	) and ok
+	audio.set_menger_mode(false)
+	ok = _check(
+		not audio.is_menger_mode()
+		and audio._ambient_player.stream == audio._ambient_stream,
+		"modo Menger não restaurou o drone original."
+	) and ok
+	var nodes_before_play: int = audio.get_child_count()
+	audio.play_menger_acoustic_pulse(false, true, Vector3(1.0, 0.0, 2.0))
+	audio.play_menger_acoustic_pulse(true, false, Vector3.ZERO)
+	audio.play_menger_relic_chime()
+	audio.play_menger_relic_chime(true)
+	ok = _check(
+		audio.get_child_count() == nodes_before_play
+		and audio.get_2d_pool_size() == VoidAudioPlayer.SFX_2D_POOL_SIZE
+		and audio.get_3d_pool_size() == VoidAudioPlayer.SFX_3D_POOL_SIZE,
+		"disparo de cue criou nós ou alterou pools existentes."
+	) and ok
+	audio._exit_tree()
+	audio.free()
+	var orphans_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	ok = _check(
+		orphans_after <= orphans_before,
+		"teardown de VoidAudioPlayer deixou nós órfãos (%d -> %d)." % [orphans_before, orphans_after]
+	) and ok
+	return ok
+
+
+func test_menger_i18n_key_parity_and_placeholders() -> bool:
+	Localization.clear_cache()
+	var base: Dictionary = _load_json_dict(Localization.get_locale_file_path("pt_br"))
+	var menger_keys: Array[String] = []
+	for raw_key: Variant in base.keys():
+		var key: String = str(raw_key)
+		if key.begins_with("menger."):
+			menger_keys.append(key)
+	menger_keys.sort()
+	var ok: bool = _check(not menger_keys.is_empty(), "nenhuma chave menger.* foi carregada em pt_br.")
+	for locale: String in LOCALES:
+		var table: Dictionary = _load_json_dict(Localization.get_locale_file_path(locale))
+		var local_keys: Array[String] = []
+		for raw_key: Variant in table.keys():
+			var key: String = str(raw_key)
+			if key.begins_with("menger."):
+				local_keys.append(key)
+		local_keys.sort()
+		ok = _check(
+			not table.is_empty() and local_keys == menger_keys,
+			"conjunto de chaves menger.* diverge em %s." % locale
+		) and ok
+		for key: String in menger_keys:
+			var value: String = str(table.get(key, "")).strip_edges()
+			ok = _check(
+				not value.is_empty()
+				and _extract_placeholders(value) == _extract_placeholders(str(base[key])),
+				"valor vazio ou placeholders divergentes em %s/%s." % [locale, key]
+			) and ok
+		Localization.set_locale(locale)
+		for relic_id: String in [MengerRelicCatalog.ID_SLIP_01, MengerRelicCatalog.ID_CODEX]:
+			var book_def: Dictionary = MengerRelicCatalog.build_readable_book_def(relic_id)
+			var pages: Array = book_def.get("pages", []) as Array
+			ok = _check(
+				str(book_def.get("title", "")).strip_edges() != ""
+				and pages.size() == 3
+				and str((pages[0] as Dictionary).get("body", "")).strip_edges() != "",
+				"book_def não resolveu conteúdo localizado em %s/%s." % [locale, relic_id]
+			) and ok
+	Localization.clear_cache()
+	Localization.set_locale("pt_br")
+	return ok
