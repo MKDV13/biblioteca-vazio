@@ -64,6 +64,7 @@ var reader_column_width: int = 780
 
 # Gráficos
 var render_scale_profile: String = "auto"
+var desk_item_shadows_enabled: bool = true
 
 # Post-its
 var postit_color_labels: Dictionary = {}
@@ -98,6 +99,7 @@ func reset_defaults() -> void:
 	reader_column_width = 780
 
 	render_scale_profile = "auto"
+	desk_item_shadows_enabled = true
 	postit_color_labels = DEFAULT_POSTIT_COLOR_LABELS.duplicate(true)
 
 
@@ -184,6 +186,7 @@ func load_from_path(path: String = DEFAULT_PATH) -> int:
 	reader_column_width = _read_int(config.get_value("reader", "reader_column_width", reader_column_width), reader_column_width)
 
 	render_scale_profile = str(config.get_value("graphics", "render_scale_profile", render_scale_profile))
+	desk_item_shadows_enabled = bool(config.get_value("graphics", "desk_item_shadows_enabled", desk_item_shadows_enabled))
 
 	for key_var: Variant in DEFAULT_POSTIT_COLOR_LABELS.keys():
 		var color_key: String = str(key_var)
@@ -229,6 +232,7 @@ func save_to_path(path: String = DEFAULT_PATH) -> int:
 	config.set_value("reader", "reader_column_width", reader_column_width)
 
 	config.set_value("graphics", "render_scale_profile", render_scale_profile)
+	config.set_value("graphics", "desk_item_shadows_enabled", desk_item_shadows_enabled)
 
 	for key_var: Variant in DEFAULT_POSTIT_COLOR_LABELS.keys():
 		var color_key: String = str(key_var)
@@ -288,6 +292,7 @@ func to_dictionary() -> Dictionary:
 		"reader_font_size": reader_font_size,
 		"reader_column_width": reader_column_width,
 		"render_scale_profile": render_scale_profile,
+		"desk_item_shadows_enabled": desk_item_shadows_enabled,
 		"postit_color_labels": postit_color_labels.duplicate(true),
 	}
 
@@ -340,6 +345,8 @@ func apply_from_dictionary(data: Dictionary) -> void:
 
 	if data.has("render_scale_profile"):
 		render_scale_profile = str(data["render_scale_profile"])
+	if data.has("desk_item_shadows_enabled"):
+		desk_item_shadows_enabled = bool(data["desk_item_shadows_enabled"])
 
 	if data.has("postit_color_labels") and data["postit_color_labels"] is Dictionary:
 		var incoming_labels: Dictionary = data["postit_color_labels"] as Dictionary

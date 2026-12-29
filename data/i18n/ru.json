@@ -98,6 +98,7 @@
   "settings.scale_hd4000_75": "HD 4000 (75%)",
   "settings.scale_balanced_85": "Сбалансированный (85%)",
   "settings.scale_native_100": "Родной (100%)",
+  "settings.desk_item_shadows": "Тени предметов на столе",
   "settings.section_audio_camera": "Звук и камера",
   "settings.master_volume": "Общая громкость",
   "settings.footsteps": "3D-шаги при ходьбе",

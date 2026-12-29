@@ -36,6 +36,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_unified_desk_item_contact_shadows", "callable": Callable(self, "test_unified_desk_item_contact_shadows")},
 		{"name": "test_menger_i18n_key_parity_and_placeholders", "callable": Callable(self, "test_menger_i18n_key_parity_and_placeholders")},
 		{"name": "test_release_readiness_version_pck_paths_and_pulse_guard", "callable": Callable(self, "test_release_readiness_version_pck_paths_and_pulse_guard")},
+		{"name": "test_lote36b_desk_shadow_gpu_opt_and_settings_toggle", "callable": Callable(self, "test_lote36b_desk_shadow_gpu_opt_and_settings_toggle")},
 	]
 
 
@@ -1291,4 +1292,147 @@ func test_release_readiness_version_pck_paths_and_pulse_guard() -> bool:
 		"test_release_readiness_version_pck_paths_and_pulse_guard deixou nós órfãos."
 	) and ok
 	_remove_scene_test_files()
+	return ok
+
+
+func test_lote36b_desk_shadow_gpu_opt_and_settings_toggle() -> bool:
+	_remove_scene_test_files()
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var ok: bool = true
+
+	# 1. Pré-cálculo de rot_reach na CPU
+	var descriptors: Array[Dictionary] = [
+		{
+			"center": Vector3(0.10, 0.85, -0.10),
+			"half_extents": Vector3(0.04, 0.03, 0.05),
+			"yaw": 0.65,
+			"weight": 0.35,
+		},
+		{
+			"center": Vector3(-0.30, 0.84, 0.15),
+			"half_extents": Vector3(0.02, 0.015, 0.06),
+			"yaw": -1.10,
+			"weight": 0.40,
+		},
+	]
+	var packed: Dictionary = DeskShadowConfig.pack_small_desk_casters(descriptors)
+	var rot_reach: PackedVector4Array = packed.get("rot_reach", PackedVector4Array()) as PackedVector4Array
+	ok = _check(
+		rot_reach.size() == DeskShadowConfig.MAX_SMALL_DESK_CASTERS,
+		"rot_reach deve ter tamanho fixo %d." % DeskShadowConfig.MAX_SMALL_DESK_CASTERS
+	) and ok
+	for i: int in range(descriptors.size()):
+		var rr: Vector4 = rot_reach[i]
+		ok = _check(
+			absf(rr.x * rr.x + rr.y * rr.y - 1.0) < 0.001 and rr.z > 0.0,
+			"rot_reach[%d] inválido: esperado cos^2+sin^2==1 e reach_sq>0 (obtido %s)." % [i, str(rr)]
+		) and ok
+	for i: int in range(descriptors.size(), DeskShadowConfig.MAX_SMALL_DESK_CASTERS):
+		ok = _check(
+			rot_reach[i] == Vector4.ZERO,
+			"slot inativo rot_reach[%d] deveria ser ZERO." % i
+		) and ok
+
+	# 2. Auditoria estática dos shaders
+	var inc_code: String = FileAccess.get_file_as_string(DeskShadowConfig.DESK_AREA_SHADOW_INC_PATH)
+	ok = _check(
+		inc_code.contains("uniform vec4 u_small_caster_rot_reach[20];"),
+		"desk_area_shadow.gdshaderinc não declara u_small_caster_rot_reach[20]."
+	) and ok
+	var fn_start: int = inc_code.find("float eval_small_desk_caster_visibility(")
+	var fn_end: int = inc_code.find("float eval_desk_area_visibility(")
+	var small_fn_body: String = inc_code.substr(fn_start, fn_end - fn_start) if (fn_start >= 0 and fn_end > fn_start) else ""
+	ok = _check(
+		not small_fn_body.is_empty()
+		and not small_fn_body.contains("sin(")
+		and not small_fn_body.contains("cos("),
+		"eval_small_desk_caster_visibility() não deve conter sin() ou cos()."
+	) and ok
+
+	var floor_code: String = FileAccess.get_file_as_string(DeskShadowConfig.VOID_FLOOR_SHADOW_SHADER_PATH)
+	var light_start: int = floor_code.find("void light()")
+	var light_body: String = floor_code.substr(light_start) if light_start >= 0 else ""
+	ok = _check(
+		floor_code.count("eval_desk_contact_ao(") == 1
+		and not light_body.is_empty()
+		and not light_body.contains("eval_desk_contact_ao(")
+		and light_body.contains("if (ndotl > 0.0001 && ATTENUATION > 0.0005)"),
+		"void_floor_shadow.gdshader deve ter early-out em light() e apenas 1 chamada a eval_desk_contact_ao()."
+	) and ok
+
+	# 3. Persistência e default de UserSettings.desk_item_shadows_enabled
+	var settings_tmp: UserSettings = UserSettings.new()
+	ok = _check(
+		settings_tmp.desk_item_shadows_enabled,
+		"default de desk_item_shadows_enabled deveria ser true."
+	) and ok
+	settings_tmp.desk_item_shadows_enabled = false
+	var save_err: int = settings_tmp.save_to_path(TEMP_SCENE_SETTINGS_PATH)
+	var reloaded: UserSettings = UserSettings.new()
+	var load_err: int = reloaded.load_from_path(TEMP_SCENE_SETTINGS_PATH)
+	ok = _check(
+		save_err == OK and load_err == OK and not reloaded.desk_item_shadows_enabled,
+		"roundtrip de desk_item_shadows_enabled=false falhou."
+	) and ok
+	reloaded.reset_defaults()
+	ok = _check(
+		reloaded.desk_item_shadows_enabled,
+		"reset_defaults() deveria restaurar desk_item_shadows_enabled=true."
+	) and ok
+	_remove_file(TEMP_SCENE_SETTINGS_PATH)
+
+	# 4. Tradução nos 10 idiomas
+	for locale: String in LOCALES:
+		Localization.set_locale(locale)
+		var translated: String = Localization.t("settings.desk_item_shadows")
+		ok = _check(
+			not translated.strip_edges().is_empty() and translated != "settings.desk_item_shadows",
+			"chave settings.desk_item_shadows ausente ou vazia em %s." % locale
+		) and ok
+	Localization.set_locale("pt_br")
+
+	# 5. Integração ao vivo na cena e no SettingsPanel
+	var scene: LibraryVoidScene = _boot_scene_headless()
+	var initial_snap: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	var initial_count: int = int(initial_snap.get("count", 0))
+	var initial_rr: PackedVector4Array = initial_snap.get("rot_reach", PackedVector4Array()) as PackedVector4Array
+	ok = _check(
+		initial_count > 0 and initial_rr.size() == DeskShadowConfig.MAX_SMALL_DESK_CASTERS,
+		"estado inicial da cena deveria ter u_small_caster_count > 0 e rot_reach de tamanho 20."
+	) and ok
+
+	scene._settings_panel.set_desk_item_shadows_enabled(false)
+	var off_snap: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	ok = _check(
+		not scene.get_user_settings().desk_item_shadows_enabled
+		and int(off_snap.get("count", -1)) == 0
+		and int(scene._desk_small_shadow_material.get_shader_parameter("u_small_caster_count")) == 0,
+		"desligar desk_item_shadows_enabled deveria zerar imediatamente u_small_caster_count."
+	) and ok
+
+	scene._settings_panel.set_desk_item_shadows_enabled(true)
+	var on_snap: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	ok = _check(
+		scene.get_user_settings().desk_item_shadows_enabled
+		and int(on_snap.get("count", 0)) == initial_count
+		and int(scene._desk_small_shadow_material.get_shader_parameter("u_small_caster_count")) == initial_count,
+		"reativar desk_item_shadows_enabled deveria restaurar u_small_caster_count."
+	) and ok
+
+	var warm_light: OmniLight3D = scene.find_child("WarmDeskLight", true, false) as OmniLight3D
+	ok = _check(
+		warm_light != null
+		and not warm_light.shadow_enabled
+		and _count_dynamic_lights(scene) == 1
+		and _count_detached_descendants(scene, scene.is_inside_tree()) == 0,
+		"orçamento de luz/sombras/árvore violado após alternância do toggle."
+	) and ok
+
+	_dispose_scene_headless(scene)
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"test_lote36b_desk_shadow_gpu_opt_and_settings_toggle deixou nós órfãos."
+	) and ok
+	_remove_scene_test_files()
+	Localization.set_locale("pt_br")
 	return ok

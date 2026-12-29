@@ -98,6 +98,7 @@
   "settings.scale_hd4000_75": "HD 4000 (75%)",
   "settings.scale_balanced_85": "Équilibrée (85%)",
   "settings.scale_native_100": "Native (100%)",
+  "settings.desk_item_shadows": "Ombres des objets sur le bureau",
   "settings.section_audio_camera": "Audio & Caméra",
   "settings.master_volume": "Volume principal",
   "settings.footsteps": "Bruits de pas 3D",

@@ -98,6 +98,7 @@
   "settings.scale_hd4000_75": "HD 4000 (%75)",
   "settings.scale_balanced_85": "Dengeli (%85)",
   "settings.scale_native_100": "Doğal (%100)",
+  "settings.desk_item_shadows": "Masa nesnesi gölgeleri",
   "settings.section_audio_camera": "Ses ve Kamera",
   "settings.master_volume": "Ana ses düzeyi",
   "settings.footsteps": "Yürürken 3D ayak sesleri",

@@ -431,6 +431,7 @@ var _desk_small_shadow_material: ShaderMaterial = null
 var _last_small_shadow_count: int = -1
 var _last_small_shadow_pos_yaw: PackedVector4Array = PackedVector4Array()
 var _last_small_shadow_ext_op: PackedVector4Array = PackedVector4Array()
+var _last_small_shadow_rot_reach: PackedVector4Array = PackedVector4Array()
 var _lectern_bounce_material: ShaderMaterial = null
 var _lamp_brass_fresnel_material: ShaderMaterial = null
 var _lamp_metal_fresnel_material: ShaderMaterial = null
@@ -1453,6 +1454,7 @@ func _sync_desk_visual_shader_uniforms() -> void:
 			_shelf_shadows_material.set_shader_parameter("lamp_world_pos", lamp_pos)
 		if _taygeta_rig != null:
 			_taygeta_rig.set_lamp_world_pos(lamp_pos)
+		_sync_desk_small_analytical_shadows()
 		_shader_uniform_sync_writes += 1
 
 	if book_pos_changed:
@@ -3816,11 +3818,17 @@ func _hide_legacy_contact_shadow_instance(idx: int) -> void:
 
 func get_desk_small_shadow_casters_snapshot() -> Dictionary:
 	if _desk_small_shadow_material == null:
-		return {"count": 0, "pos_yaw": PackedVector4Array(), "ext_op": PackedVector4Array()}
+		return {
+			"count": 0,
+			"pos_yaw": PackedVector4Array(),
+			"ext_op": PackedVector4Array(),
+			"rot_reach": PackedVector4Array(),
+		}
 	return {
 		"count": int(_desk_small_shadow_material.get_shader_parameter("u_small_caster_count")),
 		"pos_yaw": _desk_small_shadow_material.get_shader_parameter("u_small_caster_pos_yaw"),
 		"ext_op": _desk_small_shadow_material.get_shader_parameter("u_small_caster_ext_op"),
+		"rot_reach": _desk_small_shadow_material.get_shader_parameter("u_small_caster_rot_reach"),
 	}
 
 
@@ -3856,6 +3864,26 @@ func _append_small_desk_shadow_box(
 
 func _sync_desk_small_analytical_shadows() -> void:
 	if _desk_small_shadow_material == null:
+		return
+	if _user_settings != null and not _user_settings.desk_item_shadows_enabled:
+		var empty_descriptors: Array[Dictionary] = []
+		var empty_packed: Dictionary = DeskShadowConfig.pack_small_desk_casters(empty_descriptors)
+		var empty_count: int = int(empty_packed["count"])
+		var empty_pos_yaw: PackedVector4Array = empty_packed["pos_yaw"] as PackedVector4Array
+		var empty_ext_op: PackedVector4Array = empty_packed["ext_op"] as PackedVector4Array
+		var empty_rot_reach: PackedVector4Array = empty_packed["rot_reach"] as PackedVector4Array
+		if (
+			empty_count == _last_small_shadow_count
+			and empty_pos_yaw == _last_small_shadow_pos_yaw
+			and empty_ext_op == _last_small_shadow_ext_op
+			and empty_rot_reach == _last_small_shadow_rot_reach
+		):
+			return
+		_last_small_shadow_count = empty_count
+		_last_small_shadow_pos_yaw = empty_pos_yaw
+		_last_small_shadow_ext_op = empty_ext_op
+		_last_small_shadow_rot_reach = empty_rot_reach
+		DeskShadowConfig.apply_packed_small_desk_casters(_desk_small_shadow_material, empty_packed)
 		return
 	var descriptors: Array[Dictionary] = []
 	var lamp_weight: float = 1.0 if _lamp_on else 0.5
@@ -4024,19 +4052,26 @@ func _sync_desk_small_analytical_shadows() -> void:
 			0.32 * lamp_weight
 		)
 
-	var packed: Dictionary = DeskShadowConfig.pack_small_desk_casters(descriptors)
+	var packed: Dictionary = DeskShadowConfig.pack_small_desk_casters(
+		descriptors,
+		_compute_lamp_world_pos(),
+		DESK_SURFACE_Y
+	)
 	var count: int = int(packed["count"])
 	var pos_yaw: PackedVector4Array = packed["pos_yaw"] as PackedVector4Array
 	var ext_op: PackedVector4Array = packed["ext_op"] as PackedVector4Array
+	var rot_reach: PackedVector4Array = packed["rot_reach"] as PackedVector4Array
 	if (
 		count == _last_small_shadow_count
 		and pos_yaw == _last_small_shadow_pos_yaw
 		and ext_op == _last_small_shadow_ext_op
+		and rot_reach == _last_small_shadow_rot_reach
 	):
 		return
 	_last_small_shadow_count = count
 	_last_small_shadow_pos_yaw = pos_yaw
 	_last_small_shadow_ext_op = ext_op
+	_last_small_shadow_rot_reach = rot_reach
 	DeskShadowConfig.apply_packed_small_desk_casters(_desk_small_shadow_material, packed)
 
 
@@ -5020,6 +5055,8 @@ func _apply_user_settings() -> void:
 
 	if _camera_micro_physics != null:
 		_camera_micro_physics.set_enabled(_user_settings.headbob_enabled)
+
+	_sync_desk_small_analytical_shadows()
 
 
 func _load_initial_catalog() -> void:

@@ -98,6 +98,7 @@
   "settings.scale_hd4000_75": "HD 4000 (75%)",
   "settings.scale_balanced_85": "Збалансований (85%)",
   "settings.scale_native_100": "Рідний (100%)",
+  "settings.desk_item_shadows": "Тіні предметів на столі",
   "settings.section_audio_camera": "Звук і камера",
   "settings.master_volume": "Загальна гучність",
   "settings.footsteps": "3D-кроки під час ходьби",

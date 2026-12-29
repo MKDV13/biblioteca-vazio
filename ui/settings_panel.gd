@@ -65,6 +65,7 @@ var _grain_slider: HSlider = null
 var _grain_value_label: Label = null
 var _reader_theme_selector: OptionButton = null
 var _render_scale_selector: OptionButton = null
+var _desk_item_shadows_checkbox: CheckBox = null
 var _master_volume_slider: HSlider = null
 var _master_volume_value_label: Label = null
 var _footsteps_checkbox: CheckBox = null
@@ -225,6 +226,8 @@ func refresh_localization() -> void:
 		_invert_y_checkbox.text = Localization.t("settings.invert_y")
 	if _headbob_checkbox != null:
 		_headbob_checkbox.text = Localization.t("settings.headbob")
+	if _desk_item_shadows_checkbox != null:
+		_desk_item_shadows_checkbox.text = Localization.t("settings.desk_item_shadows")
 
 
 func _refresh_option_labels(selector: OptionButton, options: Array[Dictionary]) -> void:
@@ -295,6 +298,12 @@ func set_render_scale_profile(profile: String) -> void:
 	settings_changed.emit(_working_settings)
 
 
+func set_desk_item_shadows_enabled(enabled: bool) -> void:
+	_working_settings.desk_item_shadows_enabled = enabled
+	_sync_controls_from_settings()
+	settings_changed.emit(_working_settings)
+
+
 func set_master_volume(value: float) -> void:
 	_working_settings.master_volume = value
 	_working_settings.clamp_all()
@@ -359,6 +368,8 @@ func _sync_controls_from_settings() -> void:
 	_select_option_by_id(_architecture_mode_selector, ARCHITECTURE_MODE_OPTIONS, _working_settings.architecture_mode)
 	_select_option_by_id(_reader_theme_selector, READER_THEME_OPTIONS, _working_settings.reader_theme)
 	_select_option_by_id(_render_scale_selector, RENDER_SCALE_OPTIONS, _working_settings.render_scale_profile)
+	if _desk_item_shadows_checkbox != null:
+		_desk_item_shadows_checkbox.button_pressed = _working_settings.desk_item_shadows_enabled
 
 	if _grain_slider != null:
 		_grain_slider.value = roundf(_working_settings.grain_intensity * 100.0)
@@ -463,6 +474,13 @@ func _on_render_scale_selected(index: int) -> void:
 	if _syncing_ui or index < 0 or index >= RENDER_SCALE_OPTIONS.size():
 		return
 	_working_settings.render_scale_profile = str(RENDER_SCALE_OPTIONS[index]["id"])
+	_emit_changed()
+
+
+func _on_desk_item_shadows_toggled(pressed: bool) -> void:
+	if _syncing_ui:
+		return
+	_working_settings.desk_item_shadows_enabled = pressed
 	_emit_changed()
 
 
@@ -846,6 +864,12 @@ func _build_ui() -> void:
 		RENDER_SCALE_OPTIONS,
 		_on_render_scale_selected
 	)
+	_desk_item_shadows_checkbox = CheckBox.new()
+	_desk_item_shadows_checkbox.name = "DeskItemShadowsCheckBox"
+	_desk_item_shadows_checkbox.text = Localization.t("settings.desk_item_shadows")
+	_style_checkbox(_desk_item_shadows_checkbox)
+	_desk_item_shadows_checkbox.toggled.connect(_on_desk_item_shadows_toggled)
+	form.add_child(_desk_item_shadows_checkbox)
 
 	_add_section_header(form, "settings.section_audio_camera")
 	var vol_pair: Array = _create_slider_row(

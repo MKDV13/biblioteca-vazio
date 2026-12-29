@@ -98,6 +98,7 @@
   "settings.scale_hd4000_75": "HD 4000 (75%)",
   "settings.scale_balanced_85": "Equilibrada (85%)",
   "settings.scale_native_100": "Nativa (100%)",
+  "settings.desk_item_shadows": "Sombras de los objetos en la mesa",
   "settings.section_audio_camera": "Audio y Cámara",
   "settings.master_volume": "Volumen principal",
   "settings.footsteps": "Pasos 3D al caminar",
