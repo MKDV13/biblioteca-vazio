@@ -9,6 +9,13 @@ const RELIC_HIT_RADIUS: float = 0.62
 const PEDESTAL_NOTE_CENTER: Vector3 = Vector3(0.0, 0.21, 0.30)
 const PEDESTAL_NOTE_SIZE: Vector2 = Vector2(0.22, 0.17)
 const PEDESTAL_NOTE_THICKNESS: float = 0.008
+const PEDESTAL_NOTE_LABEL_OFFSET: float = 0.0007
+const PEDESTAL_NOTE_LABEL_MARGIN_X: float = 0.012
+const PEDESTAL_NOTE_LABEL_FONT_SIZE: int = 18
+const PEDESTAL_NOTE_LABEL_LINE_SPACING: float = 2.5
+const PEDESTAL_NOTE_LABEL_BASE_PX: float = 0.00026
+const PEDESTAL_NOTE_LABEL_MIN_PX: float = 0.00009
+const PEDESTAL_NOTE_INK_COLOR: Color = Color(0.15, 0.10, 0.06, 0.88)
 
 const PULSE_DURATION_SEC: float = 1.65
 const ANOMALY_TRANSITION_SEC: float = 0.15
@@ -265,11 +272,16 @@ void fragment() {
 
 static var _sponge_shader: Shader = null
 static var _beacon_shader: Shader = null
+static var _pedestal_note_font: SystemFont = null
 
 var _nodes_built: bool = false
 var _active: bool = false
 var _sponge_mm: MultiMeshInstance3D = null
 var _beacon_mesh: MeshInstance3D = null
+var _pedestal_note_labels_root: Node3D = null
+var _pedestal_note_top_label: Label3D = null
+var _pedestal_note_bottom_label: Label3D = null
+var _last_note_locale: String = ""
 var _floor_bridge_mesh: MeshInstance3D = null
 var _lantern_mesh_with_letter: ArrayMesh = null
 var _lantern_mesh_clean: ArrayMesh = null
@@ -387,6 +399,23 @@ func _ensure_nodes() -> void:
 	_beacon_mesh.rotation = Vector3.ZERO
 	_beacon_mesh.visible = true
 	add_child(_beacon_mesh)
+
+	_pedestal_note_labels_root = Node3D.new()
+	_pedestal_note_labels_root.name = "PedestalNoteLabelsRoot"
+	_pedestal_note_labels_root.transform = Transform3D(_get_pedestal_note_basis(), PEDESTAL_NOTE_CENTER)
+	_beacon_mesh.add_child(_pedestal_note_labels_root)
+
+	var note_usable_w: float = PEDESTAL_NOTE_SIZE.x - 2.0 * PEDESTAL_NOTE_LABEL_MARGIN_X
+	_pedestal_note_top_label = _create_pedestal_note_label("PedestalNoteTopLabel")
+	_pedestal_note_top_label.position = Vector3(-note_usable_w * 0.5, 0.078, PEDESTAL_NOTE_LABEL_OFFSET)
+	_pedestal_note_labels_root.add_child(_pedestal_note_top_label)
+
+	_pedestal_note_bottom_label = _create_pedestal_note_label("PedestalNoteBottomLabel")
+	_pedestal_note_bottom_label.position = Vector3(-note_usable_w * 0.5, -0.008, PEDESTAL_NOTE_LABEL_OFFSET)
+	_pedestal_note_labels_root.add_child(_pedestal_note_bottom_label)
+
+	_sync_pedestal_note_labels_visibility()
+	refresh_localization(true)
 
 	var bridge_plane: PlaneMesh = PlaneMesh.new()
 	bridge_plane.size = Vector2(54.0, 54.0)
@@ -763,6 +792,7 @@ func apply_sector_visual_state(sector_info: Dictionary) -> void:
 	if _sponge_material != null:
 		_sponge_material.set_shader_parameter("beacon_world_pos", beacon_world_pos)
 		_sponge_material.set_shader_parameter("u_beacon_glow_strength", glow_strength)
+	_sync_pedestal_note_labels_visibility()
 	_slate_inversion_target = slate_inv
 	_dead_glow_target = dead_glow
 
@@ -866,6 +896,171 @@ func set_pedestal_letter_visible(letter_visible: bool) -> void:
 		_beacon_triangle_count = (
 			_lantern_with_letter_tri_count if letter_visible else _lantern_clean_tri_count
 		)
+	_sync_pedestal_note_labels_visibility()
+
+
+func _sync_pedestal_note_labels_visibility() -> void:
+	if _pedestal_note_labels_root != null and is_instance_valid(_pedestal_note_labels_root):
+		_pedestal_note_labels_root.visible = (
+			_pedestal_letter_visible
+			and not _beacon_mode_is_relic
+			and _beacon_mesh != null
+			and _beacon_mesh.visible
+		)
+
+
+static func _get_pedestal_note_font() -> SystemFont:
+	if _pedestal_note_font == null:
+		_pedestal_note_font = SystemFont.new()
+		_pedestal_note_font.font_names = PackedStringArray([
+			"Georgia",
+			"Cambria",
+			"Times New Roman",
+			"DejaVu Serif",
+			"Liberation Serif",
+			"Noto Serif",
+			"Segoe UI",
+			"Serif",
+		])
+	return _pedestal_note_font
+
+
+func _create_pedestal_note_label(label_name: String) -> Label3D:
+	var lbl: Label3D = Label3D.new()
+	lbl.name = label_name
+	lbl.shaded = true
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lbl.double_sided = false
+	lbl.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+	lbl.modulate = PEDESTAL_NOTE_INK_COLOR
+	lbl.outline_size = 0
+	lbl.font = _get_pedestal_note_font()
+	lbl.font_size = PEDESTAL_NOTE_LABEL_FONT_SIZE
+	lbl.line_spacing = PEDESTAL_NOTE_LABEL_LINE_SPACING
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	return lbl
+
+
+static func _split_pedestal_note_halves() -> Dictionary:
+	var title: String = Localization.t("menger.pedestal_note.title")
+	var body: String = Localization.t("menger.pedestal_note.body")
+	var raw_paras: PackedStringArray = body.split("\n\n", false)
+	if raw_paras.size() <= 1:
+		return {"top": title, "bottom": body}
+	var total_len: int = title.length() + 2
+	for para: String in raw_paras:
+		total_len += para.length() + 2
+	var target_top_len: int = int(float(total_len) * 0.44)
+	var acc_len: int = title.length() + 2
+	var top_paras: PackedStringArray = PackedStringArray()
+	var bottom_paras: PackedStringArray = PackedStringArray()
+	for i: int in range(raw_paras.size()):
+		var para: String = raw_paras[i]
+		if i == 0 or (i < raw_paras.size() - 1 and acc_len + para.length() <= target_top_len):
+			top_paras.append(para)
+			acc_len += para.length() + 2
+		else:
+			bottom_paras.append(para)
+	if bottom_paras.is_empty():
+		bottom_paras.append(top_paras[top_paras.size() - 1])
+		top_paras.remove_at(top_paras.size() - 1)
+	var top_text: String = "%s\n\n%s" % [title, "\n\n".join(top_paras)]
+	var bottom_text: String = "\n\n".join(bottom_paras)
+	return {"top": top_text, "bottom": bottom_text}
+
+
+static func _fit_note_label_3d(
+	lbl: Label3D,
+	raw_text: String,
+	usable_w: float,
+	usable_h: float,
+	font_size: int,
+	line_spacing: float,
+	base_px: float,
+	min_px: float
+) -> void:
+	if lbl == null:
+		return
+	lbl.text = raw_text
+	var max_word_len: int = 0
+	for raw_line: String in raw_text.split("\n"):
+		for word: String in raw_line.split(" ", false):
+			if word.length() > max_word_len:
+				max_word_len = word.length()
+
+	var px_size: float = base_px
+	while true:
+		var width_px: float = usable_w / px_size
+		var chars_per_line: float = maxf(floorf(width_px / (float(font_size) * 0.56)) - 1.0, 8.0)
+		var est_lines: int = 0
+		for raw_line: String in raw_text.split("\n"):
+			if raw_line.is_empty():
+				est_lines += 1
+				continue
+			var line_len: int = 0
+			var line_rows: int = 1
+			for word: String in raw_line.split(" ", false):
+				var wlen: int = word.length()
+				if line_len == 0:
+					line_len = wlen
+				elif float(line_len + 1 + wlen) <= chars_per_line:
+					line_len += 1 + wlen
+				else:
+					line_rows += 1
+					line_len = wlen
+			est_lines += line_rows
+		est_lines = maxi(est_lines, 1)
+		var est_height: float = float(est_lines) * (float(font_size) * 1.28 + line_spacing) * px_size
+		var longest_word_overflow: bool = float(max_word_len) * float(font_size) * 0.62 > width_px
+		if px_size <= min_px or (est_height <= usable_h and not longest_word_overflow):
+			break
+		px_size = maxf(px_size * 0.90, min_px)
+
+	lbl.pixel_size = px_size
+	lbl.width = usable_w / px_size
+
+
+func refresh_localization(force: bool = false) -> void:
+	_ensure_nodes()
+	var locale: String = Localization.get_locale()
+	if not force and locale == _last_note_locale:
+		return
+	_last_note_locale = locale
+	var halves: Dictionary = _split_pedestal_note_halves()
+	var usable_w: float = PEDESTAL_NOTE_SIZE.x - 2.0 * PEDESTAL_NOTE_LABEL_MARGIN_X
+	var usable_h: float = 0.070
+	_fit_note_label_3d(
+		_pedestal_note_top_label,
+		str(halves.get("top", "")),
+		usable_w,
+		usable_h,
+		PEDESTAL_NOTE_LABEL_FONT_SIZE,
+		PEDESTAL_NOTE_LABEL_LINE_SPACING,
+		PEDESTAL_NOTE_LABEL_BASE_PX,
+		PEDESTAL_NOTE_LABEL_MIN_PX
+	)
+	_fit_note_label_3d(
+		_pedestal_note_bottom_label,
+		str(halves.get("bottom", "")),
+		usable_w,
+		usable_h,
+		PEDESTAL_NOTE_LABEL_FONT_SIZE,
+		PEDESTAL_NOTE_LABEL_LINE_SPACING,
+		PEDESTAL_NOTE_LABEL_BASE_PX,
+		PEDESTAL_NOTE_LABEL_MIN_PX
+	)
+
+
+func get_pedestal_note_top_label() -> Label3D:
+	_ensure_nodes()
+	return _pedestal_note_top_label
+
+
+func get_pedestal_note_bottom_label() -> Label3D:
+	_ensure_nodes()
+	return _pedestal_note_bottom_label
 
 
 func is_pedestal_letter_visible() -> bool:

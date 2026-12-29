@@ -1012,6 +1012,9 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "lectern_slide_out", "kind": "lectern_slide", "pulling_forward": false},
 		{"key": "book_pickup", "kind": "book_pickup"},
 		{"key": "book_cover_open", "kind": "book_cover_open"},
+		{"key": "menger_pulse_clean", "kind": "menger_cue", "cue_id": "pulse_clean"},
+		{"key": "menger_pulse_tuning_fork", "kind": "menger_cue", "cue_id": "pulse_tuning_fork"},
+		{"key": "menger_pulse_anomalous", "kind": "menger_cue", "cue_id": "pulse_anomalous"},
 	]
 
 	for entry: Dictionary in jobs:
@@ -1052,6 +1055,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 			pcm = _synthesize_book_pickup_pcm()
 		elif kind == "book_cover_open":
 			pcm = _synthesize_book_cover_open_pcm()
+		elif kind == "menger_cue":
+			pcm = _synthesize_menger_cue_pcm(str(entry["cue_id"]))
 		buffers[key] = pcm
 
 	_prewarm_mutex.lock()
@@ -1125,6 +1130,10 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 		_book_pickup_stream = _finalize_oneshot_wav(buffers["book_pickup"] as PackedByteArray)
 	if _book_cover_open_stream == null and buffers.has("book_cover_open"):
 		_book_cover_open_stream = _finalize_oneshot_wav(buffers["book_cover_open"] as PackedByteArray)
+	for cue_id: String in ["pulse_clean", "pulse_tuning_fork", "pulse_anomalous"]:
+		var mkey: String = "menger_%s" % cue_id
+		if not _menger_sfx_cache.has(cue_id) and buffers.has(mkey):
+			_menger_sfx_cache[cue_id] = _finalize_oneshot_wav(buffers[mkey] as PackedByteArray)
 
 	if _ambient_player != null and _ambient_player.stream == null and _ambient_stream != null:
 		_ambient_player.stream = _get_menger_ambient_stream() if _menger_mode else _ambient_stream
@@ -2365,27 +2374,143 @@ static func _synthesize_menger_ambient_pcm() -> PackedByteArray:
 	return pcm
 
 
+static func _synthesize_tuning_fork_pcm(
+	is_anomalous: bool,
+	has_tuning_fork: bool = true
+) -> PackedByteArray:
+	var duration_sec: float = 2.80 if (is_anomalous or has_tuning_fork) else 2.45
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var dry: PackedFloat32Array = PackedFloat32Array()
+	dry.resize(sample_count)
+
+	var f0: float = clamp_nyquist_hz(416.0, MIX_RATE)
+	var f_tine_b_clean: float = clamp_nyquist_hz(f0 + 0.72, MIX_RATE)
+	var f_clang2: float = clamp_nyquist_hz(6.27 * f0, MIX_RATE)
+	var f_clang1: float = clamp_nyquist_hz(2.76 * f0, MIX_RATE)
+	var f_octave: float = clamp_nyquist_hz(2.0 * f0, MIX_RATE)
+	var f_ghost_tritone: float = clamp_nyquist_hz(1.41421356 * f0, MIX_RATE)
+	var f_ghost_m2: float = clamp_nyquist_hz(1.05946309 * f0, MIX_RATE)
+
+	var phase_a: float = 0.0
+	var phase_b: float = 0.0
+	var phase_clang2: float = 0.0
+	var phase_clang1: float = 0.0
+	var phase_oct: float = 0.0
+	var phase_tritone: float = 0.0
+	var phase_m2: float = 0.0
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) * inv_rate
+		var sample: float = 0.0
+
+		if not is_anomalous:
+			phase_a += TAU * f0 * inv_rate
+			phase_b += TAU * f_tine_b_clean * inv_rate
+			phase_clang2 += TAU * f_clang2 * inv_rate
+			phase_clang1 += TAU * f_clang1 * inv_rate
+			phase_oct += TAU * f_octave * inv_rate
+
+			var body_env_a: float = exp(-t / 1.15)
+			var body_env_b: float = exp(-t / 1.18)
+			var tine_a: float = sin(phase_a) * body_env_a
+			var tine_b: float = sin(phase_b) * 0.35 * body_env_b
+			var clang_2: float = sin(phase_clang2) * 0.19 * exp(-t / 0.021)
+			var clang_1: float = sin(phase_clang1) * 0.05 * exp(-t / 0.038)
+			var stem_oct: float = sin(phase_oct) * 0.028 * exp(-t / 0.20)
+			sample = tine_a + tine_b + clang_2 + clang_1 + stem_oct
+		else:
+			var freq_a: float = clamp_nyquist_hz(f0 - 17.5 * (1.0 - exp(-t / 0.95)), MIX_RATE)
+			var freq_b: float = clamp_nyquist_hz(f0 + 6.4 - 4.0 * (1.0 - exp(-t / 1.10)), MIX_RATE)
+			phase_a += TAU * freq_a * inv_rate
+			phase_b += TAU * freq_b * inv_rate
+			phase_clang2 += TAU * f_clang2 * inv_rate
+			phase_clang1 += TAU * f_clang1 * inv_rate
+			phase_tritone += TAU * f_ghost_tritone * inv_rate
+			phase_m2 += TAU * f_ghost_m2 * inv_rate
+
+			var tine_a_anom: float = sin(phase_a) * 0.95 * exp(-t / 1.10)
+			var tine_b_anom: float = sin(phase_b) * 0.42 * exp(-t / 1.05)
+			var clang_2_anom: float = sin(phase_clang2) * 0.18 * exp(-t / 0.020)
+			var clang_1_anom: float = sin(phase_clang1) * 0.045 * exp(-t / 0.036)
+			var ghost_tri_env: float = smoothstep(0.0, 0.045, t) * exp(-t / 0.92) * (0.84 + 0.16 * sin(TAU * 1.9 * t))
+			var ghost_m2_env: float = smoothstep(0.02, 0.12, t) * exp(-t / 0.78)
+			var ghost_tritone: float = sin(phase_tritone) * 0.26 * ghost_tri_env
+			var ghost_m2: float = sin(phase_m2) * 0.13 * ghost_m2_env
+			sample = tine_a_anom + tine_b_anom + clang_2_anom + clang_1_anom + ghost_tritone + ghost_m2
+
+		dry[idx] = sample
+
+	# Subtle stone-chamber early reflections (pure delayed, lowpassed signal; zero added noise)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+	var tap1_delay: int = int(round((0.096 if is_anomalous else 0.078) * float(MIX_RATE)))
+	var tap2_delay: int = int(round((0.210 if is_anomalous else 0.162) * float(MIX_RATE)))
+	var tap3_delay: int = int(round((0.355 if is_anomalous else 0.274) * float(MIX_RATE)))
+	var tap1_gain: float = 0.15 if is_anomalous else 0.14
+	var tap2_gain: float = 0.10 if is_anomalous else 0.09
+	var tap3_gain: float = 0.06 if is_anomalous else 0.05
+	var room_alpha: float = compute_one_pole_alpha(1350.0 if is_anomalous else 1800.0, MIX_RATE)
+	var room_lp: float = 0.0
+
+	var sum_val: float = 0.0
+	for idx: int in range(sample_count):
+		var wet_in: float = 0.0
+		if idx >= tap1_delay:
+			wet_in += dry[idx - tap1_delay] * tap1_gain
+		if idx >= tap2_delay:
+			wet_in += dry[idx - tap2_delay] * tap2_gain
+		if idx >= tap3_delay:
+			wet_in += dry[idx - tap3_delay] * tap3_gain
+		room_lp = lerpf(room_lp, wet_in, room_alpha)
+		var mixed: float = dry[idx] + room_lp
+		if is_nan(mixed) or is_inf(mixed):
+			mixed = 0.0
+		samples[idx] = mixed
+		sum_val += mixed
+
+	var dc_offset: float = sum_val / float(sample_count)
+	var max_abs: float = 0.0
+	for idx: int in range(sample_count):
+		var centered: float = samples[idx] - dc_offset
+		samples[idx] = centered
+		max_abs = maxf(max_abs, absf(centered))
+
+	var target_peak: float = 0.62
+	var gain: float = (target_peak / max_abs) if max_abs > 0.0001 else 0.0
+	var fade_in_samples: int = maxi(int(round(0.0025 * float(MIX_RATE))), 1)
+	var fade_out_samples: int = clampi(int(round(0.140 * float(MIX_RATE))), 1, maxi(sample_count / 3, 1))
+
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(sample_count * 2)
+	for idx: int in range(sample_count):
+		var edge: float = 1.0
+		if idx < fade_in_samples:
+			var u_in: float = float(idx) / float(fade_in_samples)
+			edge = 0.5 - 0.5 * cos(PI * u_in)
+		elif idx >= sample_count - fade_out_samples:
+			var u_out: float = float(sample_count - 1 - idx) / float(fade_out_samples)
+			edge = 0.5 - 0.5 * cos(PI * u_out)
+		var out_sample: float = clampf(samples[idx] * gain * edge, -0.92, 0.92)
+		pcm.encode_s16(idx * 2, _encode_safe_s16(out_sample))
+	return pcm
+
+
 static func _synthesize_menger_cue_pcm(cue_id: String) -> PackedByteArray:
 	if cue_id == "exit_exhale":
 		return _synthesize_menger_exit_exhale_pcm()
+	if cue_id == "pulse_tuning_fork":
+		return _synthesize_tuning_fork_pcm(false, true)
+	if cue_id == "pulse_clean":
+		return _synthesize_tuning_fork_pcm(false, false)
+	if cue_id == "pulse_anomalous":
+		return _synthesize_tuning_fork_pcm(true, true)
 	var duration_sec: float = 0.46
 	var center_hz: float = 460.0
 	var tone_a_hz: float = 74.0
 	var tone_b_hz: float = 111.0
 	var target_peak: float = 0.58
 	match cue_id:
-		"pulse_tuning_fork":
-			duration_sec = 0.58
-			center_hz = 780.0
-			tone_a_hz = 512.0
-			tone_b_hz = 768.0
-			target_peak = 0.54
-		"pulse_anomalous":
-			duration_sec = 0.68
-			center_hz = 295.0
-			tone_a_hz = 63.0
-			tone_b_hz = 91.0
-			target_peak = 0.52
 		"relic_pickup":
 			duration_sec = 0.34
 			center_hz = 1040.0

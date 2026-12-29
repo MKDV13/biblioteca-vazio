@@ -336,11 +336,17 @@ var _menger_last_cooldown_tenths: int = -1
 var _hovered_menger_beacon: bool = false
 var _hovered_menger_relic_niche: bool = false
 var _hovered_desk_relic_id: String = ""
+static var _diegetic_label_font: SystemFont = null
+
 var _menger_desk_relics_root: Node3D = null
 var _menger_desk_slip_nodes: Array[MeshInstance3D] = []
+var _menger_desk_slip_labels: Array[Label3D] = []
 var _menger_desk_codex_node: MeshInstance3D = null
 var _menger_desk_fork_node: MeshInstance3D = null
 var _menger_desk_letter_node: MeshInstance3D = null
+var _menger_desk_letter_top_label: Label3D = null
+var _menger_desk_letter_bottom_label: Label3D = null
+var _desk_relic_labels_sig: String = ""
 var _menger_desk_loupe_node: MeshInstance3D = null
 var _menger_slip_cycle_index: int = 0
 var _current_architecture_tier_info: Dictionary = {}
@@ -373,6 +379,10 @@ var _hover_last_menger_sector: Vector2i = Vector2i(999999, 999999)
 var _hovered_shelf: ShelfBlock = null
 var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
+var _preview_showing_shelf_hover: bool = false
+var _hover_ray_override_active: bool = false
+var _hover_ray_override_origin: Vector3 = Vector3.ZERO
+var _hover_ray_override_dir: Vector3 = Vector3.FORWARD
 var _hovered_desk: bool = false
 var _hovered_lamp: bool = false
 var _hovered_lectern: bool = false
@@ -1754,7 +1764,7 @@ func _update_optical_zoom(delta: float) -> void:
 		or not is_equal_approx(fov_offset, _last_applied_fov_offset)
 	):
 		_apply_camera_zoom_fov()
-	if _book_anim_state.is_open_on_desk() and _active_apocryphal_book_id.is_empty() and not _is_modal_open():
+	if _book_anim_state.is_open_on_desk() and _active_apocryphal_book_id.is_empty() and not _is_modal_open() and not _preview_showing_shelf_hover:
 		if not _desk_preview_hidden_by_zoom and _current_zoom_level > DESK_PREVIEW_HIDE_ZOOM_THRESHOLD:
 			_desk_preview_hidden_by_zoom = true
 			if _preview_panel != null:
@@ -5162,6 +5172,9 @@ func refresh_localization() -> void:
 			Localization.t("menger.pedestal_note.title"),
 			Localization.t("menger.pedestal_note.body")
 		)
+	if _menger_rig != null:
+		_menger_rig.refresh_localization()
+	_refresh_menger_desk_relic_labels()
 	if _in_menger_noclip:
 		_update_menger_hud_status()
 	_sync_pause_menu_state()
@@ -6065,10 +6078,13 @@ func _clear_active_apocrypha_drop() -> void:
 
 
 func _pick_apocrypha_drop_at(screen_pos: Vector2) -> bool:
-	if not has_active_apocryphal_drop() or _camera == null:
+	if not has_active_apocryphal_drop():
 		return false
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
+		return false
+	var ray_origin: Vector3 = ray["origin"] as Vector3
+	var ray_dir: Vector3 = ray["dir"] as Vector3
 	var center: Vector3 = _get_safe_node_world_pos(_active_apocrypha_drop_node)
 	var half_ext: Vector3 = Vector3(0.24, 0.14, 0.24)
 	var t_hit: float = ShelfPicking.intersect_ray_aabb(
@@ -7491,35 +7507,39 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 		toggle_lamp(true)
 		return true
 
-	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
-		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
-		if bool(open_hit.get("hit", false)):
-			var zone: String = str(open_hit.get("zone", ""))
-			if zone == "postit_tab":
-				_jump_desk_book_to_page(int(open_hit.get("page_index", -1)))
-				return true
-			if zone == "left_page":
-				_on_desk_page_turn_requested(-1)
-				return true
-			if zone == "right_page":
-				_on_desk_page_turn_requested(1)
-				return true
-			if zone == "center":
-				_open_current_book_in_reader_2d()
-				return true
+	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null:
+		var open_ray: Dictionary = _get_pick_ray(screen_pos)
+		if bool(open_ray.get("valid", false)):
+			var open_origin: Vector3 = open_ray["origin"] as Vector3
+			var open_dir: Vector3 = open_ray["dir"] as Vector3
+			var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
+			if bool(open_hit.get("hit", false)):
+				var zone: String = str(open_hit.get("zone", ""))
+				if zone == "postit_tab":
+					_jump_desk_book_to_page(int(open_hit.get("page_index", -1)))
+					return true
+				if zone == "left_page":
+					_on_desk_page_turn_requested(-1)
+					return true
+				if zone == "right_page":
+					_on_desk_page_turn_requested(1)
+					return true
+				if zone == "center":
+					_open_current_book_in_reader_2d()
+					return true
 
-	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty() and _camera != null:
-		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
-		if bool(rec_hit.get("hit", false)):
-			var rec_source_id: String = str(rec_hit.get("source_id", ""))
-			if not rec_source_id.is_empty():
-				_clear_desk_stack_zero_align_mutation(true)
-				_open_source_on_desk(rec_source_id, -1, false)
-				return true
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty():
+		var rec_ray: Dictionary = _get_pick_ray(screen_pos)
+		if bool(rec_ray.get("valid", false)):
+			var rec_origin: Vector3 = rec_ray["origin"] as Vector3
+			var rec_dir: Vector3 = rec_ray["dir"] as Vector3
+			var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+			if bool(rec_hit.get("hit", false)):
+				var rec_source_id: String = str(rec_hit.get("source_id", ""))
+				if not rec_source_id.is_empty():
+					_clear_desk_stack_zero_align_mutation(true)
+					_open_source_on_desk(rec_source_id, -1, false)
+					return true
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
 		collect_active_apocryphal_drop()
@@ -8054,6 +8074,7 @@ func _sync_desk_book_ui(turning: bool) -> void:
 	var page_postits: Array[Dictionary] = _refresh_desk_postits(not turning)
 
 	if _preview_panel != null:
+		_preview_showing_shelf_hover = false
 		if _is_modal_open() or _should_hide_desk_book_preview():
 			_desk_preview_hidden_by_zoom = (
 				_active_apocryphal_book_id.is_empty()
@@ -8446,6 +8467,7 @@ func _apply_postit_mutation(
 func _show_desk_book_preview(page_postits: Array[Dictionary]) -> void:
 	if _preview_panel == null or _carried_projection == null or _carried_projection.items.is_empty():
 		return
+	_preview_showing_shelf_hover = false
 	if _is_modal_open() or _should_hide_desk_book_preview():
 		_preview_panel.hide_preview(true)
 		return
@@ -8743,11 +8765,12 @@ func _pick_mode_switch_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
 
 
 func _pick_mode_switch_at(screen_pos: Vector2) -> bool:
-	if _camera == null:
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return false
 	return _pick_mode_switch_world(
-		_camera.project_ray_origin(screen_pos),
-		_camera.project_ray_normal(screen_pos)
+		ray["origin"] as Vector3,
+		ray["dir"] as Vector3
 	)
 
 
@@ -8795,11 +8818,12 @@ func _pick_lamp_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
 
 
 func _pick_lamp_at(screen_pos: Vector2) -> bool:
-	if _camera == null:
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return false
 	return _pick_lamp_world(
-		_camera.project_ray_origin(screen_pos),
-		_camera.project_ray_normal(screen_pos)
+		ray["origin"] as Vector3,
+		ray["dir"] as Vector3
 	)
 
 
@@ -8833,11 +8857,12 @@ func _pick_lectern_world(ray_origin: Vector3, ray_dir: Vector3) -> bool:
 
 
 func _pick_lectern_at(screen_pos: Vector2) -> bool:
-	if _camera == null:
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return false
 	return _pick_lectern_world(
-		_camera.project_ray_origin(screen_pos),
-		_camera.project_ray_normal(screen_pos)
+		ray["origin"] as Vector3,
+		ray["dir"] as Vector3
 	)
 
 
@@ -9049,14 +9074,15 @@ func _cancel_postit_pad_drag(persist: bool) -> void:
 
 
 func _pick_desk_at(screen_pos: Vector2) -> bool:
-	if _camera == null:
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return false
 	var world_3d: World3D = get_world_3d()
 	if world_3d == null:
 		return false
 
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var ray_origin: Vector3 = ray["origin"] as Vector3
+	var ray_end: Vector3 = ray_origin + (ray["dir"] as Vector3) * RAYCAST_MAX_DISTANCE
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
@@ -9067,14 +9093,17 @@ func _pick_desk_at(screen_pos: Vector2) -> bool:
 
 
 func _pick_postit_pad_at(screen_pos: Vector2) -> String:
-	if _camera == null or _postit_pads.is_empty():
+	if _postit_pads.is_empty():
+		return ""
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return ""
 	var world_3d: World3D = get_world_3d()
 	if world_3d == null:
 		return ""
 
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_end: Vector3 = ray_origin + _camera.project_ray_normal(screen_pos) * RAYCAST_MAX_DISTANCE
+	var ray_origin: Vector3 = ray["origin"] as Vector3
+	var ray_end: Vector3 = ray_origin + (ray["dir"] as Vector3) * RAYCAST_MAX_DISTANCE
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
@@ -9249,10 +9278,58 @@ func _refresh_desk_postits(update_nodes: bool = true) -> Array[Dictionary]:
 	return current_page_postits
 
 
+func _get_pick_ray(screen_pos: Vector2) -> Dictionary:
+	if _hover_ray_override_active:
+		return {
+			"valid": true,
+			"origin": _hover_ray_override_origin,
+			"dir": _hover_ray_override_dir,
+		}
+	if _camera != null and _camera.is_inside_tree():
+		return {
+			"valid": true,
+			"origin": _camera.project_ray_origin(screen_pos),
+			"dir": _camera.project_ray_normal(screen_pos),
+		}
+	return {"valid": false}
+
+
+func update_hover_for_world_ray(ray_origin: Vector3, ray_dir: Vector3) -> void:
+	_hover_ray_override_active = true
+	_hover_ray_override_origin = ray_origin
+	_hover_ray_override_dir = ray_dir.normalized() if ray_dir.length_squared() > 0.000001 else Vector3.FORWARD
+	_update_hover_at(Vector2.ZERO)
+	_hover_ray_override_active = false
+
+
+func try_primary_interact_for_world_ray(ray_origin: Vector3, ray_dir: Vector3) -> bool:
+	_hover_ray_override_active = true
+	_hover_ray_override_origin = ray_origin
+	_hover_ray_override_dir = ray_dir.normalized() if ray_dir.length_squared() > 0.000001 else Vector3.FORWARD
+	var handled: bool = _try_primary_interact(Vector2.ZERO)
+	_hover_ray_override_active = false
+	return handled
+
+
 func _raycast_active_shelf(ray_origin: Vector3, ray_dir: Vector3) -> ShelfBlock:
 	_last_shelf_ray_hit_dist = RAYCAST_MAX_DISTANCE + 1.0
 	var world_3d: World3D = get_world_3d()
 	if world_3d == null:
+		if _hover_ray_override_active:
+			var best_shelf: ShelfBlock = null
+			var best_dist: float = RAYCAST_MAX_DISTANCE + 1.0
+			for candidate: ShelfBlock in _active_shelves:
+				if not is_instance_valid(candidate) or candidate.is_rising():
+					continue
+				var book_pick: Dictionary = candidate.pick_book_world(ray_origin, ray_dir, minf(RAYCAST_MAX_DISTANCE, best_dist))
+				if bool(book_pick.get("hit", false)):
+					var d: float = float(book_pick.get("distance", RAYCAST_MAX_DISTANCE + 1.0))
+					if d < best_dist:
+						best_dist = d
+						best_shelf = candidate
+			if best_shelf != null:
+				_last_shelf_ray_hit_dist = best_dist
+			return best_shelf
 		return null
 
 	var ray_end: Vector3 = ray_origin + ray_dir * RAYCAST_MAX_DISTANCE
@@ -9278,11 +9355,14 @@ func _raycast_active_shelf(ray_origin: Vector3, ray_dir: Vector3) -> ShelfBlock:
 
 
 func _pick_book_and_shelf_at(screen_pos: Vector2) -> Dictionary:
-	if _camera == null or _active_shelves.is_empty():
+	if _active_shelves.is_empty():
+		return {"book_hit": {}, "shelf": null}
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
 		return {"book_hit": {}, "shelf": null}
 
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var ray_origin: Vector3 = ray["origin"] as Vector3
+	var ray_dir: Vector3 = ray["dir"] as Vector3
 
 	# 1. Livros caídos no chão podem ficar fora da ShelfHitbox.
 	var best_fallen_shelf: ShelfBlock = null
@@ -9393,54 +9473,63 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if _book_anim_state.is_animating():
 		return
 
+	if _is_modal_open():
+		if _hovered_book_shelf != null or _hovered_shelf != null or _preview_showing_shelf_hover:
+			_clear_hover_highlight(true)
+		return
+
 	if _update_postit_pad_hover(screen_pos):
 		return
 
 	if _pick_lamp_at(screen_pos):
-		if not _hovered_lamp:
+		if not _hovered_lamp or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
 			_hovered_lamp = true
 		if _hud != null:
 			_hud.set_interaction_hint(Localization.t("status.hint_lamp_off" if _lamp_on else "status.hint_lamp_on"))
 		return
 
-	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null and _camera != null:
-		var open_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-		var open_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
-		if bool(open_hit.get("hit", false)):
-			var zone: String = str(open_hit.get("zone", ""))
-			if _hud != null:
-				if zone == "postit_tab":
-					_hud.set_interaction_hint(Localization.t("status.hint_postit_tab"))
-				elif zone == "left_page":
-					_hud.set_interaction_hint(Localization.t("status.hint_prev_page"))
-				elif zone == "right_page":
-					_hud.set_interaction_hint(Localization.t("status.hint_next_page"))
-				else:
-					_hud.set_interaction_hint(Localization.t("status.hint_open_reader_2d"))
-			if not _hovered_desk:
-				_clear_hover_highlight(false)
-				_hovered_desk = true
-				_set_desk_top_highlight(true)
-			return
-
-	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty() and _camera != null:
-		var rec_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
-		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
-		if bool(rec_hit.get("hit", false)):
-			var rec_idx: int = int(rec_hit.get("index", -1))
-			if not _hovered_recent_book or _hovered_recent_book_index != rec_idx:
-				_clear_hover_highlight(false)
-				_hovered_recent_book = true
-				_set_recent_book_craft_hover(rec_idx)
+	if _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK and _desk_book_rig != null:
+		var open_ray: Dictionary = _get_pick_ray(screen_pos)
+		if bool(open_ray.get("valid", false)):
+			var open_origin: Vector3 = open_ray["origin"] as Vector3
+			var open_dir: Vector3 = open_ray["dir"] as Vector3
+			var open_hit: Dictionary = _desk_book_rig.pick_open_book_world(open_origin, open_dir, RAYCAST_MAX_DISTANCE)
+			if bool(open_hit.get("hit", false)):
+				if not _hovered_desk or _hovered_book_shelf != null or _hovered_shelf != null or _preview_showing_shelf_hover:
+					_clear_hover_highlight(false)
+					_hovered_desk = true
+					_set_desk_top_highlight(true)
+				var zone: String = str(open_hit.get("zone", ""))
 				if _hud != null:
-					_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
-			return
+					if zone == "postit_tab":
+						_hud.set_interaction_hint(Localization.t("status.hint_postit_tab"))
+					elif zone == "left_page":
+						_hud.set_interaction_hint(Localization.t("status.hint_prev_page"))
+					elif zone == "right_page":
+						_hud.set_interaction_hint(Localization.t("status.hint_next_page"))
+					else:
+						_hud.set_interaction_hint(Localization.t("status.hint_open_reader_2d"))
+				return
+
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and not _recent_books_craft_entries.is_empty():
+		var rec_ray: Dictionary = _get_pick_ray(screen_pos)
+		if bool(rec_ray.get("valid", false)):
+			var rec_origin: Vector3 = rec_ray["origin"] as Vector3
+			var rec_dir: Vector3 = rec_ray["dir"] as Vector3
+			var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
+			if bool(rec_hit.get("hit", false)):
+				var rec_idx: int = int(rec_hit.get("index", -1))
+				if not _hovered_recent_book or _hovered_recent_book_index != rec_idx or _hovered_book_shelf != null or _preview_showing_shelf_hover:
+					_clear_hover_highlight(false)
+					_hovered_recent_book = true
+					_set_recent_book_craft_hover(rec_idx)
+					if _hud != null:
+						_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
+				return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_apocrypha_drop_at(screen_pos):
-		if not _hovered_apocrypha_drop:
+		if not _hovered_apocrypha_drop or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
 			_hovered_apocrypha_drop = true
 		if _hud != null:
@@ -9450,7 +9539,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if _book_anim_state.state != BookAnimationState.State.CARRYING:
 		var desk_relic_slot: String = _pick_menger_desk_relic_at(screen_pos)
 		if not desk_relic_slot.is_empty():
-			if _hovered_desk_relic_id != desk_relic_slot:
+			if _hovered_desk_relic_id != desk_relic_slot or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 				_clear_hover_highlight(false)
 				_hovered_desk_relic_id = desk_relic_slot
 				if _hud != null:
@@ -9458,7 +9547,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 			return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
-		if not _hovered_mode_switch:
+		if not _hovered_mode_switch or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
 			_hovered_mode_switch = true
 		if _hud != null:
@@ -9466,7 +9555,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		return
 
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_lectern_at(screen_pos):
-		if not _hovered_lectern:
+		if not _hovered_lectern or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
 			_hovered_lectern = true
 		if _hud != null:
@@ -9478,7 +9567,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		or _book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
 	)
 	if desk_interactive and _pick_desk_at(screen_pos):
-		if not _hovered_desk:
+		if not _hovered_desk or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
 			_hovered_desk = true
 			_set_desk_top_highlight(true)
@@ -9489,20 +9578,12 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 				_hud.set_interaction_hint(Localization.t("status.hint_turn_or_reader"))
 		return
 
-	if _book_anim_state.is_open_on_desk():
-		if _hovered_desk:
-			_hovered_desk = false
-			_set_desk_top_highlight(false)
-		if _hud != null:
-			_hud.set_interaction_hint("")
-		return
-
 	var book_and_shelf: Dictionary = _pick_book_and_shelf_at(screen_pos)
 	var book_hit: Dictionary = book_and_shelf["book_hit"] as Dictionary
 	if not book_hit.is_empty():
 		var hit_shelf: ShelfBlock = book_hit["shelf"] as ShelfBlock
 		if hit_shelf != null and is_instance_valid(hit_shelf) and hit_shelf.is_distant_or_elevated():
-			if hit_shelf == _hovered_shelf and _hovered_book_shelf == null:
+			if hit_shelf == _hovered_shelf and _hovered_book_shelf == null and not _preview_showing_shelf_hover:
 				return
 			_clear_hover_highlight(false)
 			_hovered_shelf = hit_shelf
@@ -9513,7 +9594,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		var hit_index: int = int(book_hit["item_index"])
 		var hit_item: ShelfItem = book_hit["item"] as ShelfItem
 
-		if hit_shelf == _hovered_book_shelf and hit_index == _hovered_book_index:
+		if hit_shelf == _hovered_book_shelf and hit_index == _hovered_book_index and _preview_showing_shelf_hover:
 			return
 
 		_clear_hover_highlight(false)
@@ -9523,6 +9604,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		if _hud != null:
 			_hud.set_interaction_hint(Localization.t("status.hint_pick_book"))
 		if _preview_panel != null:
+			_preview_showing_shelf_hover = true
 			_preview_panel.show_preview(hit_item, hit_index, hit_shelf.get_book_count())
 		return
 
@@ -9530,6 +9612,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 	if (
 		shelf_hit == _hovered_shelf
 		and _hovered_book_shelf == null
+		and not _preview_showing_shelf_hover
 		and not _hovered_desk
 		and not _hovered_recent_book
 		and not _hovered_lamp
@@ -9555,6 +9638,9 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 
 
 func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
+	var was_shelf_preview: bool = _preview_showing_shelf_hover
+	_preview_showing_shelf_hover = false
+
 	if _hovered_book_shelf != null and is_instance_valid(_hovered_book_shelf):
 		_hovered_book_shelf.clear_book_highlights()
 	_hovered_book_shelf = null
@@ -9585,7 +9671,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	if _hud != null:
 		_hud.set_interaction_hint("")
 
-	if _preview_panel != null and (force_hide_preview or not _book_anim_state.is_open_on_desk()):
+	if _preview_panel != null and (force_hide_preview or was_shelf_preview or not _book_anim_state.is_open_on_desk()):
 		_preview_panel.hide_preview(false)
 
 
@@ -11339,6 +11425,7 @@ func _build_menger_desk_relics() -> void:
 
 	# 1. Maço de Fichas (1..5 folhas sutis empilhadas)
 	_menger_desk_slip_nodes.clear()
+	_menger_desk_slip_labels.clear()
 	var slip_mat: StandardMaterial3D = StandardMaterial3D.new()
 	slip_mat.albedo_color = Color(0.84, 0.78, 0.65, 1.0)
 	slip_mat.roughness = 0.88
@@ -11358,6 +11445,11 @@ func _build_menger_desk_relics() -> void:
 		)
 		slip_node.rotation = Vector3(0.0, deg_to_rad(-8.0 + float(i) * 4.5), 0.0)
 		slip_node.visible = false
+		var slip_label: Label3D = _create_diegetic_label("DeskSlipLabel_%d" % (i + 1))
+		slip_label.position = Vector3(-0.095 * 0.5, 0.002 + 0.0007, -0.141 * 0.5)
+		slip_label.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+		slip_node.add_child(slip_label)
+		_menger_desk_slip_labels.append(slip_label)
 		_menger_desk_relics_root.add_child(slip_node)
 		_menger_desk_slip_nodes.append(slip_node)
 
@@ -11436,6 +11528,14 @@ func _build_menger_desk_relics() -> void:
 	folded_half.position = Vector3(0.0, 0.006, -0.047)
 	folded_half.rotation.x = deg_to_rad(22.0)
 	_menger_desk_letter_node.add_child(folded_half)
+	_menger_desk_letter_top_label = _create_diegetic_label("DeskLetterTopLabel")
+	_menger_desk_letter_top_label.position = Vector3(-0.130 * 0.5, 0.003 + 0.0007, -0.077 * 0.5)
+	_menger_desk_letter_top_label.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	folded_half.add_child(_menger_desk_letter_top_label)
+	_menger_desk_letter_bottom_label = _create_diegetic_label("DeskLetterBottomLabel")
+	_menger_desk_letter_bottom_label.position = Vector3(-0.130 * 0.5, 0.003 + 0.0007, 0.009)
+	_menger_desk_letter_bottom_label.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	_menger_desk_letter_node.add_child(_menger_desk_letter_bottom_label)
 	_menger_desk_relics_root.add_child(_menger_desk_letter_node)
 
 	# 5. Lupa Âmbar (cabo + aro de latão + lente âmbar)
@@ -11479,6 +11579,119 @@ func _build_menger_desk_relics() -> void:
 	lens_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_menger_desk_loupe_node.add_child(lens_node)
 	_menger_desk_relics_root.add_child(_menger_desk_loupe_node)
+	_refresh_menger_desk_relic_labels(true)
+
+
+static func _get_diegetic_label_font() -> SystemFont:
+	if _diegetic_label_font == null:
+		_diegetic_label_font = SystemFont.new()
+		_diegetic_label_font.font_names = PackedStringArray([
+			"Georgia",
+			"Cambria",
+			"Times New Roman",
+			"DejaVu Serif",
+			"Liberation Serif",
+			"Noto Serif",
+			"Segoe UI",
+			"Serif",
+		])
+	return _diegetic_label_font
+
+
+func _create_diegetic_label(label_name: String) -> Label3D:
+	var lbl: Label3D = Label3D.new()
+	lbl.name = label_name
+	lbl.shaded = true
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lbl.double_sided = false
+	lbl.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+	lbl.modulate = Color(0.15, 0.10, 0.06, 0.88)
+	lbl.outline_size = 0
+	lbl.font = _get_diegetic_label_font()
+	lbl.font_size = 18
+	lbl.line_spacing = 2.5
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	return lbl
+
+
+func _refresh_menger_desk_relic_labels(force: bool = false) -> void:
+	var extracted_slips: Array[String] = _menger_store.get_extracted_slip_ids() if _menger_store != null else []
+	var sig: String = "%s|%s" % [Localization.get_locale(), ",".join(extracted_slips)]
+	if not force and sig == _desk_relic_labels_sig:
+		return
+	_desk_relic_labels_sig = sig
+
+	var halves: Dictionary = MengerSpongeRig._split_pedestal_note_halves()
+	if _menger_desk_letter_top_label != null and is_instance_valid(_menger_desk_letter_top_label):
+		MengerSpongeRig._fit_note_label_3d(
+			_menger_desk_letter_top_label,
+			str(halves.get("top", "")),
+			0.130,
+			0.077,
+			18,
+			2.5,
+			0.00026,
+			0.00009
+		)
+	if _menger_desk_letter_bottom_label != null and is_instance_valid(_menger_desk_letter_bottom_label):
+		MengerSpongeRig._fit_note_label_3d(
+			_menger_desk_letter_bottom_label,
+			str(halves.get("bottom", "")),
+			0.130,
+			0.077,
+			18,
+			2.5,
+			0.00026,
+			0.00009
+		)
+
+	var fallback_slip_ids: Array[String] = [
+		MengerRelicCatalog.ID_SLIP_01,
+		MengerRelicCatalog.ID_SLIP_02,
+		MengerRelicCatalog.ID_SLIP_03,
+		MengerRelicCatalog.ID_SLIP_04,
+		MengerRelicCatalog.ID_SLIP_05,
+	]
+	for i: int in range(_menger_desk_slip_labels.size()):
+		var lbl: Label3D = _menger_desk_slip_labels[i]
+		if lbl == null or not is_instance_valid(lbl):
+			continue
+		var slip_id: String = extracted_slips[i] if i < extracted_slips.size() else fallback_slip_ids[i]
+		var prefix: String = "menger.relic.%s" % slip_id
+		var slip_text: String = "%s\n%s\n\n%s" % [
+			Localization.t("%s.title" % prefix),
+			Localization.t("%s.code" % prefix),
+			Localization.t("%s.page_1" % prefix),
+		]
+		MengerSpongeRig._fit_note_label_3d(
+			lbl,
+			slip_text,
+			0.095,
+			0.141,
+			18,
+			2.5,
+			0.00028,
+			0.00012
+		)
+
+
+func get_menger_desk_letter_labels() -> Array[Label3D]:
+	var result: Array[Label3D] = []
+	if _menger_desk_letter_top_label != null and is_instance_valid(_menger_desk_letter_top_label):
+		result.append(_menger_desk_letter_top_label)
+	if _menger_desk_letter_bottom_label != null and is_instance_valid(_menger_desk_letter_bottom_label):
+		result.append(_menger_desk_letter_bottom_label)
+	return result
+
+
+func get_menger_desk_slip_labels() -> Array[Label3D]:
+	var result: Array[Label3D] = []
+	for lbl: Label3D in _menger_desk_slip_labels:
+		if lbl != null and is_instance_valid(lbl):
+			result.append(lbl)
+	return result
 
 
 func _append_box_surface(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
@@ -11536,16 +11749,20 @@ func _refresh_menger_desk_relics_visuals() -> void:
 		)
 	if _menger_desk_loupe_node != null and is_instance_valid(_menger_desk_loupe_node):
 		_menger_desk_loupe_node.visible = _menger_store != null and _menger_store.has_amber_loupe()
+	_refresh_menger_desk_relic_labels(false)
 	if not _postit_pads.is_empty():
 		_revalidate_postit_pad_positions(false)
 	_sync_desk_small_analytical_shadows()
 
 
 func _pick_menger_desk_relic_at(screen_pos: Vector2) -> String:
-	if _camera == null or _menger_store == null or _in_menger_noclip:
+	if _menger_store == null or _in_menger_noclip:
 		return ""
-	var ray_origin: Vector3 = _camera.project_ray_origin(screen_pos)
-	var ray_dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
+		return ""
+	var ray_origin: Vector3 = ray["origin"] as Vector3
+	var ray_dir: Vector3 = ray["dir"] as Vector3
 	var candidates: Array[Dictionary] = []
 	if not _menger_store.get_extracted_slip_ids().is_empty():
 		candidates.append({

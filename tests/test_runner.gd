@@ -220,6 +220,9 @@ func _initialize() -> void:
 	var lote37d_suite: TestLote37dLooseSheets = TestLote37dLooseSheets.new()
 	_run_suite("TestLote37dLooseSheets", lote37d_suite.get_tests())
 
+	var lote37e_suite: TestLote37eFinalPolish = TestLote37eFinalPolish.new()
+	_run_suite("TestLote37eFinalPolish", lote37e_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed
