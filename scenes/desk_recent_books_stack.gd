@@ -9,6 +9,9 @@ const BASE_BOOK_THICKNESS: float = 0.036
 const MIN_BOOK_THICKNESS: float = 0.022
 const MAX_BOOK_THICKNESS: float = 0.056
 const STACK_GAP_Y: float = 0.0005
+const HOVER_LIFT_Y: float = 0.004
+const HOVER_SLIDE_Z: float = 0.004
+const HOVER_TWEEN_SEC: float = 0.12
 
 # Base ortonormal (det = +1) que deita o livro fechado horizontalmente sobre o tampo:
 # local +X (espessura) -> +Y (cima), local +Y (altura) -> -Z, local +Z (lombada) -> -X.
@@ -24,6 +27,7 @@ var _material_factory: ProceduralMaterialFactory = null
 var _books_holder: Node3D = null
 var _contact_shadow: MeshInstance3D = null
 var _stack_entries: Array[Dictionary] = []
+var _hovered_index: int = -1
 
 
 func _ready() -> void:
@@ -148,6 +152,7 @@ func configure_recent_books(entries: Array[Dictionary]) -> void:
 			"half_extents": book_size * 0.5,
 			"node": book_node,
 			"cover_mat": applied_cover_mat,
+			"tween": null,
 		})
 		y_cursor += thickness + STACK_GAP_Y
 
@@ -155,9 +160,57 @@ func configure_recent_books(entries: Array[Dictionary]) -> void:
 		_contact_shadow.visible = true
 
 
+func set_hovered_book(index: int) -> void:
+	var target_index: int = index if (index >= 0 and index < _stack_entries.size()) else -1
+	if target_index == _hovered_index:
+		return
+	if _hovered_index >= 0 and _hovered_index < _stack_entries.size():
+		_apply_hover_offset(_hovered_index, false)
+	_hovered_index = target_index
+	if _hovered_index >= 0:
+		_apply_hover_offset(_hovered_index, true)
+
+
+func get_hovered_book_index() -> int:
+	return _hovered_index
+
+
+func _apply_hover_offset(index: int, hovered: bool) -> void:
+	if index < 0 or index >= _stack_entries.size():
+		return
+	var entry: Dictionary = _stack_entries[index]
+	var prev_tween_var: Variant = entry.get("tween", null)
+	if prev_tween_var is Tween and (prev_tween_var as Tween).is_valid():
+		(prev_tween_var as Tween).kill()
+	entry["tween"] = null
+	var node_var: Variant = entry.get("node", null)
+	if not (node_var is Node3D) or not is_instance_valid(node_var):
+		return
+	var node_ref: Node3D = node_var as Node3D
+	var base_pos: Vector3 = entry["center"] as Vector3
+	var target_pos: Vector3 = base_pos + (Vector3(0.0, HOVER_LIFT_Y, HOVER_SLIDE_Z) if hovered else Vector3.ZERO)
+	if is_inside_tree():
+		var tw: Tween = create_tween()
+		tw.set_trans(Tween.TRANS_CUBIC)
+		tw.set_ease(Tween.EASE_OUT)
+		tw.tween_property(node_ref, "position", target_pos, HOVER_TWEEN_SEC)
+		tw.tween_callback(func() -> void:
+			if index >= 0 and index < _stack_entries.size():
+				_stack_entries[index]["tween"] = null
+		)
+		entry["tween"] = tw
+	else:
+		node_ref.position = target_pos
+
+
 func clear_stack() -> void:
+	_hovered_index = -1
 	var mats_to_release: Array = []
 	for entry: Dictionary in _stack_entries:
+		var tw_var: Variant = entry.get("tween", null)
+		if tw_var is Tween and (tw_var as Tween).is_valid():
+			(tw_var as Tween).kill()
+		entry["tween"] = null
 		if entry.has("cover_mat"):
 			mats_to_release.append(entry["cover_mat"])
 		var node_var: Variant = entry.get("node", null)

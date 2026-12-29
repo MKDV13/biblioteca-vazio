@@ -4,6 +4,29 @@ extends RefCounted
 const DEFAULT_MOVE_SPEED: float = 4.2
 const DEFAULT_ARENA_RADIUS: float = 18.0
 const DEFAULT_DESK_CLEARANCE_RADIUS: float = 1.35
+const DEFAULT_ACCEL_RATE: float = 14.0
+const DEFAULT_DECEL_RATE: float = 16.0
+const STOP_SPEED_EPSILON: float = 0.01
+
+
+static func smooth_horizontal_velocity(
+	current_velocity: Vector3,
+	target_velocity: Vector3,
+	delta: float,
+	accel_rate: float = DEFAULT_ACCEL_RATE,
+	decel_rate: float = DEFAULT_DECEL_RATE
+) -> Vector3:
+	if is_nan(delta) or is_inf(delta) or delta <= 0.0:
+		return current_velocity
+	var cur_flat: Vector2 = Vector2(current_velocity.x, current_velocity.z)
+	var tgt_flat: Vector2 = Vector2(target_velocity.x, target_velocity.z)
+	var accelerating: bool = tgt_flat.length_squared() > 0.0001
+	var rate: float = maxf(accel_rate if accelerating else decel_rate, 0.01)
+	var alpha: float = 1.0 - exp(-rate * delta)
+	var next_flat: Vector2 = cur_flat.lerp(tgt_flat, alpha)
+	if not accelerating and next_flat.length() <= STOP_SPEED_EPSILON:
+		return Vector3.ZERO
+	return Vector3(next_flat.x, 0.0, next_flat.y)
 
 
 static func compute_horizontal_velocity(

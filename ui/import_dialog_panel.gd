@@ -366,6 +366,9 @@ func _build_ui() -> void:
 	_file_dialog.name = "ImportFileDialog"
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = should_use_native_file_dialog()
+	var docs_dir: String = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).strip_edges()
+	if not docs_dir.is_empty():
+		_file_dialog.current_dir = docs_dir
 	_file_dialog.dir_selected.connect(_on_file_dialog_selected)
 	_file_dialog.file_selected.connect(_on_file_dialog_selected)
 	add_child(_file_dialog)

@@ -8,6 +8,8 @@ signal sync_source_requested(source_id: String)
 signal export_source_requested(source_id: String)
 signal remove_source_requested(source_id: String)
 
+const CONFIRM_TIMEOUT_SEC: float = 3.0
+
 const PRESET_SPINE_COLORS: Array[String] = [
 	"#8C3B2B",
 	"#2E4A62",
@@ -46,13 +48,21 @@ var _export_button: Button = null
 var _remove_button: Button = null
 var _close_button: Button = null
 var _feedback_label: Label = null
+var _remove_confirm_armed_id: String = ""
+var _remove_confirm_deadline_msec: int = 0
 
 
 func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	set_process(false)
 	_build_ui()
+
+
+func _process(_delta: float) -> void:
+	if not _remove_confirm_armed_id.is_empty() and Time.get_ticks_msec() >= _remove_confirm_deadline_msec:
+		_disarm_remove_confirm()
 
 
 static func format_source_type_label(raw_type: String) -> String:
@@ -113,6 +123,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func open_manager(snapshot: CatalogSnapshot) -> void:
+	_disarm_remove_confirm()
 	visible = true
 	refresh_sources(snapshot)
 	show_feedback("", false)
@@ -150,10 +161,12 @@ func refresh_localization() -> void:
 		_export_button.text = Localization.t("library.export_button")
 	if _remove_button != null:
 		_remove_button.text = Localization.t("library.remove_button")
+	_disarm_remove_confirm()
 	_rebuild_source_list()
 
 
 func close_manager() -> void:
+	_disarm_remove_confirm()
 	if not visible:
 		return
 	visible = false
@@ -182,6 +195,7 @@ func select_source_by_id(source_id: String) -> bool:
 	var clean_id: String = source_id.strip_edges()
 	for idx: int in range(_filtered_sources.size()):
 		if _filtered_sources[idx].id == clean_id:
+			_disarm_remove_confirm()
 			_selected_source_id = clean_id
 			if _source_list != null:
 				_source_list.select(idx)
@@ -233,6 +247,30 @@ func request_export_selected() -> bool:
 	return true
 
 
+func _disarm_remove_confirm() -> void:
+	_remove_confirm_armed_id = ""
+	_remove_confirm_deadline_msec = 0
+	if _remove_button != null:
+		_remove_button.text = Localization.t("library.remove_button")
+	set_process(false)
+
+
+func _on_remove_button_pressed() -> void:
+	if _selected_source_id.is_empty():
+		request_remove_selected()
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if _remove_confirm_armed_id == _selected_source_id and now_ms < _remove_confirm_deadline_msec:
+		_disarm_remove_confirm()
+		request_remove_selected()
+		return
+	_remove_confirm_armed_id = _selected_source_id
+	_remove_confirm_deadline_msec = now_ms + int(CONFIRM_TIMEOUT_SEC * 1000.0)
+	if _remove_button != null:
+		_remove_button.text = Localization.t("ui.confirm_again")
+	set_process(true)
+
+
 func request_remove_selected() -> bool:
 	if _selected_source_id.is_empty():
 		show_feedback(Localization.t("library.err_select_remove"), true)
@@ -242,6 +280,7 @@ func request_remove_selected() -> bool:
 
 
 func _rebuild_source_list() -> void:
+	_disarm_remove_confirm()
 	_filtered_sources.clear()
 	if _source_list != null:
 		_source_list.clear()
@@ -392,6 +431,7 @@ func _count_postits_by_source(snapshot: CatalogSnapshot) -> Dictionary:
 func _on_source_list_selected(index: int) -> void:
 	if index < 0 or index >= _filtered_sources.size():
 		return
+	_disarm_remove_confirm()
 	var src: SourceRecord = _filtered_sources[index]
 	_selected_source_id = src.id
 	_populate_inspector(src)
@@ -663,7 +703,7 @@ func _build_ui() -> void:
 	_remove_button.text = Localization.t("library.remove_button")
 	_remove_button.focus_mode = Control.FOCUS_NONE
 	_remove_button.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58, 1.0))
-	_remove_button.pressed.connect(func() -> void: request_remove_selected())
+	_remove_button.pressed.connect(_on_remove_button_pressed)
 	insp_col.add_child(_remove_button)
 
 	_feedback_label = Label.new()

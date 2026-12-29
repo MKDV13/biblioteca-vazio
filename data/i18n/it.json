@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "VOLUME Ø-SA-06 · CODICE DEL SOTTO-ARCHIVIO",
   "menger.relic.menger_codex_sub_archive.page_1": "Il Sotto-Archivio usa coordinate relative a 0·0. La distanza è la somma dei due assi.",
   "menger.relic.menger_codex_sub_archive.page_2": "La raccolta resta provvisoria fino all’estrazione presso il faro. La riarchiviazione scarta il carico dell’incursione.",
-  "menger.relic.menger_codex_sub_archive.page_3": "Allo Stadio 3, il Lettore Catalogato riconosce questo codice senza modificare il catalogo di 16 apocrifi."
+  "menger.relic.menger_codex_sub_archive.page_3": "Allo Stadio 3, il Lettore Catalogato riconosce questo codice senza modificare il catalogo di 16 apocrifi.",
+  "ui.confirm_again": "Confermare?",
+  "menger.hint_abort_confirm": "Premi di nuovo R per uscire con le reliquie"
 }

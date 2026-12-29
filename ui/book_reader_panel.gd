@@ -47,6 +47,7 @@ const DRAG_THRESHOLD_PX: float = 5.0
 const CLICK_THRESHOLD_PX: float = 5.0
 const NOTE_PREVIEW_MAX_CHARS: int = 16
 const SELECTION_COLOR: Color = Color(0.84, 0.56, 0.20, 1.0)
+const CONFIRM_TIMEOUT_SEC: float = 3.0
 const COLOR_LABELS: Dictionary = {
 	"yellow": "Amarelo",
 	"pink": "Rosa",
@@ -229,6 +230,8 @@ var _tags_lbl: Label = null
 var _tags_input: LineEdit = null
 var _note_input: TextEdit = null
 var _feedback_label: Label = null
+var _tear_confirm_armed_id: String = ""
+var _tear_confirm_deadline_msec: int = 0
 
 # Controle de carga assíncrona via WorkerThreadPool (apenas CPU/IO fora da main thread)
 var _media_load_mutex: Mutex = Mutex.new()
@@ -248,8 +251,13 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not _pending_media_tasks.is_empty():
 		poll_async_media_load()
-	if _pending_media_tasks.is_empty():
-		set_process(false)
+	if not _tear_confirm_armed_id.is_empty() and Time.get_ticks_msec() >= _tear_confirm_deadline_msec:
+		_disarm_tear_confirm()
+	_sync_reader_process_state()
+
+
+func _sync_reader_process_state() -> void:
+	set_process(not _pending_media_tasks.is_empty() or not _tear_confirm_armed_id.is_empty())
 
 
 func _exit_tree() -> void:
@@ -467,6 +475,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_mark_input_handled()
 		return
 
+	if key_event.ctrl_pressed and key_event.keycode == KEY_S:
+		if _card_panel != null and _card_panel.visible and not _selected_postit_id.is_empty():
+			_on_card_save_pressed()
+			_mark_input_handled()
+		return
+
 	if _is_text_input_focused():
 		return
 
@@ -602,6 +616,8 @@ func show_feedback(message: String, is_error: bool = false) -> void:
 func close_reader() -> void:
 	if _export_dialog != null and _export_dialog.visible:
 		_export_dialog.hide()
+	_flush_dirty_postit_card()
+	_disarm_tear_confirm()
 	_bump_media_load_generation()
 	poll_async_media_load()
 	if not visible and _current_texture == null and _media_loader.get_cache_size() == 0:
@@ -801,6 +817,9 @@ func _select_item(index: int) -> void:
 		_show_empty_shelf_state()
 		return
 
+	if index != _current_item_index:
+		_flush_dirty_postit_card()
+	_disarm_tear_confirm()
 	var previous_index: int = _current_item_index
 	_current_item_index = index
 	_panning = false
@@ -1606,6 +1625,7 @@ func refresh_localization() -> void:
 		_card_save_button.text = Localization.t("reader.save_button")
 	if _card_tear_button != null:
 		_card_tear_button.text = Localization.t("reader.tear_button")
+	_disarm_tear_confirm()
 	if _scope_page_button != null:
 		_scope_page_button.text = Localization.t("reader.scope_page")
 	if _scope_book_button != null:
@@ -1974,6 +1994,9 @@ func _on_note_gui_input(event: InputEvent, note: Panel) -> void:
 
 func _select_postit(postit_id: String) -> void:
 	var changed: bool = postit_id != _selected_postit_id
+	if changed:
+		_flush_dirty_postit_card()
+		_disarm_tear_confirm()
 	_selected_postit_id = postit_id
 	_restyle_all_notes()
 	_sync_list_selection()
@@ -2035,6 +2058,7 @@ func _refresh_postit_card(force_reload: bool) -> void:
 		return
 	if not force_reload and _card_loaded_id == anchor.id:
 		return
+	_disarm_tear_confirm()
 	_card_loaded_id = anchor.id
 	_card_color = PostitQuery.extract_color(anchor)
 	_note_input.text = anchor.note
@@ -2189,10 +2213,60 @@ func _on_card_swatch_input(event: InputEvent, color_key: String) -> void:
 			_style_card_swatches()
 
 
+func _normalize_tags_for_compare(raw_tags: Array) -> Array[String]:
+	var result: Array[String] = []
+	for tag_var: Variant in raw_tags:
+		var clean: String = CatalogRepository.normalize_tag(str(tag_var))
+		if not clean.is_empty() and not result.has(clean):
+			result.append(clean)
+	result.sort()
+	return result
+
+
+func _has_dirty_postit_card() -> bool:
+	if _card_panel == null or not _card_panel.visible or _card_loaded_id.is_empty():
+		return false
+	if _note_input == null or _tags_input == null:
+		return false
+	var anchor: AnchorRecord = _find_page_postit(_card_loaded_id)
+	if anchor == null and _snapshot != null:
+		anchor = _snapshot.get_anchor(_card_loaded_id)
+	if anchor == null:
+		return false
+	if _note_input.text != anchor.note:
+		return true
+	if _card_color != PostitQuery.extract_color(anchor):
+		return true
+	var cur_tags: Array[String] = _normalize_tags_for_compare(_parse_tags_input(_tags_input.text))
+	var saved_tags: Array[String] = _normalize_tags_for_compare(anchor.tags)
+	return cur_tags != saved_tags
+
+
+func _flush_dirty_postit_card() -> bool:
+	if not _has_dirty_postit_card():
+		return false
+	postit_edit_requested.emit(
+		_card_loaded_id,
+		_note_input.text,
+		_parse_tags_input(_tags_input.text),
+		_card_color
+	)
+	return true
+
+
+func _disarm_tear_confirm() -> void:
+	_tear_confirm_armed_id = ""
+	_tear_confirm_deadline_msec = 0
+	if _card_tear_button != null:
+		_card_tear_button.text = Localization.t("reader.tear_button")
+	_sync_reader_process_state()
+
+
 func _on_card_save_pressed() -> void:
 	if _selected_postit_id.is_empty():
 		show_feedback(Localization.t("reader.err_select_save"), true)
 		return
+	_disarm_tear_confirm()
 	postit_edit_requested.emit(
 		_selected_postit_id,
 		_note_input.text,
@@ -2205,7 +2279,16 @@ func _on_card_delete_pressed() -> void:
 	if _selected_postit_id.is_empty():
 		show_feedback(Localization.t("reader.err_select_delete"), true)
 		return
-	postit_delete_requested.emit(_selected_postit_id)
+	var now_ms: int = Time.get_ticks_msec()
+	if _tear_confirm_armed_id == _selected_postit_id and now_ms < _tear_confirm_deadline_msec:
+		_disarm_tear_confirm()
+		postit_delete_requested.emit(_selected_postit_id)
+		return
+	_tear_confirm_armed_id = _selected_postit_id
+	_tear_confirm_deadline_msec = now_ms + int(CONFIRM_TIMEOUT_SEC * 1000.0)
+	if _card_tear_button != null:
+		_card_tear_button.text = Localization.t("ui.confirm_again")
+	_sync_reader_process_state()
 
 
 func _on_theme_selector_selected(index: int) -> void:
@@ -2566,6 +2649,9 @@ func _build_ui() -> void:
 	_export_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_export_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	_export_dialog.use_native_dialog = DisplayServer.get_name() != "headless"
+	var docs_dir: String = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).strip_edges()
+	if not docs_dir.is_empty():
+		_export_dialog.current_dir = docs_dir
 	_export_dialog.filters = PackedStringArray(["*.md ; %s" % Localization.t("reader.export_filter_md")])
 	_export_dialog.title = Localization.t("reader.export_dialog_title")
 	_export_dialog.file_selected.connect(_on_export_file_selected)
@@ -2766,6 +2852,12 @@ func _on_text_field_gui_input(event: InputEvent, field: Control) -> void:
 	if not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.ctrl_pressed and key_event.keycode == KEY_S:
+		_on_card_save_pressed()
+		if field != null:
+			field.accept_event()
+		_mark_input_handled()
+		return
 	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
 		if field != null:
 			field.release_focus()

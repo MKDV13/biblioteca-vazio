@@ -221,11 +221,13 @@ func _build_ui() -> void:
 	veil.name = "PauseVeil"
 	veil.color = COLOR_VEIL
 	veil.mouse_filter = Control.MOUSE_FILTER_STOP
+	veil.gui_input.connect(_on_veil_gui_input)
 	add_child(veil)
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var panel: PanelContainer = PanelContainer.new()
 	panel.name = "PauseMenuCard"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = COLOR_PANEL_BG
 	panel_style.border_color = COLOR_PANEL_BORDER
@@ -743,6 +745,13 @@ func set_menger_mode(active: bool) -> void:
 		var current_btn: Button = _action_buttons[_selected_index]
 		if current_btn == null or not current_btn.visible or current_btn.disabled:
 			_apply_button_selection(0, false)
+
+
+func _on_veil_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			_on_resume_pressed()
 
 
 func _on_resume_pressed() -> void:

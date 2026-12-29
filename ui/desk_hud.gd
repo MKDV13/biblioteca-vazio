@@ -36,6 +36,7 @@ const COLOR_CROSSHAIR_DOT: Color = Color(0.95, 0.90, 0.81, 0.58)
 const COLOR_CROSSHAIR_RING: Color = Color(0.90, 0.72, 0.40, 0.65)
 const COLOR_WHISPER: Color = Color(0.90, 0.84, 0.74, 0.78)
 const COLOR_RETICLE_GLITCH: Color = Color(0.92, 0.34, 0.24, 0.88)
+const COLOR_RETICLE_ACOUSTIC: Color = Color(0.54, 0.78, 0.94, 0.88)
 const TOAST_HOLD_SEC: float = 3.2
 const TOAST_FADE_SEC: float = 0.45
 const RETICLE_HOVER_RING_SCALE: float = 1.18
@@ -61,6 +62,9 @@ var _whisper_duration: float = 1.4
 var _reticle_glitch_active: bool = false
 var _reticle_glitch_elapsed: float = 0.0
 var _reticle_glitch_duration: float = 0.55
+var _reticle_acoustic_active: bool = false
+var _reticle_acoustic_elapsed: float = 0.0
+var _reticle_acoustic_duration: float = 0.45
 var _page_flicker_active: bool = false
 var _page_flicker_elapsed: float = 0.0
 var _page_flicker_duration: float = 0.65
@@ -78,6 +82,7 @@ var _toast_tween: Tween = null
 
 var _error_banner: PanelContainer = null
 var _error_label: Label = null
+var _error_dismiss_button: Button = null
 
 var _carry_banner: PanelContainer = null
 var _carry_label: Label = null
@@ -104,6 +109,7 @@ var _key_guide_label: Label = null
 var _tag_values: Array[String] = []
 var _controls_enabled: bool = true
 var _mouse_captured: bool = false
+var _menger_mode: bool = false
 var _events_enabled: bool = true
 var _audio_muted: bool = false
 var _shelves_raised: bool = false
@@ -150,7 +156,13 @@ func _is_reticle_animating() -> bool:
 
 
 func _sync_psych_process_state() -> void:
-	set_process(_whisper_active or _reticle_glitch_active or _page_flicker_active or _is_reticle_animating())
+	set_process(
+		_whisper_active
+		or _reticle_glitch_active
+		or _reticle_acoustic_active
+		or _page_flicker_active
+		or _is_reticle_animating()
+	)
 
 
 func _ensure_ui_built() -> void:
@@ -654,11 +666,31 @@ func _kill_toast_tween() -> void:
 	_toast_tween = null
 
 
+func set_menger_mode(active: bool) -> void:
+	_ensure_ui_built()
+	if _menger_mode == active:
+		return
+	_menger_mode = active
+	_refresh_key_guide()
+
+
+func get_error_dismiss_button() -> Button:
+	_ensure_ui_built()
+	return _error_dismiss_button
+
+
 func _refresh_key_guide() -> void:
 	if _key_guide_label == null:
 		return
 	var tab_label: String = Localization.t("hud.key_guide_cursor" if _mouse_captured else "hud.key_guide_walk")
-	_key_guide_label.text = Localization.t("hud.key_guide", {"tab_mode": tab_label})
+	var full_guide: String = Localization.t("hud.key_guide", {"tab_mode": tab_label})
+	if _menger_mode:
+		var filtered_parts: PackedStringArray = PackedStringArray()
+		for part: String in full_guide.split(" · ", false):
+			if not part.contains("Ctrl+K"):
+				filtered_parts.append(part)
+		full_guide = " · ".join(filtered_parts)
+	_key_guide_label.text = full_guide
 
 
 func _refresh_hint_layout() -> void:
@@ -1073,19 +1105,37 @@ func _build_ui() -> void:
 	error_style.set_border_width_all(1)
 	error_style.set_corner_radius_all(6)
 	error_style.content_margin_left = 14
-	error_style.content_margin_right = 14
+	error_style.content_margin_right = 8
 	error_style.content_margin_top = 6
 	error_style.content_margin_bottom = 6
 	_error_banner.add_theme_stylebox_override("panel", error_style)
 	top_stack.add_child(_error_banner)
 
+	var error_row: HBoxContainer = HBoxContainer.new()
+	error_row.add_theme_constant_override("separation", 8)
+	_error_banner.add_child(error_row)
+
 	_error_label = Label.new()
+	_error_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_error_label.custom_minimum_size = Vector2(360.0, 0.0)
 	_error_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_error_label.add_theme_font_size_override("font_size", 12)
 	_error_label.add_theme_color_override("font_color", COLOR_ERROR)
-	_error_banner.add_child(_error_label)
+	error_row.add_child(_error_label)
+
+	_error_dismiss_button = Button.new()
+	_error_dismiss_button.name = "ErrorDismissButton"
+	_error_dismiss_button.text = "×"
+	_error_dismiss_button.focus_mode = Control.FOCUS_NONE
+	_error_dismiss_button.custom_minimum_size = Vector2(24.0, 24.0)
+	_error_dismiss_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_pill_button(_error_dismiss_button)
+	_error_dismiss_button.add_theme_font_size_override("font_size", 14)
+	_error_dismiss_button.add_theme_color_override("font_color", COLOR_ERROR)
+	_error_dismiss_button.add_theme_color_override("font_hover_color", COLOR_TITLE)
+	_error_dismiss_button.pressed.connect(clear_error)
+	error_row.add_child(_error_dismiss_button)
 
 	_toast_banner = PanelContainer.new()
 	_toast_banner.name = "StatusToastBanner"
@@ -1262,6 +1312,25 @@ func trigger_reticle_glitch(duration_sec: float = 0.55) -> void:
 	_sync_psych_process_state()
 
 
+func trigger_reticle_acoustic_pulse(duration_sec: float = 0.48) -> void:
+	_ensure_ui_built()
+	if not _gameplay_hud_visible:
+		return
+	var safe_dur: float = 0.48 if (is_nan(duration_sec) or is_inf(duration_sec)) else clampf(duration_sec, 0.10, 4.0)
+	_reticle_acoustic_active = true
+	_reticle_acoustic_elapsed = 0.0
+	_reticle_acoustic_duration = safe_dur
+	if _crosshair_ring != null:
+		_crosshair_ring.visible = true
+	if _crosshair_ring_style != null and not _reticle_glitch_active:
+		_crosshair_ring_style.border_color = COLOR_RETICLE_ACOUSTIC
+	_sync_psych_process_state()
+
+
+func is_reticle_acoustic_pulse_active() -> bool:
+	return _gameplay_hud_visible and _reticle_acoustic_active
+
+
 func trigger_page_label_flicker(duration_sec: float = 0.65) -> void:
 	_ensure_ui_built()
 	if not _gameplay_hud_visible or not _has_desk_book or _desk_position_label == null or not _desk_position_label.visible:
@@ -1316,6 +1385,34 @@ func step_psychological_glitches(delta: float) -> void:
 			if _crosshair_ring_style != null:
 				_crosshair_ring_style.border_color = COLOR_RETICLE_GLITCH if glitch_phase else COLOR_CROSSHAIR_RING
 
+	if _reticle_acoustic_active:
+		_reticle_acoustic_elapsed += safe_delta
+		if _reticle_acoustic_elapsed >= _reticle_acoustic_duration:
+			_reticle_acoustic_active = false
+			_reticle_acoustic_elapsed = 0.0
+			if not _reticle_glitch_active:
+				_restore_reticle_visuals()
+			if _crosshair_ring != null:
+				_crosshair_ring.visible = _reticle_hover_active
+		elif not _reticle_glitch_active:
+			var ax: float = sin(_reticle_acoustic_elapsed * 64.0) * 1.2
+			var ay: float = cos(_reticle_acoustic_elapsed * 52.0) * 1.0
+			if _crosshair_container != null:
+				_crosshair_container.offset_left = -8.0 + ax
+				_crosshair_container.offset_right = 8.0 + ax
+				_crosshair_container.offset_top = -8.0 + ay
+				_crosshair_container.offset_bottom = 8.0 + ay
+			if _crosshair_ring != null:
+				_crosshair_ring.visible = true
+			if _crosshair_ring_style != null:
+				var pulse_alpha: float = 0.45 + 0.45 * (1.0 - clampf(_reticle_acoustic_elapsed / maxf(_reticle_acoustic_duration, 0.01), 0.0, 1.0))
+				_crosshair_ring_style.border_color = Color(
+					COLOR_RETICLE_ACOUSTIC.r,
+					COLOR_RETICLE_ACOUSTIC.g,
+					COLOR_RETICLE_ACOUSTIC.b,
+					pulse_alpha
+				)
+
 	if _page_flicker_active:
 		_page_flicker_elapsed += safe_delta
 		if _page_flicker_elapsed >= _page_flicker_duration:
@@ -1340,6 +1437,10 @@ func clear_psychological_glitches() -> void:
 		_subliminal_whisper_label.text = ""
 	_reticle_glitch_active = false
 	_reticle_glitch_elapsed = 0.0
+	_reticle_acoustic_active = false
+	_reticle_acoustic_elapsed = 0.0
+	if _crosshair_ring != null:
+		_crosshair_ring.visible = _reticle_hover_active
 	_reticle_hover_blend = 0.0
 	_reticle_click_pulse = 0.0
 	_apply_reticle_tactile_scale()

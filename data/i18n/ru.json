@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "ТОМ Ø-SA-06 · КОДЕКС ПОДАРХИВА",
   "menger.relic.menger_codex_sub_archive.page_1": "Подархив использует координаты относительно 0·0. Расстояние равно сумме осей.",
   "menger.relic.menger_codex_sub_archive.page_2": "Сбор временный до извлечения у маяка. Повторное архивирование удаляет груз этой вылазки.",
-  "menger.relic.menger_codex_sub_archive.page_3": "На этапе 3 Каталогизированный читатель распознаёт кодекс без изменения каталога из 16 апокрифов."
+  "menger.relic.menger_codex_sub_archive.page_3": "На этапе 3 Каталогизированный читатель распознаёт кодекс без изменения каталога из 16 апокрифов.",
+  "ui.confirm_again": "Подтвердить?",
+  "menger.hint_abort_confirm": "Нажмите R ещё раз, чтобы уйти с реликвиями"
 }

@@ -4,6 +4,9 @@ extends Control
 signal closed()
 signal settings_changed(settings: UserSettings)
 
+const CONFIRM_TIMEOUT_SEC: float = 3.0
+const DEFAULT_MOUSE_SENSITIVITY: float = 0.0025
+
 const MOOD_OPTIONS: Array[Dictionary] = [
 	{"id": "amber_vigil", "label_key": "settings.mood_amber_vigil"},
 	{"id": "cold_rain", "label_key": "settings.mood_cold_rain"},
@@ -88,14 +91,27 @@ var _update_status_params: Dictionary = {}
 var _latest_release_url: String = ""
 var _scroll_container: ScrollContainer = null
 var _main_panel: PanelContainer = null
+var _restore_confirm_armed: bool = false
+var _restore_confirm_deadline_msec: int = 0
+
+
+static func format_mouse_sensitivity_percent(value: float) -> String:
+	var safe_val: float = DEFAULT_MOUSE_SENSITIVITY if (is_nan(value) or is_inf(value)) else value
+	return "%d%%" % maxi(int(round((safe_val / DEFAULT_MOUSE_SENSITIVITY) * 100.0)), 1)
 
 
 func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	set_process(false)
 	_build_ui()
 	_sync_controls_from_settings()
+
+
+func _process(_delta: float) -> void:
+	if _restore_confirm_armed and Time.get_ticks_msec() >= _restore_confirm_deadline_msec:
+		_disarm_restore_confirm()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -110,6 +126,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func open_settings(settings: UserSettings) -> void:
+	_disarm_restore_confirm()
 	_working_settings = UserSettings.new()
 	if settings != null:
 		_working_settings.apply_from_dictionary(settings.to_dictionary())
@@ -147,6 +164,7 @@ func _reset_scroll_to_top() -> void:
 
 
 func close_settings() -> void:
+	_disarm_restore_confirm()
 	if not visible:
 		return
 	visible = false
@@ -158,7 +176,29 @@ func get_current_settings() -> UserSettings:
 	return _working_settings
 
 
+func _disarm_restore_confirm() -> void:
+	_restore_confirm_armed = false
+	_restore_confirm_deadline_msec = 0
+	if _restore_button != null:
+		_restore_button.text = Localization.t("settings.restore_defaults")
+	set_process(false)
+
+
+func _on_restore_button_pressed() -> void:
+	var now_ms: int = Time.get_ticks_msec()
+	if _restore_confirm_armed and now_ms < _restore_confirm_deadline_msec:
+		_disarm_restore_confirm()
+		restore_defaults()
+		return
+	_restore_confirm_armed = true
+	_restore_confirm_deadline_msec = now_ms + int(CONFIRM_TIMEOUT_SEC * 1000.0)
+	if _restore_button != null:
+		_restore_button.text = Localization.t("ui.confirm_again")
+	set_process(true)
+
+
 func restore_defaults() -> void:
+	_disarm_restore_confirm()
 	_working_settings.reset_defaults()
 	_sync_controls_from_settings()
 	settings_changed.emit(_working_settings)
@@ -180,6 +220,7 @@ func refresh_localization() -> void:
 		_title_label.text = Localization.t("settings.title")
 	if _restore_button != null:
 		_restore_button.text = Localization.t("settings.restore_defaults")
+	_disarm_restore_confirm()
 	if _close_button != null:
 		_close_button.text = Localization.t("settings.close")
 	if _phobias_header_label != null:
@@ -387,7 +428,7 @@ func _sync_controls_from_settings() -> void:
 	if _mouse_sens_slider != null:
 		_mouse_sens_slider.value = _working_settings.mouse_sensitivity
 	if _mouse_sens_value_label != null:
-		_mouse_sens_value_label.text = "%.4f" % _working_settings.mouse_sensitivity
+		_mouse_sens_value_label.text = format_mouse_sensitivity_percent(_working_settings.mouse_sensitivity)
 
 	if _invert_y_checkbox != null:
 		_invert_y_checkbox.button_pressed = _working_settings.invert_y
@@ -504,7 +545,7 @@ func _on_master_volume_changed(value: float) -> void:
 
 func _on_mouse_sens_changed(value: float) -> void:
 	if _mouse_sens_value_label != null:
-		_mouse_sens_value_label.text = "%.4f" % value
+		_mouse_sens_value_label.text = format_mouse_sensitivity_percent(value)
 	if _syncing_ui:
 		return
 	_working_settings.mouse_sensitivity = value
@@ -685,20 +726,30 @@ func _create_slider_row(
 	return [slider, value_lbl]
 
 
+func _on_backdrop_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			close_settings()
+
+
 func _build_ui() -> void:
 	var backdrop: ColorRect = ColorRect.new()
 	backdrop.name = "Backdrop"
 	backdrop.color = Color(0.030, 0.024, 0.018, 0.82)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.gui_input.connect(_on_backdrop_gui_input)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var center: CenterContainer = CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "SettingsMainPanel"
+	main_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	main_panel.custom_minimum_size = Vector2(700.0, 540.0)
 	_main_panel = main_panel
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
@@ -734,7 +785,7 @@ func _build_ui() -> void:
 	_restore_button.name = "RestoreDefaultsButton"
 	_restore_button.text = Localization.t("settings.restore_defaults")
 	_restore_button.focus_mode = Control.FOCUS_NONE
-	_restore_button.pressed.connect(restore_defaults)
+	_restore_button.pressed.connect(_on_restore_button_pressed)
 	top_bar.add_child(_restore_button)
 
 	_close_button = Button.new()

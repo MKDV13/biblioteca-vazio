@@ -7,6 +7,7 @@ var _title_label: Label = null
 var _footer_label: Label = null
 var _close_button: Button = null
 var _columns_scroll: ScrollContainer = null
+var _main_panel: PanelContainer = null
 var _localized_labels: Array[Dictionary] = []
 
 
@@ -15,6 +16,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
+	resized.connect(_sync_responsive_size)
+	_sync_responsive_size()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -30,8 +33,31 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func open_help() -> void:
 	visible = true
+	_sync_responsive_size()
 	if _columns_scroll != null:
 		_columns_scroll.scroll_vertical = 0
+
+
+func _sync_responsive_size() -> void:
+	if _main_panel == null:
+		return
+	var target_w: float = 880.0
+	var target_h: float = 500.0
+	if is_inside_tree():
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			var vp_size: Vector2 = vp.get_visible_rect().size
+			if vp_size.x > 0.0 and vp_size.y > 0.0:
+				target_w = clampf(vp_size.x - 48.0, 480.0, 880.0)
+				target_h = clampf(vp_size.y - 48.0, 320.0, minf(560.0, vp_size.y * 0.86))
+	_main_panel.custom_minimum_size = Vector2(target_w, target_h)
+
+
+func _on_backdrop_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			close_help()
 
 
 func close_help() -> void:
@@ -121,16 +147,20 @@ func _build_ui() -> void:
 	backdrop.name = "Backdrop"
 	backdrop.color = Color(0.028, 0.022, 0.018, 0.80)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.gui_input.connect(_on_backdrop_gui_input)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var center: CenterContainer = CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "HelpMainPanel"
+	main_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	main_panel.custom_minimum_size = Vector2(880.0, 500.0)
+	_main_panel = main_panel
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.120, 0.100, 0.084, 0.98)
 	panel_style.border_color = Color(0.46, 0.37, 0.27, 1.0)
@@ -175,7 +205,7 @@ func _build_ui() -> void:
 
 	var columns: HBoxContainer = HBoxContainer.new()
 	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	columns.add_theme_constant_override("separation", 12)
 	_columns_scroll.add_child(columns)
 

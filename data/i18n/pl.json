@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "WOLUMIN Ø-SA-06 · KODEKS PODARCHIWUM",
   "menger.relic.menger_codex_sub_archive.page_1": "Podarchiwum używa współrzędnych względem 0·0. Odległość to suma obu osi.",
   "menger.relic.menger_codex_sub_archive.page_2": "Zbiór jest tymczasowy do wydobycia przy latarni. Ponowne archiwizowanie odrzuca ładunek wyprawy.",
-  "menger.relic.menger_codex_sub_archive.page_3": "Na etapie 3 Sklasyfikowany Czytelnik rozpoznaje kodeks bez zmiany katalogu 16 apokryfów."
+  "menger.relic.menger_codex_sub_archive.page_3": "Na etapie 3 Sklasyfikowany Czytelnik rozpoznaje kodeks bez zmiany katalogu 16 apokryfów.",
+  "ui.confirm_again": "Potwierdzić?",
+  "menger.hint_abort_confirm": "Naciśnij R ponownie, aby wyjść z reliktami"
 }

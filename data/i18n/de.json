@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "BAND Ø-SA-06 · KODEX DES UNTERARCHIVS",
   "menger.relic.menger_codex_sub_archive.page_1": "Das Unterarchiv verwendet Koordinaten relativ zu 0·0. Die Entfernung ist die Summe beider Achsen.",
   "menger.relic.menger_codex_sub_archive.page_2": "Die Aufnahme bleibt bis zur Extraktion am Leuchtfeuer vorläufig. Neuarchivierung verwirft die Expeditionsladung.",
-  "menger.relic.menger_codex_sub_archive.page_3": "In Stufe 3 erkennt der Katalogisierte Leser diesen Kodex, ohne den Katalog mit 16 Apokryphen zu ändern."
+  "menger.relic.menger_codex_sub_archive.page_3": "In Stufe 3 erkennt der Katalogisierte Leser diesen Kodex, ohne den Katalog mit 16 Apokryphen zu ändern.",
+  "ui.confirm_again": "Bestätigen?",
+  "menger.hint_abort_confirm": "R erneut drücken, um mit Relikten zu gehen"
 }

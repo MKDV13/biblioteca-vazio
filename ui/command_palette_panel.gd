@@ -343,6 +343,13 @@ func _on_result_activated(index: int) -> void:
 	activate_selected()
 
 
+func _on_backdrop_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			close_palette()
+
+
 func _on_result_clicked(index: int, _at_position: Vector2, mouse_button_index: int) -> void:
 	if mouse_button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -355,15 +362,18 @@ func _build_ui() -> void:
 	backdrop.name = "Backdrop"
 	backdrop.color = Color(0.028, 0.022, 0.018, 0.80)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.gui_input.connect(_on_backdrop_gui_input)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var center: CenterContainer = CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
 	var main_panel: PanelContainer = PanelContainer.new()
 	main_panel.name = "CommandPaletteMainPanel"
+	main_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	main_panel.custom_minimum_size = Vector2(740.0, 460.0)
 	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.120, 0.100, 0.084, 0.98)

@@ -214,6 +214,12 @@ func _initialize() -> void:
 	var lote37b_suite: TestLote37bPerformanceOpt = TestLote37bPerformanceOpt.new()
 	_run_suite("TestLote37bPerformanceOpt", lote37b_suite.get_tests())
 
+	var lote37c_suite: TestLote37cTactileUx = TestLote37cTactileUx.new()
+	_run_suite("TestLote37cTactileUx", lote37c_suite.get_tests())
+
+	var lote37d_suite: TestLote37dLooseSheets = TestLote37dLooseSheets.new()
+	_run_suite("TestLote37dLooseSheets", lote37d_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

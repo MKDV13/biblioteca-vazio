@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "VOLUME Ø-SA-06 · SUB-ARCHIVE CODEX",
   "menger.relic.menger_codex_sub_archive.page_1": "The Sub-Archive uses coordinates relative to 0·0. Distance is the sum of both axes.",
   "menger.relic.menger_codex_sub_archive.page_2": "Collection remains provisional until extraction at the beacon. Re-archiving discards this expedition's load.",
-  "menger.relic.menger_codex_sub_archive.page_3": "At Stage 3, the Catalogued Reader recognizes this codex without changing the 16-book apocrypha catalog."
+  "menger.relic.menger_codex_sub_archive.page_3": "At Stage 3, the Catalogued Reader recognizes this codex without changing the 16-book apocrypha catalog.",
+  "ui.confirm_again": "Confirm?",
+  "menger.hint_abort_confirm": "Press R again to leave with relics"
 }

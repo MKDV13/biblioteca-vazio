@@ -31,6 +31,8 @@ const BOOK_HOVER_TWEEN_SEC: float = 0.12
 const BOOK_HOVER_HIGHLIGHT_INTENSITY: float = 0.22
 const BOOK_SEARCH_HIGHLIGHT_INTENSITY: float = 1.0
 const BOOK_SEARCH_PULL_Z: float = 0.035
+const BOOK_RETURN_SETTLE_Z: float = 0.045
+const BOOK_RETURN_SETTLE_SEC: float = 0.14
 
 const BOOK_SPINE_PALETTE: Array[Color] = [
 	Color(0.46, 0.16, 0.18, 1.0), # bordô / vinho
@@ -821,6 +823,7 @@ func apply_search_highlight(matching_source_ids: Dictionary) -> void:
 		entry["search_offset"] = BOOK_SEARCH_PULL_Z if matched else 0.0
 
 		if not bool(entry.get("carried", false)) and not bool(entry.get("fallen", false)) and not bool(entry.get("falling", false)):
+			_kill_book_tween(entry)
 			var base_pos: Vector3 = entry.get("base_pos", Vector3.ZERO) as Vector3
 			var base_rot: Vector3 = entry.get("base_rotation", Vector3.ZERO) as Vector3
 			var target_pos: Vector3 = Vector3(base_pos.x, base_pos.y, _compute_resting_z(entry))
@@ -904,6 +907,25 @@ func set_book_carried(book_index: int, carried: bool) -> void:
 	if carried:
 		_hide_book_in_multimesh(book_index)
 		_sync_book_postit_tabs(book_index)
+	elif _can_run_tween():
+		var start_pos: Vector3 = Vector3(target_pos.x, target_pos.y, target_pos.z - BOOK_RETURN_SETTLE_Z)
+		_set_book_pose(book_index, start_pos, base_rot)
+		var settle_tween: Tween = create_tween()
+		settle_tween.set_trans(Tween.TRANS_CUBIC)
+		settle_tween.set_ease(Tween.EASE_OUT)
+		settle_tween.tween_method(
+			func(z_val: float) -> void:
+				_set_book_pose(book_index, Vector3(target_pos.x, target_pos.y, z_val), base_rot),
+			start_pos.z,
+			target_pos.z,
+			BOOK_RETURN_SETTLE_SEC
+		)
+		settle_tween.tween_callback(
+			func() -> void:
+				if book_index >= 0 and book_index < _book_entries.size():
+					_book_entries[book_index]["tween"] = null
+		)
+		entry["tween"] = settle_tween
 	else:
 		_set_book_pose(book_index, target_pos, base_rot)
 	_sync_book_custom_data(book_index)

@@ -232,7 +232,7 @@ const MENGER_RELIC_INTERACT_MAX_DIST: float = 4.5
 const MENGER_RELIC_PROXIMITY_DIST: float = 1.45
 const MENGER_PEDESTAL_NOTE_INTERACT_MAX_DIST: float = 4.2
 const MENGER_PEDESTAL_NOTE_TEMP_PATH: String = "user://tmp_menger_pedestal_note.txt"
-const MENGER_DESK_RELIC_BOOK_SIZE: Vector3 = Vector3(0.20, 0.28, 0.032)
+const MENGER_DESK_RELIC_BOOK_SIZE: Vector3 = Vector3(0.034, 0.26, 0.19)
 
 const USER_SETTINGS_SAVE_DEBOUNCE_SEC: float = 1.5
 
@@ -319,9 +319,20 @@ var _menger_expedition: MengerExpeditionState = MengerExpeditionState.new()
 var _in_menger_noclip: bool = false
 var _pre_menger_walking: bool = false
 var _pre_menger_lamp_on: bool = true
+const MENGER_ABORT_CONFIRM_WINDOW_SEC: float = 3.0
+const MENGER_NICHE_HINT_DURATION_SEC: float = 4.5
+const RECENT_BOOK_HOVER_LIFT_Y: float = 0.004
+const RECENT_BOOK_HOVER_SLIDE_Z: float = 0.004
+const RECENT_BOOK_HOVER_TWEEN_SEC: float = 0.12
+
 var _menger_pedestal_note_open: bool = false
+var _loose_sheet_reader_return_to_desk: bool = false
 var _menger_edge_push_sec: float = 0.0
 var _menger_edge_cooldown_sec: float = 0.0
+var _menger_abort_confirm_remaining: float = 0.0
+var _menger_niche_hint_dir: Vector2i = Vector2i.ZERO
+var _menger_niche_hint_remaining: float = 0.0
+var _menger_last_cooldown_tenths: int = -1
 var _hovered_menger_beacon: bool = false
 var _hovered_menger_relic_niche: bool = false
 var _hovered_desk_relic_id: String = ""
@@ -367,6 +378,8 @@ var _hovered_lamp: bool = false
 var _hovered_lectern: bool = false
 var _hovered_mode_switch: bool = false
 var _hovered_recent_book: bool = false
+var _hovered_recent_book_index: int = -1
+var _recent_book_hover_tweens: Dictionary = {}
 var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
 var _postit_pad_shadow_indices: Dictionary = {}
@@ -516,6 +529,7 @@ var _target_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _current_yaw: float = 0.0
 var _current_pitch: float = CAMERA_INITIAL_PITCH_RAD
 var _prev_camera_yaw: float = 0.0
+var _walk_velocity: Vector3 = Vector3.ZERO
 var _last_planar_speed: float = 0.0
 var _camera_micro_physics: CameraMicroPhysics = CameraMicroPhysics.new()
 const DESK_PREVIEW_HIDE_ZOOM_THRESHOLD: float = 0.18
@@ -860,6 +874,7 @@ func _exit_tree() -> void:
 	_reset_psychological_transients()
 	_kill_lectern_tween()
 	_kill_mode_switch_tween()
+	_kill_recent_book_hover_tweens()
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
 	_async_import_active = false
@@ -1093,6 +1108,21 @@ func _process(delta: float) -> void:
 	_update_temporal_events(delta)
 	if _in_menger_noclip:
 		_menger_expedition.tick(delta)
+		if _menger_abort_confirm_remaining > 0.0:
+			_menger_abort_confirm_remaining = maxf(0.0, _menger_abort_confirm_remaining - maxf(delta, 0.0))
+		var hud_dirty: bool = false
+		if _menger_niche_hint_remaining > 0.0:
+			_menger_niche_hint_remaining = maxf(0.0, _menger_niche_hint_remaining - maxf(delta, 0.0))
+			if _menger_niche_hint_remaining <= 0.0:
+				_menger_niche_hint_dir = Vector2i.ZERO
+				hud_dirty = true
+		var cd_rem: float = _menger_expedition.pulse_cooldown_remaining
+		var cd_tenths: int = int(ceil(cd_rem * 10.0)) if cd_rem > 0.05 else 0
+		if cd_tenths != _menger_last_cooldown_tenths:
+			_menger_last_cooldown_tenths = cd_tenths
+			hud_dirty = true
+		if hud_dirty:
+			_update_menger_hud_status()
 		if _menger_rig != null:
 			_menger_rig.tick_effects(delta)
 
@@ -1125,6 +1155,7 @@ func _reset_walk_state() -> void:
 	_hold_zoom_key_active = false
 	_hold_zoom_rmb_active = false
 	_cancel_postit_pad_drag(true)
+	_walk_velocity = Vector3.ZERO
 	_last_planar_speed = 0.0
 	if _player_body != null:
 		_player_body.velocity = Vector3.ZERO
@@ -1141,6 +1172,7 @@ func _physics_process(delta: float) -> void:
 
 	if _is_modal_open():
 		_player_body.velocity = Vector3.ZERO
+		_walk_velocity = Vector3.ZERO
 		_last_planar_speed = 0.0
 		_menger_edge_push_sec = 0.0
 		return
@@ -1149,6 +1181,7 @@ func _physics_process(delta: float) -> void:
 		_update_walk_movement(delta, gated_input)
 	else:
 		_player_body.velocity = Vector3.ZERO
+		_walk_velocity = Vector3.ZERO
 		_last_planar_speed = 0.0
 		_menger_edge_push_sec = 0.0
 
@@ -1221,11 +1254,17 @@ func _update_walk_movement(delta: float, move_input: Vector2) -> void:
 	if _player_body == null:
 		return
 	var safe_delta: float = maxf(delta, 0.0)
-	var vel: Vector3 = WalkController.compute_horizontal_velocity(
+	var target_vel: Vector3 = WalkController.compute_horizontal_velocity(
 		move_input,
 		_current_yaw,
 		WALK_SPEED
 	)
+	var vel: Vector3 = WalkController.smooth_horizontal_velocity(
+		_walk_velocity,
+		target_vel,
+		safe_delta
+	)
+	_walk_velocity = vel
 	_player_body.velocity = vel
 
 	if _in_menger_noclip:
@@ -1436,10 +1475,22 @@ func _compute_book_bounce_world_pos() -> Vector3:
 
 
 func _compute_desk_caster_book(is_book_open: bool) -> Dictionary:
+	var is_loose_sheet: bool = (
+		_desk_book_rig != null
+		and is_instance_valid(_desk_book_rig)
+		and _desk_book_rig.is_loose_sheet_mode()
+	)
 	if is_book_open and not _lectern_pulled:
 		var book_pos: Vector3 = DESK_BOOK_FLAT_POS
 		if _desk_book_rig != null and is_instance_valid(_desk_book_rig):
 			book_pos = _desk_book_rig.position
+		if is_loose_sheet:
+			var sbox: Dictionary = _desk_book_rig.get_desk_shadow_box()
+			return {
+				"xz": Vector4(book_pos.x, book_pos.z, float(sbox["half_x"]), float(sbox["half_z"])),
+				"height": float(sbox["height"]),
+				"active": 1.0,
+			}
 		return {
 			"xz": Vector4(book_pos.x, book_pos.z, 0.22, 0.15),
 			"height": 0.055,
@@ -1447,9 +1498,9 @@ func _compute_desk_caster_book(is_book_open: bool) -> Dictionary:
 		}
 	if _desk_lectern_root != null and is_instance_valid(_desk_lectern_root):
 		var lec_pos: Vector3 = _desk_lectern_root.position
-		var half_x: float = 0.23 if is_book_open else (LECTERN_WIDTH * 0.5)
-		var half_z: float = 0.15 if is_book_open else (LECTERN_DEPTH * 0.5)
-		var caster_h: float = 0.165 if is_book_open else 0.14
+		var half_x: float = LECTERN_WIDTH * 0.5 if (not is_book_open or is_loose_sheet) else 0.23
+		var half_z: float = LECTERN_DEPTH * 0.5 if (not is_book_open or is_loose_sheet) else 0.15
+		var caster_h: float = 0.14 if not is_book_open else (0.145 if is_loose_sheet else 0.165)
 		return {
 			"xz": Vector4(lec_pos.x, lec_pos.z, half_x, half_z),
 			"height": caster_h,
@@ -3298,6 +3349,20 @@ func _return_to_desk() -> void:
 		return
 
 	if _in_menger_noclip:
+		if (
+			_menger_expedition != null
+			and not _menger_expedition.carried_relic_ids.is_empty()
+			and _menger_abort_confirm_remaining <= 0.0
+		):
+			_menger_abort_confirm_remaining = MENGER_ABORT_CONFIRM_WINDOW_SEC
+			if _audio_player != null:
+				_audio_player.play_ui_click()
+			var confirm_msg: String = Localization.t("menger.hint_abort_confirm")
+			if _hud != null:
+				_hud.trigger_subliminal_whisper(confirm_msg, MENGER_ABORT_CONFIRM_WINDOW_SEC)
+				_update_menger_hud_status(confirm_msg)
+			return
+		_menger_abort_confirm_remaining = 0.0
 		_menger_expedition.abort_expedition()
 		exit_menger_noclip()
 		return
@@ -3319,6 +3384,7 @@ func _return_to_desk() -> void:
 	_target_yaw = 0.0
 	_target_pitch = CAMERA_INITIAL_PITCH_RAD
 	_current_yaw = 0.0
+	_prev_camera_yaw = _current_yaw
 	_current_pitch = CAMERA_INITIAL_PITCH_RAD
 	if _camera_pivot != null:
 		_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
@@ -4916,6 +4982,7 @@ func _on_admin_exit_menger_requested() -> void:
 		_target_yaw = 0.0
 		_target_pitch = CAMERA_INITIAL_PITCH_RAD
 		_current_yaw = 0.0
+		_prev_camera_yaw = _current_yaw
 		_current_pitch = CAMERA_INITIAL_PITCH_RAD
 		if _camera_pivot != null:
 			_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
@@ -4949,6 +5016,7 @@ func _on_admin_scene_action_requested(action_id: String) -> void:
 				_target_yaw = 0.0
 				_target_pitch = CAMERA_INITIAL_PITCH_RAD
 				_current_yaw = 0.0
+				_prev_camera_yaw = _current_yaw
 				_current_pitch = CAMERA_INITIAL_PITCH_RAD
 				if _camera_pivot != null:
 					_camera_pivot.rotation = Vector3(_current_pitch, _current_yaw, 0.0)
@@ -5077,8 +5145,16 @@ func refresh_localization() -> void:
 			)
 			_carried_item = refreshed_proj.items[current_idx]
 			if _book_anim_state.is_open_on_desk():
-				_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
+				if _is_active_desk_book_loose_sheet():
+					_refresh_desk_book_live_pages()
+				else:
+					_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
 				_sync_desk_book_ui(false)
+			elif _book_anim_state.state == BookAnimationState.State.READER_2D and _is_active_desk_book_loose_sheet() and _reader_panel != null and _reader_panel.visible:
+				var refreshed_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
+				_refresh_desk_book_live_pages()
+				_populate_loose_sheet_reader_cache(refreshed_def, refreshed_proj, current_idx)
+				_reader_panel.open_projection(_carried_projection, _snapshot, current_idx)
 	elif _book_anim_state.is_open_on_desk():
 		_sync_desk_book_ui(false)
 	if _menger_pedestal_note_open and _reader_panel != null and _reader_panel.visible:
@@ -5519,6 +5595,8 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 	if craft_sig == _last_recent_books_craft_sig and _recent_books_craft_entries.size() == entries.size():
 		return
 
+	_kill_recent_book_hover_tweens()
+	_hovered_recent_book_index = -1
 	_last_recent_books_craft_sig = craft_sig
 	_recent_books_craft_entries.clear()
 
@@ -5608,6 +5686,7 @@ func _rebuild_recent_books_craft(entries: Array[Dictionary]) -> void:
 			"cover_color": cover_color,
 			"is_fallback": is_fallback,
 			"center_local": center_local,
+			"base_local_pos": Vector3(offset_xz.x, y_cursor, offset_xz.y),
 			"basis_local": vol_basis,
 			"half_extents": half_extents,
 			"y_min_local": y_cursor,
@@ -6517,16 +6596,23 @@ func open_apocryphal_book_on_desk(
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 
-	_sync_desk_book_mount(false)
-	_sync_desk_visual_shader_uniforms()
+	var is_loose_sheet: bool = is_menger_relic and MengerRelicCatalog.is_loose_sheet_relic(clean_id)
 	if _desk_book_rig != null:
-		_desk_book_rig.set_book_key(source_id)
-		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
-		_desk_book_rig.set_reading_progress(0, total_pages)
-		_desk_book_rig.set_dissonance_footnote_override(_active_page_dissonance_footnote)
-		_apply_apocryphal_spread_to_desk(clean_id, 0)
+		_desk_book_rig.set_book_key(source_id, _resolve_source_dominant_color(source_id, str(book_def.get("dominant_color", ""))))
+		_desk_book_rig.set_presentation_mode(is_loose_sheet)
+		if is_loose_sheet:
+			_desk_book_rig.set_loose_sheet_pages(_format_loose_sheet_page_texts(book_def), 0)
+		else:
+			_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
+			_desk_book_rig.set_reading_progress(0, total_pages)
+			_desk_book_rig.set_dissonance_footnote_override(_active_page_dissonance_footnote)
+			_apply_apocryphal_spread_to_desk(clean_id, 0)
+		_sync_desk_book_mount(false)
+		_sync_desk_visual_shader_uniforms()
 		_desk_book_rig.play_open_cover(Callable(self, "_on_desk_cover_opened"))
 	else:
+		_sync_desk_book_mount(false)
+		_sync_desk_visual_shader_uniforms()
 		_on_desk_cover_opened()
 
 	_update_apocrypha_reading_modulation(false)
@@ -7250,7 +7336,8 @@ func _open_source_on_desk(
 	)
 	_carried_book_rib_count = ShelfBlock.resolve_book_rib_count(source_id)
 	if _desk_book_rig != null:
-		_desk_book_rig.set_book_key(source_id)
+		_desk_book_rig.set_presentation_mode(false)
+		_desk_book_rig.set_book_key(source_id, _resolve_source_dominant_color(source_id))
 		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
 		_desk_book_rig.set_reading_progress(resolved_idx, total)
 	_on_pickup_arc_finished()
@@ -7547,7 +7634,8 @@ func _pickup_book(
 	_carried_book_rib_count = shelf.get_book_rib_count(book_index)
 	_configure_book_in_hand_mesh(group)
 	if _desk_book_rig != null:
-		_desk_book_rig.set_book_key(group.source_id)
+		_desk_book_rig.set_presentation_mode(false)
+		_desk_book_rig.set_book_key(group.source_id, _resolve_source_dominant_color(group.source_id))
 		_desk_book_rig.set_book_dimensions(_carried_book_size, _carried_book_rib_count)
 		_desk_book_rig.set_reading_progress(start_item_index, total_items)
 
@@ -7739,7 +7827,7 @@ func _on_desk_cover_opened() -> void:
 			_carried_projection.items.size(),
 			item.locator if item != null else ""
 		)
-		if _desk_book_rig != null:
+		if _desk_book_rig != null and not _is_active_desk_book_loose_sheet():
 			var open_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(idx, _carried_projection.items.size())
 			var open_max_visible: int = maxi(int(open_spread["left_index"]), int(open_spread["right_index"]))
 			_desk_book_rig.set_reading_progress(maxi(open_max_visible, 0), _carried_projection.items.size())
@@ -7778,10 +7866,39 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 		return
 	if _carried_projection == null or _carried_projection.items.is_empty():
 		return
+	var is_loose_sheet: bool = _is_active_desk_book_loose_sheet()
+	if is_loose_sheet and _book_anim_state.state == BookAnimationState.State.TURNING_PAGE:
+		if _desk_book_rig != null:
+			_desk_book_rig.cancel_page_tween()
+		_book_anim_state.finish_turn_page()
+		if _carried_projection != null and _book_anim_state.item_index >= 0 and _book_anim_state.item_index < _carried_projection.items.size():
+			_carried_item = _carried_projection.items[_book_anim_state.item_index]
 	if _book_anim_state.state != BookAnimationState.State.OPEN_ON_DESK:
 		return
 	var total_pages: int = _carried_projection.items.size()
 	var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
+	if is_loose_sheet:
+		if total_pages <= 1 or delta == 0:
+			return
+		var sheet_step: int = 1 if delta > 0 else -1
+		var sheet_target_idx: int = current_idx + sheet_step
+		if sheet_target_idx < 0 or sheet_target_idx >= total_pages:
+			return
+		if not _book_anim_state.begin_turn_page(sheet_step):
+			return
+		_book_anim_state.pending_item_index = sheet_target_idx
+		if _audio_player != null:
+			_audio_player.play_page_turn_foley(_book_anim_state.turn_direction)
+		_sync_desk_book_ui(true)
+		if _desk_book_rig != null:
+			_desk_book_rig.play_loose_sheet_transition(
+				current_idx,
+				sheet_target_idx,
+				Callable(self, "_on_desk_page_turn_finished")
+			)
+		else:
+			_on_desk_page_turn_finished()
+		return
 	var target_idx: int = _resolve_next_spread_target_index(current_idx, total_pages, delta)
 	if target_idx < 0 or target_idx == current_idx:
 		return
@@ -7822,9 +7939,12 @@ func _jump_desk_book_to_page(target_page_index: int) -> void:
 		_carried_item.locator if _carried_item != null else ""
 	)
 	if _desk_book_rig != null:
-		var jump_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(clamped_idx, total)
-		var jump_max_visible: int = maxi(int(jump_spread["left_index"]), int(jump_spread["right_index"]))
-		_desk_book_rig.set_reading_progress(maxi(jump_max_visible, 0), total)
+		if _is_active_desk_book_loose_sheet():
+			_desk_book_rig.set_loose_sheet_page(clamped_idx)
+		else:
+			var jump_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(clamped_idx, total)
+			var jump_max_visible: int = maxi(int(jump_spread["left_index"]), int(jump_spread["right_index"]))
+			_desk_book_rig.set_reading_progress(maxi(jump_max_visible, 0), total)
 	if _audio_player != null:
 		_audio_player.play_page_turn_foley(dir)
 	_refresh_desk_book_live_pages()
@@ -7845,7 +7965,7 @@ func _on_desk_page_turn_finished() -> void:
 			_carried_projection.items.size(),
 			_carried_item.locator if _carried_item != null else ""
 		)
-		if _desk_book_rig != null:
+		if _desk_book_rig != null and not _is_active_desk_book_loose_sheet():
 			var done_spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(
 				_book_anim_state.item_index,
 				_carried_projection.items.size()
@@ -7867,32 +7987,47 @@ func _sync_desk_book_ui(turning: bool) -> void:
 	var current_item: ShelfItem = _carried_projection.items[current_idx]
 	_carried_item = current_item
 
-	var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(current_idx, total_pages)
-	var left_idx: int = int(spread["left_index"])
-	var right_idx: int = int(spread["right_index"])
-	var max_visible_idx: int = maxi(left_idx, right_idx)
-
-	if _desk_book_rig != null:
-		_desk_book_rig.set_reading_progress(maxi(max_visible_idx, 0), total_pages)
-
+	var is_loose_sheet: bool = _is_active_desk_book_loose_sheet()
 	var pos_text: String = "%d / %d" % [current_idx + 1, total_pages]
-	if left_idx >= 0 and right_idx >= 0:
-		pos_text = "%d–%d / %d" % [left_idx + 1, right_idx + 1, total_pages]
-	elif right_idx >= 0:
-		pos_text = "%d / %d" % [right_idx + 1, total_pages]
-	elif left_idx >= 0:
-		pos_text = "%d / %d" % [left_idx + 1, total_pages]
+	var can_prev: bool = false
+	var can_next: bool = false
+	if is_loose_sheet:
+		can_prev = (
+			_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+			and current_idx > 0
+			and total_pages > 1
+		)
+		can_next = (
+			_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+			and current_idx < total_pages - 1
+			and total_pages > 1
+		)
+	else:
+		var spread: Dictionary = ApocryphaPageRenderer.resolve_spread_page_indices(current_idx, total_pages)
+		var left_idx: int = int(spread["left_index"])
+		var right_idx: int = int(spread["right_index"])
+		var max_visible_idx: int = maxi(left_idx, right_idx)
 
-	var can_prev: bool = (
-		_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
-		and current_idx > 0
-		and total_pages > 1
-	)
-	var can_next: bool = (
-		_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
-		and max_visible_idx >= 0
-		and max_visible_idx < total_pages - 1
-	)
+		if _desk_book_rig != null:
+			_desk_book_rig.set_reading_progress(maxi(max_visible_idx, 0), total_pages)
+
+		if left_idx >= 0 and right_idx >= 0:
+			pos_text = "%d–%d / %d" % [left_idx + 1, right_idx + 1, total_pages]
+		elif right_idx >= 0:
+			pos_text = "%d / %d" % [right_idx + 1, total_pages]
+		elif left_idx >= 0:
+			pos_text = "%d / %d" % [left_idx + 1, total_pages]
+
+		can_prev = (
+			_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+			and current_idx > 0
+			and total_pages > 1
+		)
+		can_next = (
+			_book_anim_state.state == BookAnimationState.State.OPEN_ON_DESK
+			and max_visible_idx >= 0
+			and max_visible_idx < total_pages - 1
+		)
 
 	var book_title: String = _carried_book_group.title if _carried_book_group != null else _carried_projection.title
 	var page_label: String = current_item.display_title if not current_item.display_title.is_empty() else current_item.locator
@@ -7941,7 +8076,8 @@ func _sync_desk_book_ui(turning: bool) -> void:
 
 
 func _open_current_book_in_reader_2d() -> void:
-	if not _active_apocryphal_book_id.is_empty():
+	var is_loose_sheet: bool = _is_active_desk_book_loose_sheet()
+	if not _active_apocryphal_book_id.is_empty() and not is_loose_sheet:
 		if _hud != null:
 			_hud.set_status(_origin_label, _active_shelves.size(), _count_active_items(), Localization.t("status.apocrypha_desk_only"))
 		return
@@ -7965,9 +8101,13 @@ func _open_current_book_in_reader_2d() -> void:
 		_hand_book_pivot.visible = false
 	if _desk_book_rig != null:
 		if _carried_book_group != null:
-			_desk_book_rig.set_book_key(_carried_book_group.source_id)
+			_desk_book_rig.set_book_key(_carried_book_group.source_id, _resolve_source_dominant_color(_carried_book_group.source_id))
+		if is_loose_sheet:
+			_desk_book_rig.set_presentation_mode(true)
+			_desk_book_rig.set_loose_sheet_page(target_index)
 		_desk_book_rig.set_open_static(_get_carried_page_count())
-		_refresh_desk_postits()
+		if not is_loose_sheet:
+			_refresh_desk_postits()
 	if _hud != null:
 		_hud.set_carried_book("")
 		_hud.set_desk_book_mode(false)
@@ -7993,6 +8133,10 @@ func _open_current_book_in_reader_2d() -> void:
 		_carried_projection.items.size(),
 		open_item.locator if open_item != null else ""
 	)
+	if is_loose_sheet:
+		_loose_sheet_reader_return_to_desk = true
+		var sheet_book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
+		_populate_loose_sheet_reader_cache(sheet_book_def, _carried_projection, target_index)
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
@@ -8014,7 +8158,19 @@ func _close_desk_book_animated() -> void:
 	if _preview_panel != null:
 		_preview_panel.hide_preview(false)
 	if _audio_player != null:
-		_audio_player.play_ui_click()
+		var close_pos: Vector3 = (
+			_desk_book_rig.global_position
+			if (_desk_book_rig != null and _desk_book_rig.is_inside_tree())
+			else (_desk_book_rig.position if _desk_book_rig != null else Vector3(0.0, DESK_SURFACE_Y, 0.0))
+		)
+		var close_pages: int = _get_carried_page_count()
+		var close_factor: float = ShelfBookGroup.compute_thickness_factor(close_pages)
+		var close_style: String = (
+			ShelfBlock._resolve_book_cover_style(_carried_book_group.source_id)
+			if _carried_book_group != null
+			else ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+		)
+		_audio_player.play_book_cover_close_3d(close_pos, close_factor, close_style)
 
 	if _desk_book_rig != null:
 		_desk_book_rig.play_close_cover(Callable(self, "_on_desk_cover_closed"))
@@ -8066,6 +8222,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 	_active_apocryphal_book_id = ""
 	_apocrypha_last_page_triggered_in_open = false
 	_active_page_dissonance_footnote = ""
+	_loose_sheet_reader_return_to_desk = false
 	_desk_preview_hidden_by_zoom = false
 	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, true)
@@ -8073,6 +8230,7 @@ func _restore_and_clear_carried_refs(restore_on_shelf: bool) -> void:
 		_desk_book_rig.clear_dissonance_footnote_override()
 		_desk_book_rig.clear_postits()
 		_desk_book_rig.clear_live_pages()
+		_desk_book_rig.set_presentation_mode(false)
 	if _hand_book_pivot != null:
 		_hand_book_pivot.visible = false
 	if _hud != null:
@@ -8129,6 +8287,15 @@ func _on_reader_closed() -> void:
 			return
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
+	if _loose_sheet_reader_return_to_desk and _book_anim_state.state == BookAnimationState.State.READER_2D:
+		_loose_sheet_reader_return_to_desk = false
+		_book_anim_state.state = BookAnimationState.State.OPEN_ON_DESK
+		if _desk_book_rig != null and _carried_projection != null and not _carried_projection.items.is_empty():
+			var ret_idx: int = clampi(_book_anim_state.item_index, 0, _carried_projection.items.size() - 1)
+			_desk_book_rig.set_loose_sheet_page(ret_idx)
+		_sync_desk_book_ui(false)
+		_sync_desk_visual_shader_uniforms()
+		return
 	if _book_anim_state.state == BookAnimationState.State.READER_2D:
 		_close_desk_book_animated()
 	else:
@@ -8149,6 +8316,12 @@ func _on_reader_page_changed(item_index: int) -> void:
 		_carried_projection.items.size(),
 		_carried_item.locator if _carried_item != null else ""
 	)
+	if _is_active_desk_book_loose_sheet():
+		var sheet_book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
+		_populate_loose_sheet_reader_cache(sheet_book_def, _carried_projection, item_index)
+		if _desk_book_rig != null:
+			_desk_book_rig.set_loose_sheet_page(item_index)
+		return
 	if _desk_book_rig != null:
 		_desk_book_rig.set_reading_progress(item_index, _carried_projection.items.size())
 	var page_postits: Array[Dictionary] = _refresh_desk_postits()
@@ -8813,6 +8986,8 @@ func _begin_postit_pad_drag(color: String, screen_pos: Vector2) -> void:
 	var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
 	pad.position.y = base_y + POSTIT_PAD_DRAG_LIFT_Y
 	pad.rotation = Vector3(POSTIT_PAD_DRAG_TILT_RAD, base_yaw, 0.0)
+	if _audio_player != null:
+		_audio_player.play_postit_foley("lift")
 	if _hud != null:
 		var color_name: String = _localized_postit_color_name(color)
 		_hud.set_interaction_hint(Localization.t("status.postit_drag_hint", {"color": color_name}))
@@ -9255,9 +9430,11 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		var rec_dir: Vector3 = _camera.project_ray_normal(screen_pos)
 		var rec_hit: Dictionary = _pick_recent_book_world(rec_origin, rec_dir, RAYCAST_MAX_DISTANCE)
 		if bool(rec_hit.get("hit", false)):
-			if not _hovered_recent_book:
+			var rec_idx: int = int(rec_hit.get("index", -1))
+			if not _hovered_recent_book or _hovered_recent_book_index != rec_idx:
 				_clear_hover_highlight(false)
 				_hovered_recent_book = true
+				_set_recent_book_craft_hover(rec_idx)
 				if _hud != null:
 					_hud.set_interaction_hint(Localization.t("status.hint_recent_book"))
 			return
@@ -9395,6 +9572,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 	_hovered_lectern = false
 	_hovered_mode_switch = false
 	_hovered_recent_book = false
+	_set_recent_book_craft_hover(-1)
 	_hovered_apocrypha_drop = false
 	_hovered_desk_relic_id = ""
 	_hovered_menger_relic_niche = false
@@ -10724,13 +10902,75 @@ func _format_live_page_meta_value(value: Variant) -> String:
 	return str(value).strip_edges()
 
 
+func _is_active_desk_book_loose_sheet() -> bool:
+	return not _active_apocryphal_book_id.is_empty() and MengerRelicCatalog.is_loose_sheet_relic(_active_apocryphal_book_id)
+
+
+func _format_loose_sheet_page_texts(book_def: Dictionary) -> Array[String]:
+	var result: Array[String] = []
+	var title: String = str(book_def.get("title", "")).strip_edges()
+	var subtitle: String = str(book_def.get("subtitle", "")).strip_edges()
+	var pages_var: Variant = book_def.get("pages", [])
+	var pages: Array = pages_var as Array if pages_var is Array else []
+	for page_var: Variant in pages:
+		var page_dict: Dictionary = page_var as Dictionary if page_var is Dictionary else {}
+		var footnote: String = str(page_dict.get("footnote", subtitle)).strip_edges()
+		var heading: String = str(page_dict.get("heading", "")).strip_edges()
+		var body: String = str(page_dict.get("body", "")).strip_edges()
+		var lines: Array[String] = []
+		if not title.is_empty():
+			lines.append(title)
+		if not footnote.is_empty():
+			lines.append(footnote)
+		if not lines.is_empty():
+			lines.append("— — — — —")
+		if not heading.is_empty():
+			lines.append(heading)
+			lines.append("")
+		if not body.is_empty():
+			lines.append(body)
+		result.append("\n".join(lines))
+	return result
+
+
+func _populate_loose_sheet_reader_cache(
+	book_def: Dictionary,
+	projection: ShelfProjection,
+	center_index: int
+) -> void:
+	if _reader_panel == null or projection == null or projection.items.is_empty():
+		return
+	var loader: OnDemandMediaLoader = _reader_panel.get_media_loader()
+	if loader == null:
+		return
+	var texts: Array[String] = _format_loose_sheet_page_texts(book_def)
+	var total: int = projection.items.size()
+	var safe_center: int = clampi(center_index, 0, total - 1)
+	var order: Array[int] = []
+	if safe_center - 1 >= 0:
+		order.append(safe_center - 1)
+	if safe_center + 1 < total:
+		order.append(safe_center + 1)
+	order.append(safe_center)
+	for idx: int in order:
+		var item: ShelfItem = projection.items[idx]
+		if item == null or item.source == null:
+			continue
+		var page_text: String = texts[idx] if idx < texts.size() else ""
+		loader.put_cached(item.source, item.locator, MediaLoadResult.success_text(item.locator, page_text))
+
+
 func _refresh_desk_book_live_pages() -> void:
 	if _desk_book_rig == null:
 		return
 	if not _active_apocryphal_book_id.is_empty():
 		var total_pages: int = _carried_projection.items.size() if _carried_projection != null else 1
 		var current_idx: int = clampi(_book_anim_state.item_index, 0, maxi(total_pages - 1, 0))
-		_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
+		if _is_active_desk_book_loose_sheet():
+			var sheet_book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
+			_desk_book_rig.set_loose_sheet_pages(_format_loose_sheet_page_texts(sheet_book_def), current_idx)
+		else:
+			_apply_apocryphal_spread_to_desk(_active_apocryphal_book_id, current_idx)
 		return
 	var spread_complete: bool = _apply_cached_desk_spread(true, true)
 	if spread_complete and _carried_projection != null and not _carried_projection.items.is_empty():
@@ -10855,7 +11095,7 @@ func _build_readable_relic_projection(clean_id: String, book_def: Dictionary) ->
 		"menger_relic",
 		0,
 		"",
-		"",
+		"menger_relic://" + clean_id,
 		pages.size(),
 		"page",
 		cover_hex,
@@ -10891,7 +11131,23 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 		}),
 	]
 	if bool(snap.get("has_tuning_fork", false)):
-		parts.append(Localization.t("menger.hud.pulse_fork_hint"))
+		var fork_hint: String = Localization.t("menger.hud.pulse_fork_hint")
+		var cd_rem: float = float(snap.get("pulse_cooldown_remaining", 0.0))
+		if cd_rem > 0.05:
+			fork_hint = "%s (%.1fs)" % [fork_hint, cd_rem]
+		if _menger_niche_hint_dir != Vector2i.ZERO and bool(snap.get("has_relic", false)):
+			var dir_symbol: String = ""
+			if _menger_niche_hint_dir == Vector2i.LEFT:
+				dir_symbol = "◀"
+			elif _menger_niche_hint_dir == Vector2i.RIGHT:
+				dir_symbol = "▶"
+			elif _menger_niche_hint_dir == Vector2i.UP:
+				dir_symbol = "▲"
+			elif _menger_niche_hint_dir == Vector2i.DOWN:
+				dir_symbol = "▼"
+			if not dir_symbol.is_empty():
+				fork_hint = "%s · ◈ %s" % [fork_hint, dir_symbol]
+		parts.append(fork_hint)
 	if snap.has("distance_to_anchor"):
 		parts.append(Localization.t("menger.hud.distance_to_anchor", {
 			"distance": int(snap.get("distance_to_anchor", 0)),
@@ -10909,6 +11165,9 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 
 func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
 	_mark_hover_dirty()
+	_menger_niche_hint_dir = Vector2i.ZERO
+	_menger_niche_hint_remaining = 0.0
+	_menger_last_cooldown_tenths = -1
 	var result: Dictionary = _menger_expedition.step_sector_transition(delta_x, delta_z)
 	var outcome: String = str(result.get("outcome", "noop"))
 	var sec_info: Dictionary = result.get("sector_info", _menger_expedition.evaluate_sector(_menger_expedition.sector)) as Dictionary
@@ -10919,11 +11178,13 @@ func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
 		if (
 			bool(sec_info.get("anomaly_active", false))
 			and int(sec_info.get("anomaly", MengerExpeditionState.ANOMALY_NONE)) == MengerExpeditionState.AnomalyType.ANOMALY_ACOUSTIC_DISSONANCE
-			and _audio_player != null
 		):
-			var cue_pos: Vector3 = _get_safe_camera_world_pos() + Vector3(8.5 if delta_x >= 0 else -8.5, 0.2, 6.0 if delta_z >= 0 else -6.0)
-			var cue_id: String = "triple_knock" if (_menger_expedition.sectors_visited_count % 2 == 0) else "whisper_paper"
-			_audio_player.play_psychological_sfx_3d(cue_id, cue_pos, 0.72)
+			if _hud != null:
+				_hud.trigger_reticle_acoustic_pulse(0.50)
+			if _audio_player != null:
+				var cue_pos: Vector3 = _get_safe_camera_world_pos() + Vector3(8.5 if delta_x >= 0 else -8.5, 0.2, 6.0 if delta_z >= 0 else -6.0)
+				var cue_id: String = "triple_knock" if (_menger_expedition.sectors_visited_count % 2 == 0) else "whisper_paper"
+				_audio_player.play_psychological_sfx_3d(cue_id, cue_pos, 0.72)
 	elif outcome == "anomaly_retreat_ok":
 		if _menger_rig != null:
 			_menger_rig.apply_sector_visual_state(sec_info)
@@ -10967,8 +11228,16 @@ func _trigger_menger_acoustic_pulse() -> void:
 	var is_anomalous: bool = bool(res.get("is_anomalous", false))
 	var highlight_seams: bool = bool(res.get("highlight_seams", false))
 	var wave_radius: float = float(res.get("wave_radius", MengerExpeditionState.PULSE_WAVE_RADIUS_BASE))
+	var hint_dir: Vector2i = res.get("niche_hint_dir", Vector2i.ZERO) as Vector2i
+	if hint_dir != Vector2i.ZERO:
+		_menger_niche_hint_dir = hint_dir
+		_menger_niche_hint_remaining = MENGER_NICHE_HINT_DURATION_SEC
+	else:
+		_menger_niche_hint_dir = Vector2i.ZERO
+		_menger_niche_hint_remaining = 0.0
+	_menger_last_cooldown_tenths = int(ceil(_menger_expedition.pulse_cooldown_remaining * 10.0)) if _menger_expedition.pulse_cooldown_remaining > 0.05 else 0
 	if _menger_rig != null:
-		_menger_rig.trigger_pulse_wave(pulse_origin, wave_radius, highlight_seams)
+		_menger_rig.trigger_pulse_wave(pulse_origin, wave_radius, highlight_seams, is_anomalous)
 	if _audio_player != null:
 		_audio_player.play_menger_acoustic_pulse(is_anomalous, has_fork, pulse_origin)
 	if is_anomalous and _hud != null:
@@ -10981,6 +11250,8 @@ func _collect_menger_sector_relic() -> void:
 	if not bool(res.get("collected", false)):
 		return
 	var relic_id: String = str(res.get("relic_id", ""))
+	_menger_niche_hint_dir = Vector2i.ZERO
+	_menger_niche_hint_remaining = 0.0
 	if _menger_rig != null:
 		_menger_rig.apply_sector_visual_state(_menger_expedition.evaluate_sector(_menger_expedition.sector))
 	if _audio_player != null:
@@ -11386,6 +11657,11 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 	_hovered_menger_beacon = false
 	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0
+	_menger_abort_confirm_remaining = 0.0
+	_menger_niche_hint_dir = Vector2i.ZERO
+	_menger_niche_hint_remaining = 0.0
+	_menger_last_cooldown_tenths = -1
+	_walk_velocity = Vector3.ZERO
 	_set_library_world_visible(false)
 	var owned_ids: Array[String] = _menger_store.get_extracted_relic_ids() if _menger_store != null else []
 	var exp_seed: int = int(Time.get_ticks_usec()) ^ int(_event_rng.randi())
@@ -11406,6 +11682,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_player_body.velocity = Vector3.ZERO
 	_target_yaw = 0.0
 	_current_yaw = 0.0
+	_prev_camera_yaw = _current_yaw
 	_target_pitch = 0.0
 	_current_pitch = 0.0
 	if _camera_pivot != null:
@@ -11424,6 +11701,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_audio_player.duck_ambient(3.0, 0.15)
 		_audio_player.play_psychological_sfx_2d("abyss_infrasound", 0.9)
 	if _hud != null:
+		_hud.set_menger_mode(true)
 		_hud.set_shelves_raised(false)
 		_hud.set_shelves_toggle_visible(false)
 		_hud.trigger_subliminal_whisper(Localization.t("whisper.menger_out_of_catalog"), 2.8)
@@ -11442,6 +11720,11 @@ func exit_menger_noclip() -> bool:
 	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0
 	_menger_edge_cooldown_sec = MENGER_EDGE_REENTRY_COOLDOWN_SEC
+	_menger_abort_confirm_remaining = 0.0
+	_menger_niche_hint_dir = Vector2i.ZERO
+	_menger_niche_hint_remaining = 0.0
+	_menger_last_cooldown_tenths = -1
+	_walk_velocity = Vector3.ZERO
 
 	if _menger_rig != null:
 		_menger_rig.set_active(false)
@@ -11457,6 +11740,7 @@ func exit_menger_noclip() -> bool:
 	if _audio_player != null:
 		_audio_player.set_menger_mode(false)
 	if _hud != null:
+		_hud.set_menger_mode(false)
 		_hud.clear_status()
 		_hud.set_shelves_toggle_visible(true)
 	_sync_shelves_raised_ui()
@@ -11469,3 +11753,60 @@ func exit_menger_noclip() -> bool:
 		_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.50, 0.60)
 
 	return true
+
+
+func _resolve_source_dominant_color(source_id: String, fallback_hex: String = "") -> String:
+	var clean_id: String = source_id.strip_edges()
+	if _snapshot != null and not clean_id.is_empty():
+		var src: SourceRecord = _snapshot.get_source(clean_id)
+		if src != null:
+			var dom: String = src.dominant_color.strip_edges()
+			if not dom.is_empty() and Color.html_is_valid(dom):
+				return dom
+	var clean_fb: String = fallback_hex.strip_edges()
+	if not clean_fb.is_empty() and Color.html_is_valid(clean_fb):
+		return clean_fb
+	return ""
+
+
+func _kill_recent_book_hover_tweens() -> void:
+	for k: Variant in _recent_book_hover_tweens.keys():
+		var tw_var: Variant = _recent_book_hover_tweens[k]
+		if tw_var is Tween and (tw_var as Tween).is_valid():
+			(tw_var as Tween).kill()
+	_recent_book_hover_tweens.clear()
+
+
+func _set_recent_book_craft_hover(index: int) -> void:
+	var target_idx: int = index if (index >= 0 and index < _recent_books_craft_entries.size()) else -1
+	if target_idx == _hovered_recent_book_index:
+		return
+	if _hovered_recent_book_index >= 0 and _hovered_recent_book_index < _recent_books_craft_entries.size():
+		_apply_recent_book_craft_hover_offset(_hovered_recent_book_index, false)
+	_hovered_recent_book_index = target_idx
+	if _hovered_recent_book_index >= 0:
+		_apply_recent_book_craft_hover_offset(_hovered_recent_book_index, true)
+
+
+func _apply_recent_book_craft_hover_offset(index: int, hovered: bool) -> void:
+	if index < 0 or index >= _recent_books_craft_entries.size():
+		return
+	var entry: Dictionary = _recent_books_craft_entries[index]
+	var node_var: Variant = entry.get("node", null)
+	if not (node_var is Node3D) or not is_instance_valid(node_var):
+		return
+	var prev_tw_var: Variant = _recent_book_hover_tweens.get(index, null)
+	if prev_tw_var is Tween and (prev_tw_var as Tween).is_valid():
+		(prev_tw_var as Tween).kill()
+	_recent_book_hover_tweens.erase(index)
+	var base_pos: Vector3 = entry.get("base_local_pos", (node_var as Node3D).position) as Vector3
+	var target_pos: Vector3 = base_pos + (Vector3(0.0, RECENT_BOOK_HOVER_LIFT_Y, RECENT_BOOK_HOVER_SLIDE_Z) if hovered else Vector3.ZERO)
+	if is_inside_tree():
+		var tw: Tween = create_tween()
+		tw.set_trans(Tween.TRANS_CUBIC)
+		tw.set_ease(Tween.EASE_OUT)
+		tw.tween_property(node_var as Node3D, "position", target_pos, RECENT_BOOK_HOVER_TWEEN_SEC)
+		tw.tween_callback(func() -> void: _recent_book_hover_tweens.erase(index))
+		_recent_book_hover_tweens[index] = tw
+	else:
+		(node_var as Node3D).position = target_pos

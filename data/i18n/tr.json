@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "CİLT Ø-SA-06 · ALT ARŞİV KODEKSİ",
   "menger.relic.menger_codex_sub_archive.page_1": "Alt Arşiv, 0·0 noktasına göre koordinatlar kullanır. Uzaklık iki eksenin toplamıdır.",
   "menger.relic.menger_codex_sub_archive.page_2": "Toplama, işaret ışığında çıkarılana kadar geçicidir. Yeniden arşivleme bu seferin yükünü siler.",
-  "menger.relic.menger_codex_sub_archive.page_3": "3. Aşamada Kataloglanmış Okur, 16 apokrif kitabın kataloğunu değiştirmeden kodeksi tanır."
+  "menger.relic.menger_codex_sub_archive.page_3": "3. Aşamada Kataloglanmış Okur, 16 apokrif kitabın kataloğunu değiştirmeden kodeksi tanır.",
+  "ui.confirm_again": "Onayla?",
+  "menger.hint_abort_confirm": "Kalıntılarla ayrılmak için R'ye tekrar basın"
 }

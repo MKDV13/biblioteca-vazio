@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "VOLUME Ø-SA-06 · CODEX DU SOUS-ARCHIVE",
   "menger.relic.menger_codex_sub_archive.page_1": "Le Sous-Archive utilise des coordonnées relatives à 0·0. La distance est la somme des deux axes.",
   "menger.relic.menger_codex_sub_archive.page_2": "La collecte reste provisoire jusqu’à l’extraction près du balisage. Le réarchivage annule la charge de l’incursion.",
-  "menger.relic.menger_codex_sub_archive.page_3": "Au stade 3, le Lecteur Catalogué reconnaît ce codex sans modifier le catalogue de 16 apocryphes."
+  "menger.relic.menger_codex_sub_archive.page_3": "Au stade 3, le Lecteur Catalogué reconnaît ce codex sans modifier le catalogue de 16 apocryphes.",
+  "ui.confirm_again": "Confirmer ?",
+  "menger.hint_abort_confirm": "Appuyez encore sur R pour partir avec les reliques"
 }

@@ -657,5 +657,7 @@
   "menger.relic.menger_codex_sub_archive.code": "VOLUMEN Ø-SA-06 · CÓDICE DEL SUBARCHIVO",
   "menger.relic.menger_codex_sub_archive.page_1": "El Subarchivo usa coordenadas relativas a 0·0. La distancia es la suma de ambos ejes.",
   "menger.relic.menger_codex_sub_archive.page_2": "La recolección es provisional hasta extraer junto al faro. Rearchivar descarta la carga de esta incursión.",
-  "menger.relic.menger_codex_sub_archive.page_3": "En la Etapa 3, el Lector Catalogado reconoce este códice sin alterar el catálogo de 16 apócrifos."
+  "menger.relic.menger_codex_sub_archive.page_3": "En la Etapa 3, el Lector Catalogado reconoce este códice sin alterar el catálogo de 16 apócrifos.",
+  "ui.confirm_again": "¿Confirmar?",
+  "menger.hint_abort_confirm": "Pulsa R de nuevo para salir con reliquias"
 }

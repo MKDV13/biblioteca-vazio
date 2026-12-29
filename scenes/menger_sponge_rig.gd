@@ -11,6 +11,7 @@ const PEDESTAL_NOTE_SIZE: Vector2 = Vector2(0.22, 0.17)
 const PEDESTAL_NOTE_THICKNESS: float = 0.008
 
 const PULSE_DURATION_SEC: float = 1.65
+const ANOMALY_TRANSITION_SEC: float = 0.15
 const PILLAR_SKEW_RAD: float = 0.0610865238 # ~3.5 graus
 const PILLAR_SKEW_OFFSET: Vector3 = Vector3(0.06, 0.0, 0.06)
 
@@ -27,6 +28,7 @@ uniform vec3 u_pulse_origin = vec3(0.0);
 uniform float u_pulse_radius = 0.0;
 uniform float u_pulse_strength = 0.0;
 uniform float u_loupe_highlight = 0.0;
+uniform float u_pulse_anomalous = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -172,8 +174,14 @@ void fragment() {
 		float ring = exp(-(pulse_d * pulse_d)) * u_pulse_strength;
 		float seam_edge = 1.0 - seam_mask;
 		float wall_seam_boost = mix(0.28 + 0.72 * seam_edge, 0.18 + 1.65 * seam_edge, u_loupe_highlight);
-		vec3 pulse_col = mix(vec3(0.58, 0.74, 0.86), vec3(0.96, 0.74, 0.32), u_loupe_highlight);
+		vec3 base_pulse_col = mix(vec3(0.58, 0.74, 0.86), vec3(0.96, 0.74, 0.32), u_loupe_highlight);
+		vec3 pulse_col = mix(base_pulse_col, vec3(0.42, 0.68, 0.94), clamp(u_pulse_anomalous, 0.0, 1.0));
 		lit += pulse_col * ring * wall_seam_boost * 0.72;
+		if (u_pulse_anomalous > 0.01) {
+			float echo_d = (d_pulse - max(u_pulse_radius - 1.35, 0.0)) * 2.1;
+			float echo_ring = exp(-(echo_d * echo_d)) * u_pulse_strength * 0.42 * u_pulse_anomalous;
+			lit += vec3(0.36, 0.58, 0.88) * echo_ring * (0.45 + 0.55 * seam_edge);
+		}
 		if (u_loupe_highlight > 0.5 && d_pulse < u_pulse_radius) {
 			float trail = exp(-(u_pulse_radius - d_pulse) * 0.28) * u_pulse_strength;
 			lit += vec3(0.88, 0.66, 0.26) * seam_edge * trail * 0.28;
@@ -284,6 +292,10 @@ var _pulse_max_radius: float = 18.0
 var _pulse_strength: float = 0.0
 var _pulse_elapsed: float = 0.0
 var _pulse_highlight_seams: bool = false
+var _slate_inversion_current: float = 0.0
+var _slate_inversion_target: float = 0.0
+var _dead_glow_current: float = 0.0
+var _dead_glow_target: float = 0.0
 var _last_sponge_focus_pos: Vector3 = Vector3(INF, INF, INF)
 var _last_beacon_focus_pos: Vector3 = Vector3(INF, INF, INF)
 
@@ -322,6 +334,7 @@ func _ensure_nodes() -> void:
 	_sponge_material.set_shader_parameter("u_pulse_radius", 0.0)
 	_sponge_material.set_shader_parameter("u_pulse_strength", 0.0)
 	_sponge_material.set_shader_parameter("u_loupe_highlight", 0.0)
+	_sponge_material.set_shader_parameter("u_pulse_anomalous", 0.0)
 
 	_beacon_material = ShaderMaterial.new()
 	_beacon_material.shader = _beacon_shader
@@ -750,11 +763,11 @@ func apply_sector_visual_state(sector_info: Dictionary) -> void:
 	if _sponge_material != null:
 		_sponge_material.set_shader_parameter("beacon_world_pos", beacon_world_pos)
 		_sponge_material.set_shader_parameter("u_beacon_glow_strength", glow_strength)
-		_sponge_material.set_shader_parameter("u_slate_inversion", slate_inv)
-		_sponge_material.set_shader_parameter("u_dead_glow", dead_glow)
+	_slate_inversion_target = slate_inv
+	_dead_glow_target = dead_glow
 
 
-func trigger_pulse_wave(origin: Vector3, max_radius: float, highlight_seams: bool) -> void:
+func trigger_pulse_wave(origin: Vector3, max_radius: float, highlight_seams: bool, is_anomalous: bool = false) -> void:
 	_ensure_nodes()
 	_pulse_active = true
 	_pulse_origin = origin
@@ -768,21 +781,33 @@ func trigger_pulse_wave(origin: Vector3, max_radius: float, highlight_seams: boo
 		_sponge_material.set_shader_parameter("u_pulse_radius", _pulse_radius)
 		_sponge_material.set_shader_parameter("u_pulse_strength", _pulse_strength)
 		_sponge_material.set_shader_parameter("u_loupe_highlight", 1.0 if highlight_seams else 0.0)
+		_sponge_material.set_shader_parameter("u_pulse_anomalous", 1.0 if is_anomalous else 0.0)
 
 
 func tick_effects(delta: float) -> void:
-	if not _pulse_active or is_nan(delta) or is_inf(delta) or delta <= 0.0:
+	if is_nan(delta) or is_inf(delta) or delta <= 0.0:
 		return
-	_pulse_elapsed += delta
-	var t: float = clampf(_pulse_elapsed / PULSE_DURATION_SEC, 0.0, 1.0)
-	_pulse_radius = lerpf(0.4, _pulse_max_radius, 1.0 - pow(1.0 - t, 2.0))
-	_pulse_strength = (1.0 - t) * (1.0 - t * 0.35)
-	if t >= 1.0:
-		_pulse_active = false
-		_pulse_strength = 0.0
-	if _sponge_material != null:
-		_sponge_material.set_shader_parameter("u_pulse_radius", _pulse_radius)
-		_sponge_material.set_shader_parameter("u_pulse_strength", _pulse_strength)
+	if _pulse_active:
+		_pulse_elapsed += delta
+		var t: float = clampf(_pulse_elapsed / PULSE_DURATION_SEC, 0.0, 1.0)
+		_pulse_radius = lerpf(0.4, _pulse_max_radius, 1.0 - pow(1.0 - t, 2.0))
+		_pulse_strength = (1.0 - t) * (1.0 - t * 0.35)
+		if t >= 1.0:
+			_pulse_active = false
+			_pulse_strength = 0.0
+		if _sponge_material != null:
+			_sponge_material.set_shader_parameter("u_pulse_radius", _pulse_radius)
+			_sponge_material.set_shader_parameter("u_pulse_strength", _pulse_strength)
+
+	var step_alpha: float = delta / ANOMALY_TRANSITION_SEC
+	if not is_equal_approx(_slate_inversion_current, _slate_inversion_target):
+		_slate_inversion_current = move_toward(_slate_inversion_current, _slate_inversion_target, step_alpha)
+		if _sponge_material != null:
+			_sponge_material.set_shader_parameter("u_slate_inversion", _slate_inversion_current)
+	if not is_equal_approx(_dead_glow_current, _dead_glow_target):
+		_dead_glow_current = move_toward(_dead_glow_current, _dead_glow_target, step_alpha)
+		if _sponge_material != null:
+			_sponge_material.set_shader_parameter("u_dead_glow", _dead_glow_current)
 
 
 func set_active(active: bool) -> void:
@@ -793,10 +818,15 @@ func set_active(active: bool) -> void:
 		_pulse_active = false
 		_pulse_strength = 0.0
 		_pulse_elapsed = 0.0
+		_slate_inversion_current = 0.0
+		_slate_inversion_target = 0.0
+		_dead_glow_current = 0.0
+		_dead_glow_target = 0.0
 		_restore_skewed_pillar()
 		if _sponge_material != null:
 			_sponge_material.set_shader_parameter("u_pulse_strength", 0.0)
 			_sponge_material.set_shader_parameter("u_loupe_highlight", 0.0)
+			_sponge_material.set_shader_parameter("u_pulse_anomalous", 0.0)
 			_sponge_material.set_shader_parameter("u_slate_inversion", 0.0)
 			_sponge_material.set_shader_parameter("u_dead_glow", 0.0)
 

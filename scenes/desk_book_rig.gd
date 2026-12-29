@@ -14,7 +14,27 @@ const CENTER_GUTTER_HALF_WIDTH: float = 0.0075
 const PAGE_ARCH_HEIGHT: float = 0.010
 const NOTE_CURVE_CLEARANCE_Y: float = 0.0022
 const MIN_SIDE_THICKNESS_RATIO: float = 0.18
+const MIN_BOOK_PAGE_WIDTH: float = 0.10
+const MIN_BOOK_PAGE_DEPTH: float = 0.14
 const MESH_CACHE_LIMIT: int = 64
+
+const LOOSE_SHEET_WIDTH: float = 0.168
+const LOOSE_SHEET_HEIGHT: float = 0.228
+const LOOSE_SHEET_THICKNESS: float = 0.0008
+const LOOSE_SHEET_STACK_GAP: float = 0.0012
+const LOOSE_SHEET_LABEL_OFFSET: float = 0.0007
+const LOOSE_SHEET_MARGIN_X: float = 0.016
+const LOOSE_SHEET_MARGIN_Z: float = 0.018
+const LOOSE_SHEET_FONT_SIZE: int = 24
+const LOOSE_SHEET_BASE_PIXEL_SIZE: float = 0.00034
+const LOOSE_SHEET_MIN_PIXEL_SIZE: float = 0.00016
+const LOOSE_SHEET_INK_COLOR: Color = Color(0.14, 0.10, 0.06, 0.90)
+const LOOSE_SHEET_FLIP_DURATION_SEC: float = 0.28
+const LOOSE_SHEET_SWAP_DURATION_SEC: float = 0.32
+const LOOSE_SHEET_FLIP_LIFT_Y: float = 0.036
+const LOOSE_SHEET_FLIP_TILT_DEG: float = 8.0
+const LOOSE_SHEET_SWAP_LIFT_Y: float = 0.030
+const LOOSE_SHEET_SWAP_SLIDE_X: float = 0.185
 
 const PICKUP_DURATION_SEC: float = 0.22
 const DEPOSIT_DURATION_SEC: float = 0.22
@@ -52,9 +72,20 @@ var _right_pages_mesh: MeshInstance3D = null
 var _center_gutter_mesh: MeshInstance3D = null
 var _bookmark_ribbon: MeshInstance3D = null
 var _contact_shadow: MeshInstance3D = null
+var _loose_sheet_root: Node3D = null
+var _loose_under_holder: Node3D = null
+var _loose_under_sheets: Array[Node3D] = []
+var _loose_under_rest_xforms: Array[Transform3D] = []
+var _loose_under_top_label: Label3D = null
+var _loose_active_pivot: Node3D = null
+var _loose_active_mesh: MeshInstance3D = null
+var _loose_front_label: Label3D = null
+var _loose_back_label: Label3D = null
 
 static var _fallback_material_factory: ProceduralMaterialFactory = null
 static var _postit_note_mesh: BoxMesh = null
+static var _loose_sheet_font: SystemFont = null
+static var _loose_sheet_box_mesh: BoxMesh = null
 static var _open_block_mesh_cache: Dictionary = {}
 static var _back_cover_mesh_cache: Dictionary = {}
 static var _front_cover_mesh_cache: Dictionary = {}
@@ -63,6 +94,7 @@ static var _center_gutter_mesh_cache: Dictionary = {}
 
 var _material_factory: ProceduralMaterialFactory = null
 var _book_key: String = "default"
+var _cover_dominant_color_hex: String = ""
 var _cover_meshes: Array[MeshInstance3D] = []
 var _source_book_size: Vector3 = Vector3(
 	ShelfBlock.CLOSED_BOOK_MESH_BASE_SIZE.x,
@@ -117,6 +149,13 @@ var _postit_projection: Dictionary = {}
 var _postit_roots: Array[Node3D] = []
 var _postit_tab_pick_entries: Array[Dictionary] = []
 var _dissonance_footnote_override: String = ""
+var _is_book_visible: bool = false
+var _is_loose_sheet_mode: bool = false
+var _loose_sheet_pages: Array[String] = []
+var _loose_sheet_current_page: int = 0
+var _loose_sheet_count: int = 1
+var _loose_sheet_tween: Tween = null
+var _loose_sheet_last_transition: String = ""
 
 
 func _ready() -> void:
@@ -379,16 +418,47 @@ func set_material_factory(factory: ProceduralMaterialFactory = null) -> void:
 		_refresh_cover_material()
 
 
-func set_book_key(book_key: String) -> void:
+func set_book_key(book_key: String, dominant_color_hex: String = "") -> void:
+	var clean_hex: String = dominant_color_hex.strip_edges()
 	if _book_key == book_key:
+		if _cover_dominant_color_hex != clean_hex:
+			_cover_dominant_color_hex = clean_hex
+			if _book_root != null:
+				_refresh_cover_material()
 		return
 	clear_live_pages()
 	_has_reading_progress = false
 	_reading_progress = 0.5
 	_has_source_dimensions = false
+	_source_book_size = Vector3(
+		ShelfBlock.CLOSED_BOOK_MESH_BASE_SIZE.x,
+		BOOK_LENGTH,
+		BOOK_WIDTH
+	)
+	_book_page_width = BOOK_WIDTH
+	_book_page_depth = BOOK_LENGTH
+	_book_rib_count = 4
 	_book_key = book_key
+	_cover_dominant_color_hex = clean_hex
 	if _book_root != null:
 		_refresh_cover_material()
+
+
+func set_book_cover_color(dominant_color_hex: String) -> void:
+	var clean_hex: String = dominant_color_hex.strip_edges()
+	if _cover_dominant_color_hex == clean_hex:
+		return
+	_cover_dominant_color_hex = clean_hex
+	if _book_root != null:
+		_refresh_cover_material()
+
+
+func get_cover_material() -> StandardMaterial3D:
+	return _cover_material
+
+
+func get_cover_dominant_color() -> String:
+	return _cover_dominant_color_hex
 
 
 func set_live_page_images(left_image: Image, right_image: Image) -> void:
@@ -513,9 +583,18 @@ func _apply_live_page_materials_to_meshes() -> void:
 
 
 func set_book_dimensions(book_size: Vector3, rib_count: int) -> void:
-	_source_book_size = book_size
-	_book_page_width = maxf(book_size.z, 0.04)
-	_book_page_depth = maxf(book_size.y, 0.05)
+	var thick_x: float = absf(book_size.x)
+	var depth_y: float = absf(book_size.y)
+	var width_z: float = absf(book_size.z)
+	if width_z < MIN_BOOK_PAGE_WIDTH and thick_x >= MIN_BOOK_PAGE_WIDTH and thick_x > width_z * 1.5:
+		var tmp_dim: float = thick_x
+		thick_x = width_z
+		width_z = tmp_dim
+	width_z = maxf(width_z, MIN_BOOK_PAGE_WIDTH)
+	depth_y = maxf(depth_y, MIN_BOOK_PAGE_DEPTH)
+	_source_book_size = Vector3(thick_x, depth_y, width_z)
+	_book_page_width = width_z
+	_book_page_depth = depth_y
 	_book_rib_count = rib_count
 	_has_source_dimensions = true
 	_apply_thickness(_resolve_pages_thickness())
@@ -524,12 +603,19 @@ func set_book_dimensions(book_size: Vector3, rib_count: int) -> void:
 func _refresh_cover_material() -> void:
 	if _material_factory == null:
 		_material_factory = _get_fallback_material_factory()
-	_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
+	if not _cover_dominant_color_hex.is_empty() and Color.html_is_valid(_cover_dominant_color_hex):
+		var dom_col: Color = Color.html(_cover_dominant_color_hex)
+		var style: String = ShelfBlock._resolve_book_cover_style(_book_key)
+		_cover_material = _material_factory.get_bound_cover_material(dom_col, style, MATERIAL_TEX_SIZE)
+	else:
+		_cover_material = _material_factory.get_book_cover_material(_book_key, MATERIAL_TEX_SIZE)
 	for cover_mesh: MeshInstance3D in _cover_meshes:
 		if is_instance_valid(cover_mesh):
 			cover_mesh.set_surface_override_material(0, _cover_material)
 			if cover_mesh.mesh != null and cover_mesh.mesh.get_surface_count() > 1:
 				cover_mesh.set_surface_override_material(1, _page_edges_material)
+	if _transit_mesh != null and is_instance_valid(_transit_mesh):
+		_transit_mesh.set_surface_override_material(0, _cover_material)
 
 
 func set_page_count(page_count: int) -> void:
@@ -572,8 +658,31 @@ func get_bookmark_ribbon_local_position() -> Vector3:
 	return Vector3.ZERO
 
 
+func get_book_page_width() -> float:
+	return LOOSE_SHEET_WIDTH if _is_loose_sheet_mode else _book_page_width
+
+
 func get_book_page_depth() -> float:
-	return _book_page_depth
+	return LOOSE_SHEET_HEIGHT if _is_loose_sheet_mode else _book_page_depth
+
+
+func get_desk_shadow_box() -> Dictionary:
+	if _is_loose_sheet_mode:
+		var stack_h: float = maxf(
+			float(_loose_sheet_count) * LOOSE_SHEET_THICKNESS
+				+ float(maxi(_loose_sheet_count - 1, 0)) * LOOSE_SHEET_STACK_GAP,
+			0.004
+		)
+		return {
+			"half_x": LOOSE_SHEET_WIDTH * 0.5,
+			"half_z": LOOSE_SHEET_HEIGHT * 0.5,
+			"height": stack_h,
+		}
+	return {
+		"half_x": 0.22,
+		"half_z": 0.15,
+		"height": 0.055,
+	}
 
 
 func has_center_gutter_mesh() -> bool:
@@ -661,16 +770,403 @@ func get_front_cover_min_local_y() -> float:
 
 
 func set_book_visible(is_visible: bool) -> void:
+	_is_book_visible = is_visible
 	if _book_root != null:
-		_book_root.visible = is_visible
+		_book_root.visible = is_visible and not _is_loose_sheet_mode
+	if _loose_sheet_root != null:
+		_loose_sheet_root.visible = is_visible and _is_loose_sheet_mode
 	if _contact_shadow != null:
 		_contact_shadow.visible = is_visible
+		if is_visible:
+			_reset_contact_shadow(not _is_loose_sheet_mode)
 	if not is_visible:
 		clear_postits()
 		if _page_flip_pivot != null:
 			_page_flip_pivot.visible = false
 		if _turning_leaf_material != null:
 			_turning_leaf_material.set_shader_parameter("turn_progress", 0.0)
+
+
+func set_presentation_mode(is_loose_sheet: bool) -> void:
+	_cancel_loose_sheet_tween()
+	_is_loose_sheet_mode = is_loose_sheet
+	if _book_root != null:
+		_book_root.visible = _is_book_visible and not _is_loose_sheet_mode
+	if _loose_sheet_root != null:
+		_loose_sheet_root.visible = _is_book_visible and _is_loose_sheet_mode
+	if _contact_shadow != null:
+		_contact_shadow.visible = _is_book_visible
+		_reset_contact_shadow(_is_book_visible and not _is_loose_sheet_mode)
+
+
+func is_loose_sheet_mode() -> bool:
+	return _is_loose_sheet_mode
+
+
+func get_loose_sheet_count() -> int:
+	return _loose_sheet_count
+
+
+func get_loose_sheet_current_page() -> int:
+	return _loose_sheet_current_page
+
+
+func get_loose_sheet_last_transition() -> String:
+	return _loose_sheet_last_transition
+
+
+func get_loose_sheet_front_label() -> Label3D:
+	return _loose_front_label
+
+
+func get_loose_sheet_back_label() -> Label3D:
+	return _loose_back_label
+
+
+func get_loose_sheet_under_top_label() -> Label3D:
+	return _loose_under_top_label
+
+
+func get_loose_sheet_active_face_label() -> Label3D:
+	if (_loose_sheet_current_page % 2) == 1:
+		return _loose_back_label
+	return _loose_front_label
+
+
+static func _get_loose_sheet_font() -> SystemFont:
+	if _loose_sheet_font == null:
+		_loose_sheet_font = SystemFont.new()
+		_loose_sheet_font.font_names = PackedStringArray([
+			"Georgia",
+			"Cambria",
+			"Times New Roman",
+			"DejaVu Serif",
+			"Liberation Serif",
+			"Noto Serif",
+			"Segoe UI",
+			"Serif",
+		])
+	return _loose_sheet_font
+
+
+static func _get_loose_sheet_box_mesh() -> BoxMesh:
+	if _loose_sheet_box_mesh == null:
+		_loose_sheet_box_mesh = BoxMesh.new()
+		_loose_sheet_box_mesh.size = Vector3(LOOSE_SHEET_WIDTH, LOOSE_SHEET_THICKNESS, LOOSE_SHEET_HEIGHT)
+	return _loose_sheet_box_mesh
+
+
+func _create_loose_sheet_label(label_name: String, is_back_face: bool) -> Label3D:
+	var lbl: Label3D = Label3D.new()
+	lbl.name = label_name
+	lbl.shaded = true
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lbl.double_sided = false
+	lbl.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+	lbl.modulate = LOOSE_SHEET_INK_COLOR
+	lbl.outline_size = 0
+	lbl.font = _get_loose_sheet_font()
+	lbl.font_size = LOOSE_SHEET_FONT_SIZE
+	lbl.line_spacing = 4.0
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	var usable_w: float = LOOSE_SHEET_WIDTH - 2.0 * LOOSE_SHEET_MARGIN_X
+	var usable_h: float = LOOSE_SHEET_HEIGHT - 2.0 * LOOSE_SHEET_MARGIN_Z
+	var y_off: float = LOOSE_SHEET_THICKNESS * 0.5 + LOOSE_SHEET_LABEL_OFFSET
+	if not is_back_face:
+		lbl.position = Vector3(-usable_w * 0.5, y_off, -usable_h * 0.5)
+		lbl.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	else:
+		lbl.position = Vector3(usable_w * 0.5, -y_off, -usable_h * 0.5)
+		lbl.basis = Basis(
+			Vector3(-1.0, 0.0, 0.0),
+			Vector3(0.0, 0.0, -1.0),
+			Vector3(0.0, -1.0, 0.0)
+		)
+	return lbl
+
+
+func _fit_loose_sheet_label(lbl: Label3D, raw_text: String) -> void:
+	if lbl == null:
+		return
+	lbl.text = raw_text
+	var usable_w: float = LOOSE_SHEET_WIDTH - 2.0 * LOOSE_SHEET_MARGIN_X
+	var usable_h: float = LOOSE_SHEET_HEIGHT - 2.0 * LOOSE_SHEET_MARGIN_Z
+	var max_word_len: int = 0
+	for raw_line: String in raw_text.split("\n"):
+		for word: String in raw_line.split(" ", false):
+			if word.length() > max_word_len:
+				max_word_len = word.length()
+
+	var px_size: float = LOOSE_SHEET_BASE_PIXEL_SIZE
+	while true:
+		var width_px: float = usable_w / px_size
+		var chars_per_line: float = maxf(floorf(width_px / (float(LOOSE_SHEET_FONT_SIZE) * 0.62)) - 2.0, 8.0)
+		var est_lines: int = 0
+		for raw_line: String in raw_text.split("\n"):
+			if raw_line.is_empty():
+				est_lines += 1
+				continue
+			var line_len: int = 0
+			var line_rows: int = 1
+			for word: String in raw_line.split(" ", false):
+				var wlen: int = word.length()
+				if line_len == 0:
+					line_len = wlen
+				elif float(line_len + 1 + wlen) <= chars_per_line:
+					line_len += 1 + wlen
+				else:
+					line_rows += 1
+					line_len = wlen
+			est_lines += line_rows
+		est_lines = maxi(est_lines, 1)
+		var est_height: float = float(est_lines) * (float(LOOSE_SHEET_FONT_SIZE) * 1.32 + lbl.line_spacing) * px_size
+		var longest_word_overflow: bool = float(max_word_len) * float(LOOSE_SHEET_FONT_SIZE) * 0.65 > width_px
+		if px_size <= LOOSE_SHEET_MIN_PIXEL_SIZE or (est_height <= usable_h and not longest_word_overflow):
+			break
+		px_size = maxf(px_size * 0.90, LOOSE_SHEET_MIN_PIXEL_SIZE)
+
+	lbl.pixel_size = px_size
+	lbl.width = usable_w / px_size
+
+
+func _get_loose_sheet_page_text(page_index: int) -> String:
+	if page_index < 0 or page_index >= _loose_sheet_pages.size():
+		return ""
+	return _loose_sheet_pages[page_index]
+
+
+func _get_loose_sheet_base_y() -> float:
+	var under_count: int = maxi(_loose_sheet_count - 1, 0)
+	return LOOSE_SHEET_THICKNESS * 0.5 + float(under_count) * (LOOSE_SHEET_THICKNESS + LOOSE_SHEET_STACK_GAP) + 0.0012
+
+
+func _free_loose_under_sheets() -> void:
+	_loose_under_top_label = null
+	_loose_under_rest_xforms.clear()
+	for node: Node3D in _loose_under_sheets:
+		if is_instance_valid(node):
+			var p: Node = node.get_parent()
+			if p != null:
+				p.remove_child(node)
+			node.free()
+	_loose_under_sheets.clear()
+
+
+func _rebuild_loose_under_sheets() -> void:
+	_free_loose_under_sheets()
+	if _loose_under_holder == null:
+		return
+	var under_count: int = maxi(_loose_sheet_count - 1, 0)
+	for i: int in range(under_count):
+		var sheet_root: Node3D = Node3D.new()
+		sheet_root.name = "UnderSheet_%02d" % i
+		var mesh_node: MeshInstance3D = MeshInstance3D.new()
+		mesh_node.name = "UnderSheetMesh_%02d" % i
+		mesh_node.mesh = _get_loose_sheet_box_mesh()
+		mesh_node.material_override = _open_page_material
+		mesh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sheet_root.add_child(mesh_node)
+		var sign_val: float = -1.0 if (i % 2) == 0 else 1.0
+		var yaw_deg: float = sign_val * (1.35 + float(i % 3) * 0.25)
+		var off_x: float = sign_val * (0.0013 + float(i % 2) * 0.0005)
+		var off_z: float = (-sign_val) * (0.0012 + float((i + 1) % 2) * 0.0005)
+		var pos_y: float = LOOSE_SHEET_THICKNESS * 0.5 + float(i) * (LOOSE_SHEET_THICKNESS + LOOSE_SHEET_STACK_GAP) + 0.0012
+		sheet_root.position = Vector3(off_x, pos_y, off_z)
+		sheet_root.rotation = Vector3(0.0, deg_to_rad(yaw_deg), 0.0)
+		_loose_under_holder.add_child(sheet_root)
+		_loose_under_sheets.append(sheet_root)
+		_loose_under_rest_xforms.append(sheet_root.transform)
+		if i == under_count - 1:
+			_loose_under_top_label = _create_loose_sheet_label("UnderTopFaceLabel", false)
+			_loose_under_top_label.visible = false
+			sheet_root.add_child(_loose_under_top_label)
+
+
+func _restore_loose_under_sheet_transforms() -> void:
+	for i: int in range(mini(_loose_under_sheets.size(), _loose_under_rest_xforms.size())):
+		var node: Node3D = _loose_under_sheets[i]
+		if is_instance_valid(node):
+			node.transform = _loose_under_rest_xforms[i]
+
+
+func _apply_loose_sheet_resting_state() -> void:
+	if _loose_sheet_root == null or _loose_active_pivot == null:
+		return
+	_loose_sheet_root.position = Vector3.ZERO
+	_restore_loose_under_sheet_transforms()
+	var total_pages: int = _loose_sheet_pages.size()
+	_loose_sheet_current_page = clampi(_loose_sheet_current_page, 0, maxi(total_pages - 1, 0))
+	var sheet_idx: int = _loose_sheet_current_page / 2
+	var is_back: bool = (_loose_sheet_current_page % 2) == 1
+	_loose_active_pivot.position = Vector3(0.0, _get_loose_sheet_base_y(), 0.0)
+	_loose_active_pivot.rotation = Vector3(0.0, 0.0, PI if is_back else 0.0)
+	_fit_loose_sheet_label(_loose_front_label, _get_loose_sheet_page_text(sheet_idx * 2))
+	_fit_loose_sheet_label(_loose_back_label, _get_loose_sheet_page_text(sheet_idx * 2 + 1))
+	if _loose_under_top_label != null:
+		_loose_under_top_label.visible = false
+	if _loose_active_mesh != null:
+		_loose_active_mesh.material_override = _open_page_material
+	if _contact_shadow != null and _is_loose_sheet_mode:
+		_reset_contact_shadow(false)
+
+
+func set_loose_sheet_pages(page_texts: Array[String], current_page: int = 0) -> void:
+	_cancel_loose_sheet_tween()
+	_loose_sheet_pages = page_texts.duplicate()
+	_loose_sheet_count = maxi(int(ceili(float(maxi(_loose_sheet_pages.size(), 1)) / 2.0)), 1)
+	_loose_sheet_current_page = clampi(current_page, 0, maxi(_loose_sheet_pages.size() - 1, 0))
+	_rebuild_loose_under_sheets()
+	_apply_loose_sheet_resting_state()
+
+
+func set_loose_sheet_page(page_index: int) -> void:
+	_cancel_loose_sheet_tween()
+	_loose_sheet_current_page = clampi(page_index, 0, maxi(_loose_sheet_pages.size() - 1, 0))
+	_apply_loose_sheet_resting_state()
+
+
+func play_loose_sheet_transition(
+	from_page: int,
+	to_page: int,
+	on_finished: Callable = Callable()
+) -> void:
+	_cancel_loose_sheet_tween()
+	var max_page: int = maxi(_loose_sheet_pages.size() - 1, 0)
+	var clean_from: int = clampi(from_page, 0, max_page)
+	var clean_to: int = clampi(to_page, 0, max_page)
+	var from_sheet: int = clean_from / 2
+	var to_sheet: int = clean_to / 2
+
+	if from_sheet == to_sheet:
+		var to_back: bool = (clean_to % 2) == 1
+		_loose_sheet_last_transition = "flip_front_to_back" if to_back else "flip_back_to_front"
+		_loose_sheet_current_page = clean_to
+		if not _can_run_tween() or DisplayServer.get_name() == "headless" or _loose_active_pivot == null:
+			_apply_loose_sheet_resting_state()
+			if on_finished.is_valid():
+				on_finished.call()
+			return
+
+		_fit_loose_sheet_label(_loose_front_label, _get_loose_sheet_page_text(from_sheet * 2))
+		_fit_loose_sheet_label(_loose_back_label, _get_loose_sheet_page_text(from_sheet * 2 + 1))
+		if _loose_under_top_label != null:
+			_loose_under_top_label.visible = false
+		var base_y: float = _get_loose_sheet_base_y()
+		var start_z: float = PI if (clean_from % 2) == 1 else 0.0
+		var end_z: float = PI if to_back else 0.0
+		var tween: Tween = create_tween()
+		_loose_sheet_tween = tween
+		tween.set_trans(Tween.TRANS_CUBIC)
+		tween.set_ease(Tween.EASE_IN_OUT)
+		tween.tween_method(
+			_step_loose_sheet_flip.bind(base_y, start_z, end_z),
+			0.0,
+			1.0,
+			LOOSE_SHEET_FLIP_DURATION_SEC
+		)
+		tween.tween_callback(_on_loose_sheet_transition_done.bind(on_finished))
+	else:
+		var forward: bool = clean_to > clean_from
+		_loose_sheet_last_transition = "swap_next" if forward else "swap_prev"
+		_loose_sheet_current_page = clean_to
+		if not _can_run_tween() or DisplayServer.get_name() == "headless" or _loose_active_pivot == null:
+			_apply_loose_sheet_resting_state()
+			if on_finished.is_valid():
+				on_finished.call()
+			return
+
+		_fit_loose_sheet_label(_loose_front_label, _get_loose_sheet_page_text(from_sheet * 2))
+		_fit_loose_sheet_label(_loose_back_label, _get_loose_sheet_page_text(from_sheet * 2 + 1))
+		var from_z: float = PI if (clean_from % 2) == 1 else 0.0
+		var base_y: float = _get_loose_sheet_base_y()
+		var top_under: Node3D = _loose_under_sheets[_loose_under_sheets.size() - 1] if not _loose_under_sheets.is_empty() else null
+		var under_rest: Transform3D = _loose_under_rest_xforms[_loose_under_rest_xforms.size() - 1] if not _loose_under_rest_xforms.is_empty() else Transform3D.IDENTITY
+		var under_y: float = under_rest.origin.y
+		if _loose_under_top_label != null:
+			_fit_loose_sheet_label(_loose_under_top_label, _get_loose_sheet_page_text(clean_to))
+			_loose_under_top_label.visible = true
+
+		var slide_sign: float = 1.0 if forward else -1.0
+		var tween_swap: Tween = create_tween()
+		_loose_sheet_tween = tween_swap
+		tween_swap.set_trans(Tween.TRANS_CUBIC)
+		tween_swap.set_ease(Tween.EASE_IN_OUT)
+		tween_swap.tween_method(
+			_step_loose_sheet_swap.bind(base_y, under_y, from_z, slide_sign, top_under, under_rest),
+			0.0,
+			1.0,
+			LOOSE_SHEET_SWAP_DURATION_SEC
+		)
+		tween_swap.tween_callback(_on_loose_sheet_transition_done.bind(on_finished))
+
+
+func _step_loose_sheet_flip(t: float, base_y: float, start_z: float, end_z: float) -> void:
+	if _loose_active_pivot == null:
+		return
+	var clamped: float = clampf(t, 0.0, 1.0)
+	var arc: float = sin(clamped * PI)
+	_loose_active_pivot.position = Vector3(0.0, base_y + arc * LOOSE_SHEET_FLIP_LIFT_Y, 0.0)
+	_loose_active_pivot.rotation = Vector3(
+		arc * deg_to_rad(LOOSE_SHEET_FLIP_TILT_DEG),
+		0.0,
+		lerpf(start_z, end_z, clamped)
+	)
+
+
+func _step_loose_sheet_swap(
+	t: float,
+	base_y: float,
+	under_y: float,
+	from_z: float,
+	slide_sign: float,
+	top_under: Node3D,
+	under_rest: Transform3D
+) -> void:
+	if _loose_active_pivot == null:
+		return
+	var clamped: float = clampf(t, 0.0, 1.0)
+	if clamped <= 0.55:
+		var p1: float = clamped / 0.55
+		var lift: float = sin(p1 * PI * 0.5) * LOOSE_SHEET_SWAP_LIFT_Y
+		_loose_active_pivot.position = Vector3(
+			lerpf(0.0, slide_sign * LOOSE_SHEET_SWAP_SLIDE_X, p1),
+			base_y + lift,
+			0.0
+		)
+		_loose_active_pivot.rotation = Vector3(0.0, 0.0, from_z)
+		if top_under != null and is_instance_valid(top_under):
+			top_under.position = under_rest.origin.lerp(Vector3(0.0, base_y, 0.0), p1)
+			top_under.rotation = Vector3(0.0, lerpf(under_rest.basis.get_euler().y, 0.0, p1), 0.0)
+	else:
+		var p2: float = (clamped - 0.55) / 0.45
+		var tuck_y: float = maxf(under_y - 0.001, 0.0004)
+		_loose_active_pivot.position = Vector3(
+			lerpf(slide_sign * LOOSE_SHEET_SWAP_SLIDE_X, 0.0, p2),
+			lerpf(base_y + LOOSE_SHEET_SWAP_LIFT_Y * 0.35, tuck_y, p2),
+			0.0
+		)
+		_loose_active_pivot.rotation = Vector3(0.0, 0.0, from_z)
+		if top_under != null and is_instance_valid(top_under):
+			top_under.position = Vector3(0.0, base_y, 0.0)
+			top_under.rotation = Vector3.ZERO
+
+
+func _on_loose_sheet_transition_done(on_finished: Callable) -> void:
+	_loose_sheet_tween = null
+	_apply_loose_sheet_resting_state()
+	if on_finished.is_valid():
+		on_finished.call()
+
+
+func _cancel_loose_sheet_tween() -> void:
+	if _loose_sheet_tween != null and _loose_sheet_tween.is_valid():
+		_loose_sheet_tween.kill()
+	_loose_sheet_tween = null
+	_restore_loose_under_sheet_transforms()
+	if _loose_under_top_label != null:
+		_loose_under_top_label.visible = false
 
 
 func set_desk_postits(projection: Dictionary) -> void:
@@ -887,7 +1383,35 @@ func pick_open_book_local(
 	local_dir: Vector3,
 	max_dist: float = 10.0
 ) -> Dictionary:
-	if max_dist <= 0.0 or _book_root == null or not _book_root.visible:
+	if max_dist <= 0.0:
+		return {"hit": false}
+	if _is_loose_sheet_mode:
+		if _loose_sheet_root == null or not _loose_sheet_root.visible:
+			return {"hit": false}
+		var half_w: float = LOOSE_SHEET_WIDTH * 0.5
+		var half_h: float = LOOSE_SHEET_HEIGHT * 0.5
+		var top_y: float = _get_loose_sheet_base_y() + 0.004
+		var t_sheet: float = ShelfPicking.intersect_ray_aabb(
+			local_origin,
+			local_dir,
+			Vector3(-half_w, 0.0, -half_h),
+			Vector3(half_w, top_y, half_h),
+			max_dist
+		)
+		if t_sheet < 0.0:
+			return {"hit": false}
+		var hit_pos: Vector3 = local_origin + local_dir * t_sheet
+		var zone: String = "center"
+		if hit_pos.x < -half_w * 0.36:
+			zone = "left_page"
+		elif hit_pos.x > half_w * 0.36:
+			zone = "right_page"
+		return {
+			"hit": true,
+			"zone": zone,
+			"distance": t_sheet,
+		}
+	if _book_root == null or not _book_root.visible:
 		return {"hit": false}
 	if _left_pages_mesh == null or not _left_pages_mesh.visible:
 		return {"hit": false}
@@ -1083,6 +1607,23 @@ func play_open_cover(on_finished: Callable = Callable()) -> void:
 	cancel_page_tween()
 	set_book_visible(true)
 
+	if _is_loose_sheet_mode:
+		_apply_loose_sheet_resting_state()
+		if _loose_sheet_root != null:
+			_loose_sheet_root.position = Vector3(0.0, 0.008, 0.0)
+		if not _can_run_tween() or DisplayServer.get_name() == "headless":
+			if _loose_sheet_root != null:
+				_loose_sheet_root.position = Vector3.ZERO
+			_on_open_cover_done(on_finished)
+			return
+		var sheet_settle: Tween = create_tween()
+		_settle_tween = sheet_settle
+		sheet_settle.set_trans(Tween.TRANS_QUAD)
+		sheet_settle.set_ease(Tween.EASE_OUT)
+		sheet_settle.tween_property(_loose_sheet_root, "position:y", 0.0, SETTLE_DURATION_SEC)
+		sheet_settle.tween_callback(_on_open_cover_done.bind(on_finished))
+		return
+
 	if _book_root != null:
 		_book_root.position = Vector3(0.0, 0.008, 0.0)
 	if _front_cover_pivot != null:
@@ -1188,6 +1729,13 @@ func play_close_cover(on_finished: Callable = Callable()) -> void:
 	cancel_cover_tween()
 	cancel_settle_tween()
 	cancel_page_tween()
+	if _is_loose_sheet_mode:
+		if _loose_sheet_root == null or not _loose_sheet_root.visible:
+			if on_finished.is_valid():
+				on_finished.call()
+			return
+		_on_close_cover_done(on_finished)
+		return
 	if _book_root == null or not _book_root.visible:
 		if on_finished.is_valid():
 			on_finished.call()
@@ -1220,6 +1768,11 @@ func play_close_cover(on_finished: Callable = Callable()) -> void:
 
 func set_open_static(page_count: int = 3) -> void:
 	cancel_all_tweens()
+	if _is_loose_sheet_mode:
+		set_book_visible(true)
+		_apply_loose_sheet_resting_state()
+		_reset_contact_shadow(false)
+		return
 	set_page_count(page_count)
 	set_book_visible(true)
 	if _book_root != null:
@@ -1248,6 +1801,12 @@ func cancel_and_hide() -> void:
 	reset_reading_mount_transform()
 	clear_dissonance_footnote_override()
 	clear_live_pages()
+	_loose_sheet_pages.clear()
+	_loose_sheet_current_page = 0
+	_loose_sheet_count = 1
+	_loose_sheet_last_transition = ""
+	_free_loose_under_sheets()
+	_is_loose_sheet_mode = false
 	_has_reading_progress = false
 	_reading_progress = 0.5
 	if _transit_mesh != null:
@@ -1286,6 +1845,7 @@ func cancel_settle_tween() -> void:
 
 
 func cancel_page_tween() -> void:
+	_cancel_loose_sheet_tween()
 	if _page_tween != null and _page_tween.is_valid():
 		_page_tween.kill()
 	_page_tween = null
@@ -1320,6 +1880,20 @@ func _on_mount_transform_done(on_finished: Callable) -> void:
 func _reset_contact_shadow(opened: bool) -> void:
 	if _contact_shadow == null:
 		return
+	if _is_loose_sheet_mode:
+		if _contact_shadow.mesh is PlaneMesh:
+			(_contact_shadow.mesh as PlaneMesh).size = Vector2(
+				LOOSE_SHEET_WIDTH + 0.05,
+				LOOSE_SHEET_HEIGHT + 0.05
+			)
+		_contact_shadow.scale = Vector3.ONE
+		_contact_shadow.position = Vector3(0.0, 0.0015, 0.0)
+		return
+	if _contact_shadow.mesh is PlaneMesh:
+		(_contact_shadow.mesh as PlaneMesh).size = Vector2(
+			_book_page_width + 0.09,
+			_book_page_depth + 0.09
+		)
 	if opened:
 		_contact_shadow.scale = Vector3(1.94, 1.0, 1.0)
 		_contact_shadow.position = Vector3(0.0, 0.002, 0.0)
@@ -1367,10 +1941,12 @@ func _on_transit_done(on_finished: Callable) -> void:
 
 func _on_open_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
-	if _left_pages_mesh != null:
-		_left_pages_mesh.visible = true
-	if _center_gutter_mesh != null:
-		_center_gutter_mesh.visible = true
+	_settle_tween = null
+	if not _is_loose_sheet_mode:
+		if _left_pages_mesh != null:
+			_left_pages_mesh.visible = true
+		if _center_gutter_mesh != null:
+			_center_gutter_mesh.visible = true
 	if on_finished.is_valid():
 		on_finished.call()
 
@@ -1387,6 +1963,8 @@ func _on_page_turn_done(on_finished: Callable) -> void:
 
 func _on_close_cover_done(on_finished: Callable) -> void:
 	_cover_tween = null
+	_cancel_loose_sheet_tween()
+	_is_loose_sheet_mode = false
 	reset_reading_mount_transform()
 	set_book_visible(false)
 	clear_dissonance_footnote_override()
@@ -1524,12 +2102,13 @@ func _apply_thickness(pages_h: float) -> void:
 
 
 func _resolve_pages_thickness() -> float:
+	var max_allowed: float = minf(MAX_PAGES_THICKNESS, _book_page_width * 0.42)
 	return clampf(
 		BASE_PAGES_THICKNESS
 			* _source_book_size.x
 			/ ShelfBlock.CLOSED_BOOK_MESH_BASE_SIZE.x,
 		MIN_PAGES_THICKNESS,
-		MAX_PAGES_THICKNESS
+		maxf(max_allowed, MIN_PAGES_THICKNESS)
 	)
 
 
@@ -1577,6 +2156,32 @@ func _build_rig() -> void:
 	_book_root = Node3D.new()
 	_book_root.name = "DeskBookRoot"
 	add_child(_book_root)
+
+	_loose_sheet_root = Node3D.new()
+	_loose_sheet_root.name = "LooseSheetRoot"
+	_loose_sheet_root.visible = false
+	add_child(_loose_sheet_root)
+
+	_loose_under_holder = Node3D.new()
+	_loose_under_holder.name = "UnderSheetsHolder"
+	_loose_sheet_root.add_child(_loose_under_holder)
+
+	_loose_active_pivot = Node3D.new()
+	_loose_active_pivot.name = "ActiveSheetPivot"
+	_loose_sheet_root.add_child(_loose_active_pivot)
+
+	_loose_active_mesh = MeshInstance3D.new()
+	_loose_active_mesh.name = "ActiveSheetMesh"
+	_loose_active_mesh.mesh = _get_loose_sheet_box_mesh()
+	_loose_active_mesh.material_override = _open_page_material
+	_loose_active_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_loose_active_pivot.add_child(_loose_active_mesh)
+
+	_loose_front_label = _create_loose_sheet_label("FrontFaceLabel", false)
+	_loose_active_pivot.add_child(_loose_front_label)
+
+	_loose_back_label = _create_loose_sheet_label("BackFaceLabel", true)
+	_loose_active_pivot.add_child(_loose_back_label)
 
 	# Peça 1 (BUG-08): capa traseira (+X) + lombada central fixas sobre o tampo
 	_back_cover_mesh = MeshInstance3D.new()

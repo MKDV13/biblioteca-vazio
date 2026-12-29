@@ -28,6 +28,9 @@ const FOOTSTEP_VARIANT_COUNT: int = 4
 const AMBIENT_DUCK_ATTACK_SPEED: float = 4.5
 const AMBIENT_DUCK_RELEASE_SPEED: float = 1.15
 const PSYCH_FALLBACK_CUE: String = "wood_creak"
+const VOLUME_VARIATION_NORM_CYCLE: Array[float] = [
+	0.0, -0.72, 0.64, -0.96, 0.88, -0.42, 0.50, -0.84, 1.0, -0.58, 0.34,
+]
 
 const PSYCHOLOGICAL_CUE_TYPES: Array[String] = [
 	"heartbeat",
@@ -91,6 +94,7 @@ var _prewarm_task_id: int = -1
 var _prewarm_job: Dictionary = {}
 var _prewarm_ready: bool = false
 var _variation_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _volume_variation_step: int = 0
 
 
 static func clamp_nyquist_hz(freq_hz: float, sample_rate: int = MIX_RATE) -> float:
@@ -458,19 +462,56 @@ func play_book_thud_3d(
 	thickness_factor: float = 1.0,
 	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
 ) -> void:
-	_play_sfx_3d(get_book_thud_stream(thickness_factor, material_style), world_pos, SFX_VOLUME_DB)
+	_play_sfx_3d(
+		get_book_thud_stream(thickness_factor, material_style),
+		world_pos,
+		SFX_VOLUME_DB + _next_volume_variation_db(1.2),
+		false,
+		_next_pitch_variation(0.95, 1.05)
+	)
+
+
+func play_book_cover_close_3d(
+	world_pos: Vector3,
+	thickness_factor: float = 1.0,
+	material_style: String = ProceduralAtmosphereProfile.THUD_MATERIAL_LEATHER
+) -> void:
+	var muffled_factor: float = clampf(thickness_factor * 0.9, 0.5, 3.0)
+	_play_sfx_3d(
+		get_book_thud_stream(muffled_factor, material_style),
+		world_pos,
+		SFX_VOLUME_DB - 5.0 + _next_volume_variation_db(1.0),
+		false,
+		_next_pitch_variation(0.82, 0.90)
+	)
 
 
 func play_shelf_rumble_3d(world_pos: Vector3, rising: bool = true) -> void:
-	_play_sfx_3d(get_shelf_rumble_stream(rising), world_pos, SFX_VOLUME_DB - 1.5)
+	_play_sfx_3d(
+		get_shelf_rumble_stream(rising),
+		world_pos,
+		SFX_VOLUME_DB - 1.5 + _next_volume_variation_db(1.2),
+		false,
+		_next_pitch_variation(0.95, 1.05)
+	)
 
 
 func play_footstep_3d(world_pos: Vector3, step_index: int = 0) -> void:
-	_play_sfx_3d(get_footstep_stream(step_index), world_pos, SFX_VOLUME_DB - 7.5)
+	_play_sfx_3d(
+		get_footstep_stream(step_index),
+		world_pos,
+		SFX_VOLUME_DB - 7.5 + _next_volume_variation_db(1.2),
+		false,
+		_next_pitch_variation(0.95, 1.05)
+	)
 
 
 func play_page_turn_foley(direction: int = 1) -> void:
-	_play_sfx(get_page_turn_stream(direction), SFX_VOLUME_DB - 5.5)
+	_play_sfx(
+		get_page_turn_stream(direction),
+		SFX_VOLUME_DB - 5.5 + _next_volume_variation_db(1.2),
+		_next_pitch_variation(0.95, 1.05)
+	)
 
 
 func play_lamp_switch_3d(world_pos: Vector3, turning_on: bool = true) -> void:
@@ -484,7 +525,13 @@ func play_lamp_switch_3d(world_pos: Vector3, turning_on: bool = true) -> void:
 
 
 func play_lectern_slide_3d(world_pos: Vector3, pulling_forward: bool = true) -> void:
-	_play_sfx_3d(get_lectern_slide_stream(pulling_forward), world_pos, SFX_VOLUME_DB - 3.0)
+	_play_sfx_3d(
+		get_lectern_slide_stream(pulling_forward),
+		world_pos,
+		SFX_VOLUME_DB - 3.0 + _next_volume_variation_db(1.2),
+		false,
+		_next_pitch_variation(0.95, 1.05)
+	)
 
 
 func play_book_pickup_3d(world_pos: Vector3) -> void:
@@ -581,7 +628,12 @@ func play_postit_foley(action: String) -> void:
 			_synthesize_postit_foley_pcm(clean_action)
 		)
 	var stream: AudioStreamWAV = _postit_foley_streams[clean_action] as AudioStreamWAV
-	_play_sfx(stream, SFX_VOLUME_DB - 4.0)
+	var base_db: float = (SFX_VOLUME_DB - 6.0) if clean_action == "lift" else (SFX_VOLUME_DB - 4.0)
+	_play_sfx(
+		stream,
+		base_db + _next_volume_variation_db(1.0),
+		_next_pitch_variation(0.95, 1.05)
+	)
 
 
 func play_ui_click() -> void:
@@ -718,6 +770,7 @@ func get_ambient_stream() -> AudioStreamWAV:
 
 
 func set_menger_mode(active: bool) -> void:
+	var was_menger: bool = _menger_mode
 	_menger_mode = active
 	if not active:
 		_stop_active_menger_cues()
@@ -732,6 +785,12 @@ func set_menger_mode(active: bool) -> void:
 		_apply_ambient_player_state()
 		if not _is_headless and not _muted and next_stream != null and not _ambient_player.playing:
 			_ambient_player.play()
+	if was_menger and not active:
+		_play_sfx(
+			get_menger_cue_stream("exit_exhale"),
+			SFX_VOLUME_DB - 6.0,
+			_next_pitch_variation(0.96, 1.04)
+		)
 	_apply_rain_player_state()
 	_sync_process_state()
 
@@ -765,6 +824,7 @@ func get_menger_cue_stream(cue_id: String) -> AudioStreamWAV:
 		"pulse_anomalous",
 		"relic_pickup",
 		"relic_extract",
+		"exit_exhale",
 	].has(clean_id):
 		return null
 	if not _menger_sfx_cache.has(clean_id):
@@ -943,6 +1003,7 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "footstep_3", "kind": "footstep", "variant": 3},
 		{"key": "postit_attach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH},
 		{"key": "postit_detach", "kind": "postit", "action": ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH},
+		{"key": "postit_lift", "kind": "postit", "action": "lift"},
 		{"key": "lamp_switch_on", "kind": "lamp_switch", "turning_on": true},
 		{"key": "lamp_switch_off", "kind": "lamp_switch", "turning_on": false},
 		{"key": "lamp_cut_heavy", "kind": "lamp_power_cut", "heavy": true},
@@ -1042,6 +1103,7 @@ func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 	for action: String in [
 		ProceduralAtmosphereProfile.FOLEY_ACTION_ATTACH,
 		ProceduralAtmosphereProfile.FOLEY_ACTION_DETACH,
+		"lift",
 	]:
 		var pkey: String = "postit_%s" % action
 		if not _postit_foley_streams.has(action) and buffers.has(pkey):
@@ -1175,6 +1237,12 @@ func _acquire_3d_slot() -> int:
 
 func _next_pitch_variation(min_scale: float, max_scale: float) -> float:
 	return _variation_rng.randf_range(min_scale, max_scale)
+
+
+func _next_volume_variation_db(max_delta_db: float = 1.2) -> float:
+	var norm: float = VOLUME_VARIATION_NORM_CYCLE[_volume_variation_step % VOLUME_VARIATION_NORM_CYCLE.size()]
+	_volume_variation_step += 1
+	return norm * max_delta_db
 
 
 func _play_sfx(stream: AudioStreamWAV, volume_db: float, pitch_scale: float = 1.0) -> void:
@@ -2298,6 +2366,8 @@ static func _synthesize_menger_ambient_pcm() -> PackedByteArray:
 
 
 static func _synthesize_menger_cue_pcm(cue_id: String) -> PackedByteArray:
+	if cue_id == "exit_exhale":
+		return _synthesize_menger_exit_exhale_pcm()
 	var duration_sec: float = 0.46
 	var center_hz: float = 460.0
 	var tone_a_hz: float = 74.0
@@ -3010,7 +3080,63 @@ static func _synthesize_book_cover_open_pcm() -> PackedByteArray:
 	return _finalize_safe_psych_pcm(samples, 0.52, 0.010)
 
 
+static func _synthesize_menger_exit_exhale_pcm() -> PackedByteArray:
+	var duration_sec: float = 0.52
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 37059
+	var svf_low: float = 0.0
+	var svf_band: float = 0.0
+	var q_damp: float = 1.0 / 1.35
+
+	for idx: int in range(sample_count):
+		var progress: float = float(idx) / float(maxi(sample_count - 1, 1))
+		var fc: float = clamp_nyquist_hz(lerpf(680.0, 195.0, progress), MIX_RATE)
+		var f_coeff: float = 2.0 * sin(PI * fc / float(MIX_RATE))
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var svf_high: float = white - svf_low - q_damp * svf_band
+		svf_band += f_coeff * svf_high
+		svf_low += f_coeff * svf_band
+		var env: float = smoothstep(0.0, 0.14, progress) * pow(maxf(1.0 - progress, 0.0), 1.65)
+		samples[idx] = (svf_band * 0.85 + svf_low * 0.25) * env
+
+	_apply_two_pole_lowpass(samples, 1650.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.44, 0.012)
+
+
+static func _synthesize_postit_lift_pcm() -> PackedByteArray:
+	var duration_sec: float = 0.095
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 37011
+	var svf_low: float = 0.0
+	var svf_band: float = 0.0
+	var q_damp: float = 1.0 / 1.4
+
+	for idx: int in range(sample_count):
+		var progress: float = float(idx) / float(maxi(sample_count - 1, 1))
+		var fc: float = clamp_nyquist_hz(lerpf(1350.0, 1900.0, progress), MIX_RATE)
+		var f_coeff: float = 2.0 * sin(PI * fc / float(MIX_RATE))
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var svf_high: float = white - svf_low - q_damp * svf_band
+		svf_band += f_coeff * svf_high
+		svf_low += f_coeff * svf_band
+		var env: float = smoothstep(0.0, 0.20, progress) * pow(maxf(1.0 - progress, 0.0), 1.35)
+		samples[idx] = svf_band * env
+
+	_apply_two_pole_lowpass(samples, 1850.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.42, 0.008)
+
+
 static func _synthesize_postit_foley_pcm(action: String) -> PackedByteArray:
+	if action == "lift":
+		return _synthesize_postit_lift_pcm()
 	var profile: Dictionary = ProceduralAtmosphereProfile.compute_postit_foley_profile(action)
 	var duration_sec: float = maxf(float(profile["duration_sec"]), 0.01)
 	var band_center_hz: float = clamp_nyquist_hz(float(profile["band_center_hz"]), MIX_RATE)

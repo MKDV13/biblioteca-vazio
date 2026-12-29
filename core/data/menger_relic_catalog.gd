@@ -3,6 +3,9 @@ extends RefCounted
 
 const RELIC_COUNT: int = 8
 
+const PRESENTATION_BOUND_BOOK: String = "bound_book"
+const PRESENTATION_LOOSE_SHEET: String = "loose_sheet"
+
 const ID_SLIP_01: String = "menger_slip_01"
 const ID_SLIP_02: String = "menger_slip_02"
 const ID_SLIP_03: String = "menger_slip_03"
@@ -51,6 +54,13 @@ static func is_readable_relic(relic_id: String) -> bool:
 		return false
 	var kind: String = str(relic.get("kind", ""))
 	return kind == "slip" or kind == "codex"
+
+
+static func is_loose_sheet_relic(relic_id: String) -> bool:
+	var relic: Dictionary = get_relic_by_id(relic_id)
+	if relic.is_empty():
+		return false
+	return str(relic.get("kind", "")) == "slip"
 
 
 static func get_eligible_relics_for_depth(
@@ -110,6 +120,8 @@ static func build_readable_book_def(relic_id: String) -> Dictionary:
 		"cover_color_hex": "#343A3B" if str(relic.get("kind", "")) == "codex" else "#6B624D",
 		"cover_style": "linen",
 		"spawn_mode": "desk_drop",
+		"presentation_mode": PRESENTATION_LOOSE_SHEET if str(relic.get("kind", "")) == "slip" else PRESENTATION_BOUND_BOOK,
+		"is_loose_sheet": str(relic.get("kind", "")) == "slip",
 		"min_tension": 0.0,
 		"on_open_event_id": "",
 		"on_last_page_event_id": "",

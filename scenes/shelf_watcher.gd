@@ -8,6 +8,8 @@ const APPEAR_DURATION_SEC: float = 0.48
 const RETREAT_DURATION_SEC: float = 0.26
 const MAX_LIFETIME_SEC: float = 12.0
 const STARE_HOLD_SEC: float = 0.40
+const STARTLE_TILT_DEG: float = 3.0
+const STARTLE_DURATION_SEC: float = 0.08
 const EYE_COLOR: Color = Color(0.84, 0.82, 0.76, 1.0)
 
 static var _shared_shadow_mat: StandardMaterial3D = null
@@ -26,6 +28,8 @@ var _retreating: bool = false
 var _spotted_staring: bool = false
 var _stare_remaining: float = 0.0
 var _active_tween: Tween = null
+var _startle_tween: Tween = null
+var _base_head_rot_z: float = 0.0
 var _head_pivot: Node3D = null
 
 
@@ -48,6 +52,7 @@ func appear() -> void:
 	if _head_pivot == null or not is_instance_valid(_head_pivot):
 		return
 	_head_pivot.position.x = _pivot_hidden_x
+	_head_pivot.rotation.z = _base_head_rot_z
 	if is_inside_tree():
 		var tween: Tween = create_tween()
 		_active_tween = tween
@@ -67,6 +72,19 @@ func notify_spotted(immediate_retreat: bool = false) -> void:
 	if not _spotted_staring:
 		_spotted_staring = true
 		_stare_remaining = STARE_HOLD_SEC
+		if _head_pivot != null and is_instance_valid(_head_pivot):
+			if _startle_tween != null and _startle_tween.is_valid():
+				_startle_tween.kill()
+			_startle_tween = null
+			var startle_z: float = _base_head_rot_z + _side_sign * deg_to_rad(STARTLE_TILT_DEG)
+			if is_inside_tree():
+				var st_tw: Tween = create_tween()
+				_startle_tween = st_tw
+				st_tw.set_trans(Tween.TRANS_QUAD)
+				st_tw.set_ease(Tween.EASE_OUT)
+				st_tw.tween_property(_head_pivot, "rotation:z", startle_z, STARTLE_DURATION_SEC)
+			else:
+				_head_pivot.rotation.z = startle_z
 
 
 func is_spotted_staring() -> bool:
@@ -139,6 +157,9 @@ func _kill_tween() -> void:
 	if _active_tween != null and _active_tween.is_valid():
 		_active_tween.kill()
 	_active_tween = null
+	if _startle_tween != null and _startle_tween.is_valid():
+		_startle_tween.kill()
+	_startle_tween = null
 
 
 static func _ensure_shared_resources() -> void:
@@ -178,7 +199,8 @@ func _build_silhouette() -> void:
 	_head_pivot.name = "SilhouetteHead"
 	_head_pivot.position = Vector3(_pivot_hidden_x, 0.0, 0.0)
 	# Leve inclinação curiosa para fora da borda da estante
-	_head_pivot.rotation = Vector3(0.0, 0.0, -_side_sign * deg_to_rad(10.0))
+	_base_head_rot_z = -_side_sign * deg_to_rad(10.0)
+	_head_pivot.rotation = Vector3(0.0, 0.0, _base_head_rot_z)
 	add_child(_head_pivot)
 
 	# Cabeça oval discreta (sem luz dinâmica)
