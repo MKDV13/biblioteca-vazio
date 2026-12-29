@@ -17,6 +17,9 @@ const SFX_2D_POOL_SIZE: int = 6
 const SFX_3D_POOL_SIZE: int = 4
 const SFX_3D_UNIT_SIZE: float = 2.8
 const SFX_3D_MAX_DISTANCE: float = 18.0
+const CLOCK_TICK_UNIT_SIZE: float = 0.55
+const CLOCK_TICK_MAX_DISTANCE: float = 3.2
+const CLOCK_TICK_VOLUME_DB: float = AMBIENT_VOLUME_DB - 3.5
 const RAIN_VOLUME_DB: float = -19.0
 const RAIN_FADE_SPEED: float = 0.85
 const RAIN_DURATION_SEC: float = 3.0
@@ -59,6 +62,8 @@ var _sfx_3d_pool: Array[AudioStreamPlayer3D] = []
 var _sfx_3d_base_volumes: Array[float] = []
 var _sfx_3d_transient: Array[bool] = []
 var _sfx_3d_cursor: int = 0
+var _clock_tick_host: Node = null
+var _clock_tick_player_3d: AudioStreamPlayer3D = null
 
 var _ambient_stream: AudioStreamWAV = null
 var _menger_ambient_stream: AudioStreamWAV = null
@@ -74,6 +79,7 @@ var _lectern_slide_streams: Dictionary = {}
 var _book_pickup_stream: AudioStreamWAV = null
 var _book_cover_open_stream: AudioStreamWAV = null
 var _clock_scroll_streams: Dictionary = {}
+var _clock_tick_streams: Dictionary = {}
 var _last_desk_tuning_fork_stream: AudioStreamWAV = null
 var _psych_sfx_cache: Dictionary = {}
 var _menger_sfx_cache: Dictionary = {}
@@ -204,6 +210,19 @@ func _ready() -> void:
 		_sfx_3d_base_volumes.append(SFX_VOLUME_DB)
 		_sfx_3d_transient.append(false)
 
+	# Contêiner intermediário preserva o contrato de filhos diretos AudioStreamPlayer3D em TestLote23.
+	_clock_tick_host = Node.new()
+	_clock_tick_host.name = "ClockTick3DHost"
+	add_child(_clock_tick_host)
+
+	_clock_tick_player_3d = AudioStreamPlayer3D.new()
+	_clock_tick_player_3d.name = "ClockTickPlayer3D"
+	_clock_tick_player_3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_SQUARE_DISTANCE
+	_clock_tick_player_3d.unit_size = CLOCK_TICK_UNIT_SIZE
+	_clock_tick_player_3d.max_distance = CLOCK_TICK_MAX_DISTANCE
+	_clock_tick_player_3d.volume_db = _compute_effective_volume_db(CLOCK_TICK_VOLUME_DB)
+	_clock_tick_host.add_child(_clock_tick_player_3d)
+
 	_start_prewarm_task()
 	_sync_process_state()
 
@@ -275,6 +294,11 @@ func _exit_tree() -> void:
 		if is_instance_valid(p3d):
 			p3d.stop()
 			p3d.stream = null
+	if _clock_tick_player_3d != null and is_instance_valid(_clock_tick_player_3d):
+		_clock_tick_player_3d.stop()
+		_clock_tick_player_3d.stream = null
+	_clock_tick_player_3d = null
+	_clock_tick_host = null
 	_sfx_2d_pool.clear()
 	_sfx_2d_base_volumes.clear()
 	_sfx_3d_pool.clear()
@@ -294,6 +318,7 @@ func _exit_tree() -> void:
 	_book_pickup_stream = null
 	_book_cover_open_stream = null
 	_clock_scroll_streams.clear()
+	_clock_tick_streams.clear()
 	_last_desk_tuning_fork_stream = null
 	_psych_sfx_cache.clear()
 	_menger_sfx_cache.clear()
@@ -343,6 +368,8 @@ func set_muted(muted: bool) -> void:
 				if idx < _sfx_3d_transient.size() and _sfx_3d_transient[idx]:
 					p3d.stream = null
 					_sfx_3d_transient[idx] = false
+		if _clock_tick_player_3d != null and is_instance_valid(_clock_tick_player_3d):
+			_clock_tick_player_3d.stop()
 	else:
 		_apply_ambient_player_state()
 		if not _is_headless and _ambient_player.stream != null and not _ambient_player.playing:
@@ -374,6 +401,8 @@ func set_master_volume(value: float) -> void:
 		if is_instance_valid(p3d):
 			var base_db: float = _sfx_3d_base_volumes[idx] if idx < _sfx_3d_base_volumes.size() else SFX_VOLUME_DB
 			p3d.volume_db = _compute_effective_volume_db(base_db)
+	if _clock_tick_player_3d != null and is_instance_valid(_clock_tick_player_3d):
+		_clock_tick_player_3d.volume_db = _compute_effective_volume_db(CLOCK_TICK_VOLUME_DB)
 
 
 func get_master_volume() -> float:
@@ -902,6 +931,33 @@ func play_clock_scroll_foley(opening: bool = true, world_pos: Vector3 = Vector3.
 		_play_sfx_3d(stream, world_pos, SFX_VOLUME_DB - 5.5, false, pitch)
 	else:
 		_play_sfx(stream, SFX_VOLUME_DB - 5.5, pitch)
+
+
+func get_clock_tick_stream(is_tic: bool = true) -> AudioStreamWAV:
+	var key: String = "tic" if is_tic else "tac"
+	if not _clock_tick_streams.has(key):
+		_clock_tick_streams[key] = _finalize_oneshot_wav(_synthesize_clock_tick_pcm(is_tic))
+	return _clock_tick_streams[key] as AudioStreamWAV
+
+
+func play_clock_tick_3d(world_pos: Vector3, is_tic: bool = true) -> void:
+	if _muted or _master_volume <= 0.001:
+		return
+	if _clock_tick_player_3d == null or not is_instance_valid(_clock_tick_player_3d):
+		return
+	var stream: AudioStreamWAV = get_clock_tick_stream(is_tic)
+	if stream == null:
+		return
+	_clock_tick_player_3d.stop()
+	if _clock_tick_player_3d.is_inside_tree():
+		_clock_tick_player_3d.global_position = world_pos
+	else:
+		_clock_tick_player_3d.position = world_pos
+	_clock_tick_player_3d.stream = stream
+	_clock_tick_player_3d.pitch_scale = _next_pitch_variation(0.985, 1.015)
+	_clock_tick_player_3d.volume_db = _compute_effective_volume_db(CLOCK_TICK_VOLUME_DB)
+	if not _is_headless:
+		_clock_tick_player_3d.play()
 
 
 func _get_menger_ambient_stream() -> AudioStreamWAV:
@@ -3428,6 +3484,61 @@ static func _synthesize_clock_scroll_pcm(opening: bool) -> PackedByteArray:
 
 	_apply_two_pole_lowpass(samples, 1950.0, MIX_RATE)
 	return _finalize_safe_psych_pcm(samples, 0.52, 0.010)
+
+
+static func _synthesize_clock_tick_pcm(is_tic: bool) -> PackedByteArray:
+	var duration_sec: float = 0.035
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var inv_rate: float = 1.0 / float(MIX_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 38201 if is_tic else 38202
+
+	var bp_esc: PackedFloat32Array = _compute_biquad_bp_coeffs(
+		clamp_nyquist_hz(1580.0 if is_tic else 1320.0, MIX_RATE),
+		3.2,
+		MIX_RATE
+	)
+	var bp_case: PackedFloat32Array = _compute_biquad_bp_coeffs(
+		clamp_nyquist_hz(620.0 if is_tic else 540.0, MIX_RATE),
+		2.4,
+		MIX_RATE
+	)
+	var ex1: float = 0.0
+	var ex2: float = 0.0
+	var ey1: float = 0.0
+	var ey2: float = 0.0
+	var cx1: float = 0.0
+	var cx2: float = 0.0
+	var cy1: float = 0.0
+	var cy2: float = 0.0
+
+	for idx: int in range(sample_count):
+		var t: float = float(idx) * inv_rate
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var esc_env: float = exp(-t * 520.0)
+		if t >= 0.0038:
+			esc_env += exp(-(t - 0.0038) * 680.0) * 0.42
+		var esc_in: float = white * esc_env
+		var esc_out: float = bp_esc[0] * esc_in + bp_esc[2] * ex2 - bp_esc[3] * ey1 - bp_esc[4] * ey2
+		ex2 = ex1
+		ex1 = esc_in
+		ey2 = ey1
+		ey1 = esc_out
+
+		var case_in: float = white * exp(-t * 210.0)
+		var case_out: float = bp_case[0] * case_in + bp_case[2] * cx2 - bp_case[3] * cy1 - bp_case[4] * cy2
+		cx2 = cx1
+		cx1 = case_in
+		cy2 = cy1
+		cy1 = case_out
+
+		samples[idx] = esc_out * 0.78 + case_out * 0.46
+
+	_apply_two_pole_lowpass(samples, 1900.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.56, 0.0018)
 
 
 static func _synthesize_watcher_retreat_pcm(duration_sec: float = 0.26) -> PackedByteArray:

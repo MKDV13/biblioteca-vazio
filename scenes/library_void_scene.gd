@@ -102,6 +102,10 @@ const LAMP_STEM_HEIGHT: float = 0.442
 const LAMP_SHADE_HEIGHT: float = 0.15
 const LAMP_SHADE_BOTTOM_RADIUS: float = 0.19
 const LAMP_SWITCH_DURATION_SEC: float = 0.12
+const LAMP_BOOT_WARMUP_DURATION_SEC: float = 0.65
+const LAMP_FILAMENT_HEAT_UP_SEC: float = 0.22
+const LAMP_FILAMENT_COOL_DOWN_SEC: float = 0.85
+const LAMP_FILAMENT_EMBER_COLOR: Color = Color(0.78, 0.20, 0.04, 1.0)
 const LAMP_LEAN_MAX_PITCH_RAD: float = deg_to_rad(3.2)
 const LAMP_LEAN_MAX_ROLL_RAD: float = deg_to_rad(2.2)
 const RECENT_BOOK_POS_XZ: Vector2 = Vector2(-0.70, -0.02)
@@ -162,6 +166,7 @@ const DESK_MODE_SWITCH_ANIM_SEC: float = 0.14
 const DESK_CLOCK_POS_XZ: Vector2 = Vector2(0.65, -0.21)
 const DESK_CLOCK_YAW_DEG: float = -24.0
 const DESK_CLOCK_KEEPOUT_RADIUS: float = 0.068
+const DESK_CLOCK_TICK_MAX_DIST_SQ: float = 3.5 * 3.5
 const LIVE_PAGE_IMAGE_TEX_WIDTH: int = 512
 const LIVE_PAGE_IMAGE_TEX_HEIGHT: int = 680
 
@@ -523,6 +528,10 @@ var _lamp_base_energy: float = WARM_LAMP_BASE_ENERGY
 var _lamp_on: bool = true
 var _lamp_switch_factor: float = 1.0
 var _lamp_target_switch_factor: float = 1.0
+var _lamp_filament_heat: float = 1.0
+var _lamp_boot_warmup_active: bool = false
+var _lamp_allow_headless_transition: bool = false
+var _last_reader_page_index: int = -1
 var _lamp_flicker_factor: float = 1.0
 var _bulb_base_albedo: Color = BULB_BASE_COLOR
 var _bulb_base_emission_enabled: bool = false
@@ -835,6 +844,11 @@ func _ready() -> void:
 	_stats_last_minute_bucket = int(floor(_stats_store.total_playtime_seconds / 60.0))
 	_stats_autosave_accum_sec = 0.0
 	_material_factory = ProceduralMaterialFactory.new()
+	if DisplayServer.get_name() != "headless":
+		_lamp_switch_factor = 0.0
+		_lamp_filament_heat = 0.0
+		_lamp_target_switch_factor = 1.0
+		_lamp_boot_warmup_active = true
 	_build_environment()
 	_build_floor()
 	_build_desk_and_warm_light()
@@ -1390,6 +1404,10 @@ func is_lamp_on() -> bool:
 	return _lamp_on
 
 
+func get_lamp_filament_heat() -> float:
+	return _lamp_filament_heat
+
+
 func _get_lamp_audio_world_pos() -> Vector3:
 	return Vector3(LAMP_POS_XZ.x, DESK_SURFACE_Y + 0.34, LAMP_POS_XZ.y)
 
@@ -1397,9 +1415,15 @@ func _get_lamp_audio_world_pos() -> Vector3:
 func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false) -> void:
 	var changed: bool = (_lamp_on != enabled)
 	_lamp_on = enabled
+	_lamp_boot_warmup_active = false
 	_lamp_target_switch_factor = 1.0 if enabled else 0.0
-	if immediate or not is_inside_tree() or DisplayServer.get_name() == "headless":
+	var snap_immediately: bool = (
+		immediate
+		or (not _lamp_allow_headless_transition and (not is_inside_tree() or DisplayServer.get_name() == "headless"))
+	)
+	if snap_immediately:
 		_lamp_switch_factor = _lamp_target_switch_factor
+		_lamp_filament_heat = _lamp_target_switch_factor
 	if not enabled:
 		_restore_lamp_flicker()
 	else:
@@ -1416,14 +1440,34 @@ func toggle_lamp(play_sound: bool = true) -> void:
 
 
 func _update_lamp_switch_transition(delta: float) -> void:
-	if is_equal_approx(_lamp_switch_factor, _lamp_target_switch_factor):
+	if (
+		is_equal_approx(_lamp_switch_factor, _lamp_target_switch_factor)
+		and is_equal_approx(_lamp_filament_heat, _lamp_target_switch_factor)
+	):
+		_lamp_boot_warmup_active = false
 		return
-	var step_rate: float = 1.0 / maxf(LAMP_SWITCH_DURATION_SEC, 0.01)
+	var safe_dt: float = maxf(delta, 0.0)
+	var switch_dur: float = LAMP_BOOT_WARMUP_DURATION_SEC if _lamp_boot_warmup_active else LAMP_SWITCH_DURATION_SEC
+	var heat_dur: float = LAMP_FILAMENT_COOL_DOWN_SEC
+	if _lamp_target_switch_factor > _lamp_filament_heat:
+		heat_dur = LAMP_BOOT_WARMUP_DURATION_SEC if _lamp_boot_warmup_active else LAMP_FILAMENT_HEAT_UP_SEC
 	_lamp_switch_factor = move_toward(
 		_lamp_switch_factor,
 		_lamp_target_switch_factor,
-		maxf(delta, 0.0) * step_rate
+		safe_dt / maxf(switch_dur, 0.01)
 	)
+	_lamp_filament_heat = move_toward(
+		_lamp_filament_heat,
+		_lamp_target_switch_factor,
+		safe_dt / maxf(heat_dur, 0.01)
+	)
+	if (
+		is_equal_approx(_lamp_switch_factor, _lamp_target_switch_factor)
+		and is_equal_approx(_lamp_filament_heat, _lamp_target_switch_factor)
+	):
+		_lamp_switch_factor = _lamp_target_switch_factor
+		_lamp_filament_heat = _lamp_target_switch_factor
+		_lamp_boot_warmup_active = false
 	_apply_effective_lamp_lighting()
 
 
@@ -1465,10 +1509,19 @@ func _apply_effective_lamp_lighting() -> void:
 		* clampf(_lamp_flicker_factor, 0.0, 2.0)
 		* clampf(_psych_lamp_override_factor, 0.0, 2.0)
 	)
+	var heat: float = clampf(_lamp_filament_heat, 0.0, 1.0)
+	var eff_heat: float = clampf(heat * clampf(_psych_lamp_override_factor, 0.0, 2.0), 0.0, 1.0)
 	var lit: bool = eff > 0.005
+	var cold_off: bool = eff <= 0.0001 and heat <= 0.0001
+	var blackbody_t: float = pow(eff_heat, 0.75) if eff_heat > 0.0001 else 0.0
+	var ember_light: float = pow(eff_heat, 2.4) * 0.12 if (not lit and eff_heat > 0.005) else 0.0
+	var light_eff: float = 0.0 if cold_off else maxf(eff, ember_light)
+	var shade_eff: float = 0.0 if cold_off else maxf(eff, pow(eff_heat, 2.4) * 0.10 if eff_heat > 0.005 else 0.0)
+	var glow_eff: float = 0.0 if cold_off else maxf(eff, pow(eff_heat, 1.8) * 0.42 if eff_heat > 0.005 else 0.0)
 	if _desk_light != null:
-		_desk_light.light_energy = _lamp_base_energy * eff
-		_desk_light.light_color = _apoc_read_lamp_color if _lamp_on else WARM_LAMP_COLOR
+		_desk_light.light_energy = _lamp_base_energy * light_eff
+		var base_light_col: Color = _apoc_read_lamp_color if _lamp_on else WARM_LAMP_COLOR
+		_desk_light.light_color = base_light_col if (eff_heat >= 0.999 or cold_off) else LAMP_FILAMENT_EMBER_COLOR.lerp(base_light_col, blackbody_t)
 	if _lamp_light_cone_material != null:
 		_lamp_light_cone_material.set_shader_parameter("flicker_multiplier", eff)
 	if _lamp_light_cone_node != null:
@@ -1480,9 +1533,9 @@ func _apply_effective_lamp_lighting() -> void:
 	if _dust_multimesh_node != null:
 		_dust_multimesh_node.visible = lit
 	if _lamp_shade_outer_material != null:
-		_lamp_shade_outer_material.emission_energy_multiplier = _lamp_shade_outer_base_emission_energy * eff
+		_lamp_shade_outer_material.emission_energy_multiplier = _lamp_shade_outer_base_emission_energy * shade_eff
 	if _lamp_shade_inner_material != null:
-		var shade_lit_t: float = clampf(eff, 0.0, 1.0)
+		var shade_lit_t: float = clampf(shade_eff, 0.0, 1.0)
 		var dim_scale: float = lerpf(0.22, 1.0, shade_lit_t)
 		_lamp_shade_inner_material.albedo_color = Color(
 			_lamp_shade_inner_base_albedo.r * dim_scale,
@@ -1490,27 +1543,40 @@ func _apply_effective_lamp_lighting() -> void:
 			_lamp_shade_inner_base_albedo.b * dim_scale,
 			_lamp_shade_inner_base_albedo.a
 		)
-		_lamp_shade_inner_material.emission_energy_multiplier = _lamp_shade_inner_base_emission_energy * eff
+		_lamp_shade_inner_material.emission_energy_multiplier = _lamp_shade_inner_base_emission_energy * shade_eff
 	if _lamp_inner_glow_node != null:
-		_lamp_inner_glow_node.visible = lit
+		_lamp_inner_glow_node.visible = glow_eff > 0.005
 	if _lamp_inner_glow_material != null:
+		var inner_glow_col: Color = (
+			_lamp_inner_glow_base_albedo
+			if (eff_heat >= 0.999 or cold_off)
+			else LAMP_FILAMENT_EMBER_COLOR.lerp(_lamp_inner_glow_base_albedo, blackbody_t)
+		)
 		_lamp_inner_glow_material.albedo_color = Color(
-			_lamp_inner_glow_base_albedo.r * eff,
-			_lamp_inner_glow_base_albedo.g * eff,
-			_lamp_inner_glow_base_albedo.b * eff,
+			inner_glow_col.r * glow_eff,
+			inner_glow_col.g * glow_eff,
+			inner_glow_col.b * glow_eff,
 			_lamp_inner_glow_base_albedo.a
 		)
-		_lamp_inner_glow_material.emission_energy_multiplier = _lamp_inner_glow_base_emission_energy * eff
+		_lamp_inner_glow_material.emission = inner_glow_col
+		_lamp_inner_glow_material.emission_energy_multiplier = _lamp_inner_glow_base_emission_energy * glow_eff
 	if _bulb_material != null:
-		var bulb_scale: float = maxf(eff, 0.08 if not _lamp_on else 0.0)
+		var bulb_col: Color = (
+			_bulb_base_albedo
+			if (eff_heat >= 0.999 or cold_off)
+			else LAMP_FILAMENT_EMBER_COLOR.lerp(_bulb_base_albedo, blackbody_t)
+		)
+		var bulb_glow: float = 0.0 if cold_off else maxf(eff, pow(eff_heat, 1.4) * 0.78 if eff_heat > 0.0001 else 0.0)
+		var bulb_scale: float = maxf(bulb_glow, 0.08 if not _lamp_on else 0.0)
 		_bulb_material.albedo_color = Color(
-			_bulb_base_albedo.r * bulb_scale,
-			_bulb_base_albedo.g * bulb_scale,
-			_bulb_base_albedo.b * bulb_scale,
+			bulb_col.r * bulb_scale,
+			bulb_col.g * bulb_scale,
+			bulb_col.b * bulb_scale,
 			_bulb_base_albedo.a
 		)
 		if _bulb_base_emission_enabled:
-			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * eff
+			_bulb_material.emission = bulb_col
+			_bulb_material.emission_energy_multiplier = _bulb_base_emission_energy * bulb_glow
 	if _taygeta_rig != null:
 		_taygeta_rig.set_lamp_factor(eff * clampf(_psych_taygeta_dim_factor, 0.0, 2.0))
 	_sync_desk_page_lamp_bounce()
@@ -2131,6 +2197,8 @@ func _reset_psychological_transients() -> void:
 	_psych_dust_time_scale = 1.0
 	_psych_dust_scale_target = 1.0
 	_psych_dust_scale_remaining = 0.0
+	if _desk_clock_rig != null and is_instance_valid(_desk_clock_rig):
+		_desk_clock_rig.set_time_frozen(false)
 
 	if _psych_rain_override_active:
 		_psych_rain_override_active = false
@@ -2262,6 +2330,8 @@ func _step_psychological_transients(delta: float) -> void:
 			_psych_dust_scale_target = 1.0
 	if not is_equal_approx(_psych_dust_time_scale, _psych_dust_scale_target):
 		_psych_dust_time_scale = move_toward(_psych_dust_time_scale, _psych_dust_scale_target, safe_delta * 2.2)
+	if _desk_clock_rig != null and is_instance_valid(_desk_clock_rig):
+		_desk_clock_rig.set_time_frozen(_get_effective_dust_time_scale() <= 0.05)
 	var dust_visible: bool = (
 		_dust_multimesh_node != null
 		and (
@@ -3859,6 +3929,8 @@ func _build_desk_and_warm_light() -> void:
 	_desk_clock_rig.rotation = Vector3(0.0, deg_to_rad(DESK_CLOCK_YAW_DEG), 0.0)
 	desk_root.add_child(_desk_clock_rig)
 	_desk_clock_rig.ensure_initialized()
+	if not _desk_clock_rig.second_ticked.is_connected(_on_desk_clock_second_ticked):
+		_desk_clock_rig.second_ticked.connect(_on_desk_clock_second_ticked)
 	_refresh_desk_clock_stats(true)
 
 	_build_postit_pads(desk_root)
@@ -5233,10 +5305,12 @@ func refresh_localization() -> void:
 				var refreshed_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
 				_refresh_desk_book_live_pages()
 				_populate_loose_sheet_reader_cache(refreshed_def, refreshed_proj, current_idx)
+				_last_reader_page_index = -1
 				_reader_panel.open_projection(_carried_projection, _snapshot, current_idx)
 	elif _book_anim_state.is_open_on_desk():
 		_sync_desk_book_ui(false)
 	if _menger_pedestal_note_open and _reader_panel != null and _reader_panel.visible:
+		_last_reader_page_index = -1
 		_reader_panel.open_ephemeral_note(
 			Localization.t("menger.pedestal_note.title"),
 			Localization.t("menger.pedestal_note.body")
@@ -5927,6 +6001,20 @@ func toggle_desk_clock_scroll(play_audio: bool = true) -> bool:
 		_audio_player.play_clock_scroll_foley(now_open, world_pos)
 	_mark_hover_dirty()
 	return now_open
+
+
+func _on_desk_clock_second_ticked(second: int) -> void:
+	if _in_menger_noclip or _is_modal_open():
+		return
+	if _audio_player == null or _audio_player.is_muted():
+		return
+	if _desk_clock_rig == null or not is_instance_valid(_desk_clock_rig):
+		return
+	var clock_world_pos: Vector3 = _get_safe_node_world_pos(_desk_clock_rig)
+	var cam_pos: Vector3 = _get_safe_camera_world_pos()
+	if cam_pos.distance_squared_to(clock_world_pos) > DESK_CLOCK_TICK_MAX_DIST_SQ:
+		return
+	_audio_player.play_clock_tick_3d(clock_world_pos, (second % 2) == 0)
 
 
 func _record_reading_open(source_id: String, page_index: int, total_items: int, locator: String) -> void:
@@ -7477,6 +7565,7 @@ func _open_source_on_desk(
 		_open_shelf_id = target_proj.shelf_id
 		var open_item: ShelfItem = target_proj.items[resolved_idx]
 		_record_reading_open(source_id, resolved_idx, total, open_item.locator if open_item != null else "")
+		_last_reader_page_index = -1
 		_reader_panel.open_projection(target_proj, _snapshot, resolved_idx)
 		return true
 
@@ -8316,6 +8405,7 @@ func _open_current_book_in_reader_2d() -> void:
 		_loose_sheet_reader_return_to_desk = true
 		var sheet_book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
 		_populate_loose_sheet_reader_cache(sheet_book_def, _carried_projection, target_index)
+	_last_reader_page_index = -1
 	_reader_panel.open_projection(_carried_projection, _snapshot, target_index, armed_color)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
@@ -8444,12 +8534,14 @@ func _open_shelf_in_reader(shelf: ShelfBlock, initial_index: int = 0) -> void:
 		var open_item: ShelfItem = projection.items[clamped_idx]
 		if open_item != null and not open_item.source_id.is_empty():
 			_record_reading_open(open_item.source_id, clamped_idx, projection.items.size(), open_item.locator)
+	_last_reader_page_index = -1
 	_reader_panel.open_projection(projection, _snapshot, initial_index)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
 
 
 func _on_reader_closed() -> void:
+	_last_reader_page_index = -1
 	_restore_lamp_flicker()
 	_open_shelf_id = ""
 	_is_looking = false
@@ -8483,6 +8575,10 @@ func _on_reader_closed() -> void:
 
 
 func _on_reader_page_changed(item_index: int) -> void:
+	var prev_idx: int = _last_reader_page_index
+	_last_reader_page_index = item_index
+	if prev_idx >= 0 and item_index != prev_idx and _audio_player != null:
+		_audio_player.play_page_turn_foley(1 if item_index > prev_idx else -1)
 	if _book_anim_state.state != BookAnimationState.State.READER_2D or _carried_projection == null:
 		return
 	if item_index < 0 or item_index >= _carried_projection.items.size():
@@ -11592,6 +11688,7 @@ func _open_menger_pedestal_note() -> bool:
 	_prepare_for_modal(_reader_panel)
 	_menger_pedestal_note_open = true
 	_record_stat_document_opened("menger:pedestal_note")
+	_last_reader_page_index = -1
 	_reader_panel.open_ephemeral_note(title, body)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()

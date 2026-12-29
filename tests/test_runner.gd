@@ -226,6 +226,9 @@ func _initialize() -> void:
 	var lote38a_suite: TestLote38aDeskClock = TestLote38aDeskClock.new()
 	_run_suite("TestLote38aDeskClock", lote38a_suite.get_tests())
 
+	var lote38b_suite: TestLote38bFinalCraft = TestLote38bFinalCraft.new()
+	_run_suite("TestLote38bFinalCraft", lote38b_suite.get_tests())
+
 	SidecarRunner.shutdown_daemon()
 
 	var total: int = _passed + _failed

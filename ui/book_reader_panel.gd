@@ -36,6 +36,7 @@ const COLUMN_WIDTH_STEP: int = 60
 const ZOOM_MIN: float = 0.25
 const ZOOM_MAX: float = 3.0
 const ZOOM_STEP: float = 1.25
+const OPEN_FADE_DURATION_SEC: float = 0.14
 const FIT_PAGE: int = 0
 const FIT_WIDTH: int = 1
 const FIT_MANUAL: int = 2
@@ -79,6 +80,8 @@ const THEME_PALETTES: Dictionary = {
 		"fallback_bg": Color(0.94, 0.90, 0.82, 1.0),
 		"fallback_border": Color(0.62, 0.44, 0.26, 0.95),
 		"fallback_text": Color(0.20, 0.14, 0.09, 1.0),
+		"progress_track": Color(0.68, 0.58, 0.45, 0.24),
+		"progress_fill": Color(0.54, 0.37, 0.20, 0.85),
 	},
 	THEME_SEPIA: {
 		"backdrop": Color(0.032, 0.024, 0.016, 0.90),
@@ -102,6 +105,8 @@ const THEME_PALETTES: Dictionary = {
 		"fallback_bg": Color(0.89, 0.82, 0.70, 1.0),
 		"fallback_border": Color(0.56, 0.38, 0.20, 0.95),
 		"fallback_text": Color(0.24, 0.16, 0.09, 1.0),
+		"progress_track": Color(0.58, 0.44, 0.29, 0.28),
+		"progress_fill": Color(0.48, 0.30, 0.14, 0.88),
 	},
 	THEME_HIGH_CONTRAST: {
 		"backdrop": Color(0.0, 0.0, 0.0, 0.94),
@@ -125,6 +130,8 @@ const THEME_PALETTES: Dictionary = {
 		"fallback_bg": Color(0.05, 0.05, 0.06, 1.0),
 		"fallback_border": Color(1.0, 0.82, 0.32, 1.0),
 		"fallback_text": Color(0.98, 0.97, 0.92, 1.0),
+		"progress_track": Color(0.88, 0.84, 0.72, 0.25),
+		"progress_fill": Color(1.0, 0.92, 0.38, 0.95),
 	},
 }
 
@@ -151,6 +158,10 @@ var _pan_travel: float = 0.0
 var _backdrop: ColorRect = null
 var _main_panel: PanelContainer = null
 var _stage_panel: PanelContainer = null
+var _progress_track: ColorRect = null
+var _progress_fill: ColorRect = null
+var _reading_progress_ratio: float = 0.0
+var _open_tween: Tween = null
 var _image_scroll: ScrollContainer = null
 var _text_stage: Control = null
 var _text_scroll: ScrollContainer = null
@@ -261,6 +272,7 @@ func _sync_reader_process_state() -> void:
 
 
 func _exit_tree() -> void:
+	_kill_open_tween(true)
 	_shutdown_media_workers()
 
 
@@ -337,6 +349,10 @@ func get_armed_color() -> String:
 
 func get_current_item_index() -> int:
 	return _current_item_index
+
+
+func get_reading_progress_ratio() -> float:
+	return _reading_progress_ratio
 
 
 func is_prefer_image_mode() -> bool:
@@ -532,6 +548,7 @@ func open_projection(
 	visible = true
 	_refresh_projection_view(initial_index)
 	show_feedback("", false)
+	_start_open_fade_in()
 
 
 func open_ephemeral_note(title: String, body: String) -> void:
@@ -572,6 +589,53 @@ func open_ephemeral_note(title: String, body: String) -> void:
 	visible = true
 	_refresh_projection_view(0)
 	show_feedback("", false)
+	_start_open_fade_in()
+
+
+func _kill_open_tween(restore_alpha: bool = true) -> void:
+	if _open_tween != null and is_instance_valid(_open_tween):
+		_open_tween.kill()
+	_open_tween = null
+	if restore_alpha:
+		modulate.a = 1.0
+
+
+func _start_open_fade_in() -> void:
+	_kill_open_tween(true)
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		modulate.a = 1.0
+		return
+	modulate.a = 0.0
+	_open_tween = create_tween()
+	_open_tween.set_trans(Tween.TRANS_QUAD)
+	_open_tween.set_ease(Tween.EASE_OUT)
+	_open_tween.tween_property(self, "modulate:a", 1.0, OPEN_FADE_DURATION_SEC)
+	_open_tween.finished.connect(_on_open_tween_finished)
+
+
+func _on_open_tween_finished() -> void:
+	_open_tween = null
+	modulate.a = 1.0
+
+
+func _update_reading_progress_bar() -> void:
+	var total_items: int = _projection.items.size() if _projection != null else 0
+	var should_show: bool = (
+		not _clean_note_mode
+		and _projection != null
+		and total_items > 1
+		and _current_item_index >= 0
+		and _current_item_index < total_items
+	)
+	_reading_progress_ratio = (
+		clampf(float(_current_item_index + 1) / float(total_items), 0.0, 1.0)
+		if should_show
+		else 0.0
+	)
+	if _progress_track != null:
+		_progress_track.visible = should_show
+	if _progress_fill != null:
+		_progress_fill.anchor_right = _reading_progress_ratio
 
 
 func _set_clean_note_mode(enabled: bool) -> void:
@@ -588,6 +652,7 @@ func _set_clean_note_mode(enabled: bool) -> void:
 		_navigation_row.visible = not enabled
 	if _viewer_header_label != null:
 		_viewer_header_label.visible = not enabled
+	_update_reading_progress_bar()
 
 
 func refresh_postits(
@@ -614,6 +679,7 @@ func show_feedback(message: String, is_error: bool = false) -> void:
 
 
 func close_reader() -> void:
+	_kill_open_tween(true)
 	if _export_dialog != null and _export_dialog.visible:
 		_export_dialog.hide()
 	_flush_dirty_postit_card()
@@ -636,6 +702,7 @@ func close_reader() -> void:
 	_current_item_index = -1
 	_current_pdf_showing_image = false
 	_prefer_image_mode = false
+	_update_reading_progress_bar()
 	closed.emit()
 
 
@@ -802,6 +869,7 @@ func _show_empty_shelf_state() -> void:
 	_fallback_text.text = Localization.t("reader.empty_shelf")
 	_prev_button.disabled = true
 	_next_button.disabled = true
+	_update_reading_progress_bar()
 	_reload_page_postits("", false)
 	_refresh_postit_overlay()
 
@@ -839,6 +907,7 @@ func _select_item(index: int) -> void:
 
 	_prev_button.disabled = index <= 0
 	_next_button.disabled = index >= _projection.items.size() - 1
+	_update_reading_progress_bar()
 
 	_reload_page_postits("", false)
 	if _clean_note_mode:
@@ -1461,6 +1530,11 @@ func _apply_reading_theme() -> void:
 		stage_style.content_margin_top = 10
 		stage_style.content_margin_bottom = 10
 		_stage_panel.add_theme_stylebox_override("panel", stage_style)
+
+	if _progress_track != null:
+		_progress_track.color = pal["progress_track"] as Color
+	if _progress_fill != null:
+		_progress_fill.color = pal["progress_fill"] as Color
 
 	if _text_view != null:
 		_text_view.add_theme_color_override("default_color", pal["text_color"] as Color)
@@ -2489,6 +2563,28 @@ func _build_ui() -> void:
 	stage_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_stage_panel.add_child(stage_stack)
+
+	_progress_track = ColorRect.new()
+	_progress_track.name = "ReadingProgressTrack"
+	_progress_track.visible = false
+	_progress_track.custom_minimum_size = Vector2(0.0, 2.0)
+	_progress_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progress_track.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_progress_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stage_stack.add_child(_progress_track)
+
+	_progress_fill = ColorRect.new()
+	_progress_fill.name = "ReadingProgressFill"
+	_progress_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progress_fill.anchor_left = 0.0
+	_progress_fill.anchor_top = 0.0
+	_progress_fill.anchor_right = 0.0
+	_progress_fill.anchor_bottom = 1.0
+	_progress_fill.offset_left = 0.0
+	_progress_fill.offset_top = 0.0
+	_progress_fill.offset_right = 0.0
+	_progress_fill.offset_bottom = 0.0
+	_progress_track.add_child(_progress_fill)
 
 	_image_scroll = ScrollContainer.new()
 	_image_scroll.visible = false

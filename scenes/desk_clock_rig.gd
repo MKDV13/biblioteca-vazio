@@ -1,6 +1,8 @@
 class_name DeskClockRig
 extends Node3D
 
+signal second_ticked(second: int)
+
 const DRUM_RADIUS: float = 0.044
 const DRUM_HEIGHT: float = 0.106
 const BASE_HEIGHT: float = 0.010
@@ -23,6 +25,7 @@ static var _shared_label_font: SystemFont = null
 
 var _initialized: bool = false
 var _manual_time_override: bool = false
+var _time_frozen: bool = false
 var _last_unix_second: int = -1
 var _last_hour: int = 0
 var _last_minute: int = 0
@@ -49,7 +52,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	if not _initialized or _manual_time_override:
+	if not _initialized or _manual_time_override or _time_frozen:
 		return
 	var now_unix_sec: int = int(Time.get_unix_time_from_system())
 	if now_unix_sec == _last_unix_second:
@@ -61,6 +64,7 @@ func _process(_delta: float) -> void:
 		int(td.get("minute", 0)),
 		int(td.get("second", 0))
 	)
+	second_ticked.emit(_last_second)
 
 
 func _exit_tree() -> void:
@@ -426,6 +430,18 @@ func set_clock_time(hour: int, minute: int, second: int) -> void:
 	ensure_initialized()
 	_manual_time_override = true
 	_apply_clock_hands(hour, minute, second)
+
+
+func set_time_frozen(frozen: bool) -> void:
+	if _time_frozen == frozen:
+		return
+	_time_frozen = frozen
+	if not _time_frozen and not _manual_time_override:
+		sync_system_time()
+
+
+func is_time_frozen() -> bool:
+	return _time_frozen
 
 
 func _apply_clock_hands(hour: int, minute: int, second: int) -> void:
