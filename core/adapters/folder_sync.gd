@@ -20,6 +20,12 @@ static func scan_source_diff(snapshot: CatalogSnapshot, source_id: String) -> Di
 	if normalized_folder.is_empty():
 		return _make_diff_error(clean_source_id, "Fonte '%s' não possui caminho configurado." % clean_source_id)
 
+	if normalized_folder.begins_with("res://"):
+		return _make_diff_error(
+			clean_source_id,
+			"Fontes embutidas (res://) são somente-leitura e não podem ser sincronizadas: %s" % normalized_folder
+		)
+
 	var fs_dir: String = AdapterUtils.to_filesystem_path(normalized_folder)
 	if not DirAccess.dir_exists_absolute(fs_dir):
 		return _make_diff_error(

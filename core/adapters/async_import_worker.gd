@@ -207,6 +207,7 @@ func poll_result() -> Dictionary:
 
 
 func wait_and_cleanup() -> void:
+	cancel()
 	_mutex.lock()
 	var tid: int = _task_id
 	_mutex.unlock()

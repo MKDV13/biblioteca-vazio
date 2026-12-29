@@ -421,13 +421,29 @@ func poll_async_media_load() -> bool:
 			WorkerThreadPool.wait_for_task_completion(task_id)
 			var job: Dictionary = entry["job"] as Dictionary
 			var job_gen: int = int(job.get("generation", -1))
+			var is_preload: bool = bool(job.get("is_preload", false))
 			if visible and job_gen == current_gen and bool(job.get("done", false)):
 				var res: MediaLoadResult = job.get("result", null) as MediaLoadResult
 				var item: ShelfItem = job.get("item", null) as ShelfItem
 				if res != null and item != null:
-					_apply_loaded_media_result(item, res, _is_pdf_page_item(item))
-					_refresh_postit_overlay()
-					applied_any = true
+					if is_preload:
+						if res.ok and item.source != null and _media_loader != null:
+							_media_loader.put_cached(item.source, item.locator, res)
+							var cur_item: ShelfItem = _get_current_item()
+							if cur_item != null and cur_item.source != null:
+								var cur_cached: MediaLoadResult = _media_loader.peek_cached(
+									cur_item.source,
+									cur_item.locator,
+									_prefer_image_mode and _is_pdf_page_item(cur_item),
+									true
+								)
+								if cur_cached != null:
+									_media_loader.put_cached(cur_item.source, cur_item.locator, cur_cached)
+					else:
+						_apply_loaded_media_result(item, res, _is_pdf_page_item(item))
+						_refresh_postit_overlay()
+						_schedule_async_neighbor_preload(_current_item_index, current_gen)
+						applied_any = true
 		elif task_id >= 0:
 			remaining.append(entry)
 
@@ -545,9 +561,9 @@ func open_ephemeral_note(title: String, body: String) -> void:
 
 
 func _set_clean_note_mode(enabled: bool) -> void:
-	_clean_note_mode = enabled
 	if enabled:
 		_set_focus_mode(false)
+	_clean_note_mode = enabled
 	if _left_col != null:
 		_left_col.visible = not enabled
 	if _right_scroll != null:
@@ -591,13 +607,15 @@ func close_reader() -> void:
 	if not visible and _current_texture == null and _media_loader.get_cache_size() == 0:
 		return
 	visible = false
+	_panning = false
+	_pan_travel = 0.0
+	_clean_note_mode = false
 	_set_focus_mode(false)
 	_reset_postit_interaction()
 	_clear_loaded_texture()
 	_media_loader.clear_cache()
 	_clear_chapter_tree()
 	_projection = null
-	_clean_note_mode = false
 	_set_clean_note_mode(false)
 	_current_item_index = -1
 	_current_pdf_showing_image = false
@@ -785,6 +803,8 @@ func _select_item(index: int) -> void:
 
 	var previous_index: int = _current_item_index
 	_current_item_index = index
+	_panning = false
+	_pan_travel = 0.0
 	_selected_postit_id = ""
 	_note_drag_id = ""
 	_reset_text_scroll()
@@ -861,6 +881,7 @@ func _load_and_show_media(
 	)
 	if cached != null:
 		_apply_loaded_media_result(item, cached, is_pdf_page)
+		_schedule_async_neighbor_preload(_current_item_index, generation)
 		return
 
 	# Fallback síncrono imediato fora da árvore ou em --headless (preserva testes existentes).
@@ -882,20 +903,7 @@ func _load_and_show_media(
 		return
 
 	# Carga assíncrona via WorkerThreadPool (somente CPU/IO; ImageTexture criada na main thread).
-	var src_copy: SourceRecord = null
-	if item.source != null:
-		src_copy = SourceRecord.new(
-			item.source.id,
-			item.source.title,
-			item.source.type,
-			item.source.year,
-			item.source.date,
-			item.source.path,
-			item.source.item_count,
-			item.source.locator_kind,
-			item.source.dominant_color,
-			item.source.description
-		)
+	var src_copy: SourceRecord = _clone_source_record(item.source)
 
 	_set_media_notice(Localization.t("reader.loading_page"))
 	var job: Dictionary = {
@@ -905,6 +913,7 @@ func _load_and_show_media(
 		"prefer_image": prefer_image,
 		"allow_auto_image_fallback": allow_auto_image_fallback,
 		"is_pdf_page": is_pdf_page,
+		"is_preload": false,
 		"item": item,
 		"done": false,
 		"result": null,
@@ -962,11 +971,105 @@ func _media_load_worker_task(job: Dictionary) -> void:
 	job["done"] = true
 
 
+func _clone_source_record(src: SourceRecord) -> SourceRecord:
+	if src == null:
+		return null
+	return SourceRecord.new(
+		src.id,
+		src.title,
+		src.type,
+		src.year,
+		src.date,
+		src.path,
+		src.item_count,
+		src.locator_kind,
+		src.dominant_color,
+		src.description
+	)
+
+
+func _is_sidecar_backed_item(item: ShelfItem) -> bool:
+	if item == null or item.source == null:
+		return false
+	if OnDemandMediaLoader.is_sidecar_source_type(item.source.type):
+		return true
+	var ext: String = item.source.path.strip_edges().get_extension().to_lower()
+	if OnDemandMediaLoader.SIDECAR_EXTENSIONS.has(ext):
+		return true
+	if _is_pdf_page_item(item):
+		return true
+	return false
+
+
+func _is_locator_already_pending(source_id: String, locator: String, generation: int) -> bool:
+	for entry: Dictionary in _pending_media_tasks:
+		var job_var: Variant = entry.get("job", null)
+		if not (job_var is Dictionary):
+			continue
+		var job: Dictionary = job_var as Dictionary
+		if int(job.get("generation", -1)) != generation:
+			continue
+		var pending_src: SourceRecord = job.get("source", null) as SourceRecord
+		if pending_src != null and pending_src.id == source_id and str(job.get("locator", "")) == locator:
+			return true
+	return false
+
+
+func _schedule_async_neighbor_preload(center_index: int, generation: int) -> void:
+	if (
+		not visible
+		or _projection == null
+		or _clean_note_mode
+		or not is_inside_tree()
+		or DisplayServer.get_name() == "headless"
+		or _is_media_shutdown()
+	):
+		return
+	var daemon_ready: bool = SidecarRunner.is_daemon_running()
+	for idx: int in [center_index - 1, center_index + 1]:
+		if idx < 0 or idx >= _projection.items.size():
+			continue
+		var neighbor: ShelfItem = _projection.items[idx]
+		if neighbor == null or neighbor.source == null:
+			continue
+		if _is_sidecar_backed_item(neighbor) and not daemon_ready:
+			continue
+		if _media_loader.peek_cached(neighbor.source, neighbor.locator) != null:
+			continue
+		if _is_locator_already_pending(neighbor.source.id, neighbor.locator, generation):
+			continue
+		var preload_job: Dictionary = {
+			"generation": generation,
+			"source": _clone_source_record(neighbor.source),
+			"locator": neighbor.locator,
+			"prefer_image": false,
+			"allow_auto_image_fallback": true,
+			"is_pdf_page": _is_pdf_page_item(neighbor),
+			"is_preload": true,
+			"item": neighbor,
+			"done": false,
+			"result": null,
+		}
+		var task_id: int = WorkerThreadPool.add_task(
+			Callable(self, "_media_load_worker_task").bind(preload_job),
+			false,
+			"BookReaderMediaPreload"
+		)
+		if task_id >= 0:
+			_pending_media_tasks.append({
+				"task_id": task_id,
+				"job": preload_job,
+			})
+			set_process(true)
+
+
 func _apply_loaded_media_result(
 	item: ShelfItem,
 	load_result: MediaLoadResult,
 	is_pdf_page: bool
 ) -> void:
+	if load_result != null and load_result.ok and item != null and item.source != null and _media_loader != null:
+		_media_loader.put_cached(item.source, item.locator, load_result)
 	if load_result != null and load_result.ok and load_result.kind == "image" and load_result.image != null:
 		_current_texture = ImageTexture.create_from_image(load_result.image)
 		_texture_rect.texture = _current_texture
@@ -1160,6 +1263,8 @@ func _set_fit_mode(mode: int) -> void:
 
 
 func _set_focus_mode(enabled: bool) -> void:
+	if _clean_note_mode:
+		return
 	_focus_mode = enabled
 	if _left_col != null:
 		_left_col.visible = not enabled
@@ -2260,6 +2365,7 @@ func _build_ui() -> void:
 	_chapter_tree.columns = 1
 	_chapter_tree.select_mode = Tree.SELECT_SINGLE
 	_chapter_tree.allow_reselect = false
+	_chapter_tree.focus_mode = Control.FOCUS_NONE
 	_chapter_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chapter_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_chapter_tree.item_selected.connect(_on_chapter_tree_item_selected)
@@ -2544,6 +2650,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	_note_input.custom_minimum_size = Vector2(0.0, 84.0)
 	_note_input.placeholder_text = Localization.t("reader.note_placeholder")
 	_note_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_note_input.gui_input.connect(_on_text_field_gui_input.bind(_note_input))
 	card_col.add_child(_note_input)
 
 	_tags_lbl = Label.new()
@@ -2552,6 +2659,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 
 	_tags_input = LineEdit.new()
 	_tags_input.placeholder_text = Localization.t("reader.tags_placeholder")
+	_tags_input.gui_input.connect(_on_text_field_gui_input.bind(_tags_input))
 	card_col.add_child(_tags_input)
 
 	var card_actions: HBoxContainer = HBoxContainer.new()
@@ -2560,12 +2668,14 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 
 	_card_save_button = Button.new()
 	_card_save_button.text = Localization.t("reader.save_button")
+	_card_save_button.focus_mode = Control.FOCUS_NONE
 	_card_save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_card_save_button.pressed.connect(_on_card_save_pressed)
 	card_actions.add_child(_card_save_button)
 
 	_card_tear_button = Button.new()
 	_card_tear_button.text = Localization.t("reader.tear_button")
+	_card_tear_button.focus_mode = Control.FOCUS_NONE
 	_card_tear_button.pressed.connect(_on_card_delete_pressed)
 	card_actions.add_child(_card_tear_button)
 
@@ -2598,6 +2708,7 @@ func _build_postit_column(columns: HBoxContainer) -> void:
 	_postit_list = ItemList.new()
 	_postit_list.name = "PostitList"
 	_postit_list.custom_minimum_size = Vector2(0.0, 96.0)
+	_postit_list.focus_mode = Control.FOCUS_NONE
 	_postit_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_postit_list.item_selected.connect(_on_postit_list_selected)
 	right_col.add_child(_postit_list)
@@ -2649,6 +2760,20 @@ func _on_prev_pressed() -> void:
 func _on_next_pressed() -> void:
 	if _projection != null and _current_item_index < _projection.items.size() - 1:
 		_select_item(_current_item_index + 1)
+
+
+func _on_text_field_gui_input(event: InputEvent, field: Control) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+		if field != null:
+			field.release_focus()
+			field.accept_event()
+		if _has_active_postit_interaction():
+			_cancel_active_postit_interaction()
+		else:
+			close_reader()
 
 
 func _on_pdf_mode_toggled() -> void:

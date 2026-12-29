@@ -236,6 +236,7 @@ func _build_ui() -> void:
 
 	_close_button = Button.new()
 	_close_button.text = Localization.t("import.close")
+	_close_button.focus_mode = Control.FOCUS_NONE
 	_close_button.pressed.connect(close_dialog)
 	top_bar.add_child(_close_button)
 
@@ -251,15 +252,18 @@ func _build_ui() -> void:
 	_path_input.placeholder_text = Localization.t("import.path_placeholder")
 	_path_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_path_input.text_submitted.connect(_on_path_submitted)
+	_path_input.gui_input.connect(_on_line_edit_gui_input.bind(_path_input))
 	path_row.add_child(_path_input)
 
 	_pick_folder_button = Button.new()
 	_pick_folder_button.text = Localization.t("import.pick_folder")
+	_pick_folder_button.focus_mode = Control.FOCUS_NONE
 	_pick_folder_button.pressed.connect(_on_pick_folder_pressed)
 	path_row.add_child(_pick_folder_button)
 
 	_pick_file_button = Button.new()
 	_pick_file_button.text = Localization.t("import.pick_file")
+	_pick_file_button.focus_mode = Control.FOCUS_NONE
 	_pick_file_button.pressed.connect(_on_pick_file_pressed)
 	path_row.add_child(_pick_file_button)
 
@@ -277,6 +281,7 @@ func _build_ui() -> void:
 
 	_title_input = LineEdit.new()
 	_title_input.placeholder_text = Localization.t("import.title_placeholder")
+	_title_input.gui_input.connect(_on_line_edit_gui_input.bind(_title_input))
 	title_col.add_child(_title_input)
 
 	var color_col: VBoxContainer = VBoxContainer.new()
@@ -289,6 +294,7 @@ func _build_ui() -> void:
 
 	_color_input = LineEdit.new()
 	_color_input.placeholder_text = Localization.t("import.color_placeholder")
+	_color_input.gui_input.connect(_on_line_edit_gui_input.bind(_color_input))
 	color_col.add_child(_color_input)
 
 	var action_row: HBoxContainer = HBoxContainer.new()
@@ -299,6 +305,7 @@ func _build_ui() -> void:
 	_cancel_button = Button.new()
 	_cancel_button.name = "CancelImportButton"
 	_cancel_button.text = Localization.t("import.cancel")
+	_cancel_button.focus_mode = Control.FOCUS_NONE
 	_cancel_button.custom_minimum_size = Vector2(110.0, 0.0)
 	_cancel_button.visible = false
 	_cancel_button.disabled = true
@@ -308,6 +315,7 @@ func _build_ui() -> void:
 	_import_button = Button.new()
 	_import_button.name = "ImportButton"
 	_import_button.text = Localization.t("import.import_button")
+	_import_button.focus_mode = Control.FOCUS_NONE
 	_import_button.custom_minimum_size = Vector2(140.0, 0.0)
 	_import_button.pressed.connect(_on_import_pressed)
 	action_row.add_child(_import_button)
@@ -361,6 +369,17 @@ func _build_ui() -> void:
 	_file_dialog.dir_selected.connect(_on_file_dialog_selected)
 	_file_dialog.file_selected.connect(_on_file_dialog_selected)
 	add_child(_file_dialog)
+
+
+func _on_line_edit_gui_input(event: InputEvent, field: LineEdit) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+		if field != null:
+			field.release_focus()
+			field.accept_event()
+		close_dialog()
 
 
 func _on_pick_folder_pressed() -> void:

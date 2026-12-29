@@ -90,6 +90,17 @@ static func format_count_label(count: int, singular: String, plural: String) -> 
 	return "%d %s" % [count, singular if count == 1 else plural]
 
 
+func _on_line_edit_gui_input(event: InputEvent, field: LineEdit) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+		if field != null:
+			field.release_focus()
+			field.accept_event()
+		close_manager()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
@@ -463,10 +474,12 @@ func _build_ui() -> void:
 	_filter_input.name = "SourceFilterInput"
 	_filter_input.placeholder_text = Localization.t("library.filter_placeholder")
 	_filter_input.text_changed.connect(func(_text: String) -> void: _rebuild_source_list())
+	_filter_input.gui_input.connect(_on_line_edit_gui_input.bind(_filter_input))
 	left_col.add_child(_filter_input)
 
 	_source_list = ItemList.new()
 	_source_list.name = "SourceList"
+	_source_list.focus_mode = Control.FOCUS_NONE
 	_source_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_source_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var list_style: StyleBoxFlat = StyleBoxFlat.new()
@@ -569,11 +582,13 @@ func _build_ui() -> void:
 	_rename_input.name = "RenameInput"
 	_rename_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rename_input.text_submitted.connect(func(new_text: String) -> void: request_rename_selected(new_text))
+	_rename_input.gui_input.connect(_on_line_edit_gui_input.bind(_rename_input))
 	rename_row.add_child(_rename_input)
 
 	_rename_button = Button.new()
 	_rename_button.name = "RenameButton"
 	_rename_button.text = Localization.t("library.rename_button")
+	_rename_button.focus_mode = Control.FOCUS_NONE
 	_rename_button.pressed.connect(func() -> void: request_rename_selected(_rename_input.text))
 	rename_row.add_child(_rename_button)
 
@@ -615,11 +630,13 @@ func _build_ui() -> void:
 	_color_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_color_input.text_changed.connect(func(txt: String) -> void: _update_color_preview(txt))
 	_color_input.text_submitted.connect(func(txt: String) -> void: request_recolor_selected(txt))
+	_color_input.gui_input.connect(_on_line_edit_gui_input.bind(_color_input))
 	color_row.add_child(_color_input)
 
 	_recolor_button = Button.new()
 	_recolor_button.name = "RecolorButton"
 	_recolor_button.text = Localization.t("library.recolor_button")
+	_recolor_button.focus_mode = Control.FOCUS_NONE
 	_recolor_button.pressed.connect(func() -> void: request_recolor_selected(_color_input.text))
 	color_row.add_child(_recolor_button)
 

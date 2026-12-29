@@ -939,6 +939,7 @@ func _build_ui() -> void:
 	_update_check_button = Button.new()
 	_update_check_button.name = "CheckUpdatesButton"
 	_update_check_button.text = Localization.t("update.check")
+	_update_check_button.focus_mode = Control.FOCUS_NONE
 	_update_check_button.pressed.connect(_on_update_check_pressed)
 	form.add_child(_update_check_button)
 
@@ -951,6 +952,7 @@ func _build_ui() -> void:
 	_update_open_release_button = Button.new()
 	_update_open_release_button.name = "OpenReleaseButton"
 	_update_open_release_button.text = Localization.t("update.open_release")
+	_update_open_release_button.focus_mode = Control.FOCUS_NONE
 	_update_open_release_button.visible = false
 	_update_open_release_button.pressed.connect(_on_open_release_pressed)
 	form.add_child(_update_open_release_button)

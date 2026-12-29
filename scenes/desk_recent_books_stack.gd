@@ -121,7 +121,7 @@ func configure_recent_books(entries: Array[Dictionary]) -> void:
 		book_node.name = "RecentBook_%02d" % idx
 		book_node.mesh = ShelfBlock.get_closed_book_mesh(book_size, rib_count)
 		var mesh_scale: Vector3 = ShelfBlock.get_closed_book_mesh_scale(book_size)
-		book_node.transform = Transform3D(book_basis.scaled(mesh_scale), book_center)
+		book_node.transform = Transform3D(book_basis * Basis.from_scale(mesh_scale), book_center)
 		book_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 		var base_cover_mat: StandardMaterial3D = _material_factory.get_book_cover_material(

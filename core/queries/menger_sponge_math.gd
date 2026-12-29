@@ -11,6 +11,10 @@ const PLAYER_RADIUS: float = 0.42
 const SPAWN_POSITION: Vector3 = Vector3(0.0, FLOOR_Y, 0.0)
 const RETURN_BEACON_POSITION: Vector3 = Vector3(0.0, FLOOR_Y, -10.5)
 
+static var _cached_relic_niche_anchors: Array[Dictionary] = []
+static var _cached_skewable_corner_pillar_indices: PackedInt32Array = PackedInt32Array()
+static var _skewable_pillars_cached: bool = false
+
 
 static func is_level2_voxel_solid(gx: int, gy: int, gz: int) -> bool:
 	if gx < 0 or gx >= GRID_DIM or gy < 0 or gy >= GRID_DIM or gz < 0 or gz >= GRID_DIM:
@@ -233,58 +237,67 @@ static func resolve_walk_step_with_sector_delta(
 
 
 static func get_relic_niche_anchors() -> Array[Dictionary]:
-	var anchors: Array[Dictionary] = [
-		{
-			"id": "north_west",
-			"wall_pos": Vector3(-4.5, FLOOR_Y, 9.0),
-			"stand_pos": Vector3(-3.6, FLOOR_Y, 9.0),
-			"normal": Vector3.RIGHT,
-		},
-		{
-			"id": "north_east",
-			"wall_pos": Vector3(4.5, FLOOR_Y, 9.0),
-			"stand_pos": Vector3(3.6, FLOOR_Y, 9.0),
-			"normal": Vector3.LEFT,
-		},
-		{
-			"id": "south_west",
-			"wall_pos": Vector3(-9.0, FLOOR_Y, -4.5),
-			"stand_pos": Vector3(-9.0, FLOOR_Y, -3.6),
-			"normal": Vector3.BACK,
-		},
-		{
-			"id": "south_east",
-			"wall_pos": Vector3(9.0, FLOOR_Y, 4.5),
-			"stand_pos": Vector3(9.0, FLOOR_Y, 3.6),
-			"normal": Vector3.FORWARD,
-		},
-	]
-	for anchor: Dictionary in anchors:
-		var normal: Vector3 = anchor["normal"] as Vector3
-		anchor["yaw_rad"] = atan2(normal.x, normal.z)
-	return anchors
+	if _cached_relic_niche_anchors.is_empty():
+		var anchors: Array[Dictionary] = [
+			{
+				"id": "north_west",
+				"wall_pos": Vector3(-4.5, FLOOR_Y, 9.0),
+				"stand_pos": Vector3(-3.6, FLOOR_Y, 9.0),
+				"normal": Vector3.RIGHT,
+			},
+			{
+				"id": "north_east",
+				"wall_pos": Vector3(4.5, FLOOR_Y, 9.0),
+				"stand_pos": Vector3(3.6, FLOOR_Y, 9.0),
+				"normal": Vector3.LEFT,
+			},
+			{
+				"id": "south_west",
+				"wall_pos": Vector3(-9.0, FLOOR_Y, -4.5),
+				"stand_pos": Vector3(-9.0, FLOOR_Y, -3.6),
+				"normal": Vector3.BACK,
+			},
+			{
+				"id": "south_east",
+				"wall_pos": Vector3(9.0, FLOOR_Y, 4.5),
+				"stand_pos": Vector3(9.0, FLOOR_Y, 3.6),
+				"normal": Vector3.FORWARD,
+			},
+		]
+		for anchor: Dictionary in anchors:
+			var normal: Vector3 = anchor["normal"] as Vector3
+			anchor["yaw_rad"] = atan2(normal.x, normal.z)
+		_cached_relic_niche_anchors = anchors
+
+	var copy: Array[Dictionary] = []
+	for anchor: Dictionary in _cached_relic_niche_anchors:
+		copy.append(anchor.duplicate())
+	return copy
 
 
 static func get_skewable_corner_pillar_indices() -> PackedInt32Array:
-	var indices: PackedInt32Array = PackedInt32Array()
-	var seen_positions: Dictionary = {}
-	var transforms: Array[Transform3D] = build_render_instance_transforms(true)
-	for idx: int in range(transforms.size()):
-		var origin: Vector3 = transforms[idx].origin
-		if not (is_equal_approx(origin.y, -3.0) or is_equal_approx(origin.y, 0.0)):
-			continue
-		var wrapped: Vector3 = wrap_toroidal_xz(origin)
-		var adjacent_to_corridor: bool = (
-			absf(absf(wrapped.x) - 4.5) <= SUB_CUBE_SIZE * 0.5
-			or absf(absf(wrapped.z) - 4.5) <= SUB_CUBE_SIZE * 0.5
-		)
-		if not adjacent_to_corridor:
-			continue
-		if not is_point_inside_solid(Vector3(wrapped.x, origin.y, wrapped.z)):
-			continue
-		var key: String = "%.1f|%.1f|%.1f" % [wrapped.x, origin.y, wrapped.z]
-		if seen_positions.has(key):
-			continue
-		seen_positions[key] = true
-		indices.append(idx)
-	return indices
+	if not _skewable_pillars_cached:
+		var indices: PackedInt32Array = PackedInt32Array()
+		var seen_positions: Dictionary = {}
+		var transforms: Array[Transform3D] = build_render_instance_transforms(true)
+		for idx: int in range(transforms.size()):
+			var origin: Vector3 = transforms[idx].origin
+			if not (is_equal_approx(origin.y, -3.0) or is_equal_approx(origin.y, 0.0)):
+				continue
+			var wrapped: Vector3 = wrap_toroidal_xz(origin)
+			var adjacent_to_corridor: bool = (
+				absf(absf(wrapped.x) - 4.5) <= SUB_CUBE_SIZE * 0.5
+				or absf(absf(wrapped.z) - 4.5) <= SUB_CUBE_SIZE * 0.5
+			)
+			if not adjacent_to_corridor:
+				continue
+			if not is_point_inside_solid(Vector3(wrapped.x, origin.y, wrapped.z)):
+				continue
+			var key: String = "%.1f|%.1f|%.1f" % [wrapped.x, origin.y, wrapped.z]
+			if seen_positions.has(key):
+				continue
+			seen_positions[key] = true
+			indices.append(idx)
+		_cached_skewable_corner_pillar_indices = indices
+		_skewable_pillars_cached = true
+	return _cached_skewable_corner_pillar_indices.duplicate()

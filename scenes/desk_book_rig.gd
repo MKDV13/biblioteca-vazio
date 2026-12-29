@@ -385,6 +385,7 @@ func set_book_key(book_key: String) -> void:
 	clear_live_pages()
 	_has_reading_progress = false
 	_reading_progress = 0.5
+	_has_source_dimensions = false
 	_book_key = book_key
 	if _book_root != null:
 		_refresh_cover_material()
@@ -1350,7 +1351,7 @@ func _step_transit_arc(t: float) -> void:
 	var blended_quat: Quaternion = start_quat.slerp(end_quat, t)
 	var spin_quat: Quaternion = Quaternion(Vector3.UP, sin(t * PI) * _transit_spin_rad)
 	var final_scale: Vector3 = _transit_start_scale.lerp(_transit_end_scale, t)
-	var final_basis: Basis = Basis(blended_quat * spin_quat).scaled(final_scale)
+	var final_basis: Basis = Basis(blended_quat * spin_quat) * Basis.from_scale(final_scale)
 
 	_transit_mesh.global_transform = Transform3D(final_basis, pos)
 

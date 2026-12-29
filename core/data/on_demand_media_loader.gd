@@ -82,7 +82,7 @@ func load_item(
 		)
 	elif clean_locator.begins_with("zip:") or clean_locator.begins_with("zip_row:"):
 		result = _load_zip_locator(raw_path, clean_locator)
-	elif FileAccess.file_exists(raw_path):
+	elif _file_or_resource_exists(raw_path):
 		var ext: String = raw_path.get_extension().to_lower()
 		if ext == "csv" and clean_locator.begins_with("row:"):
 			result = _load_csv_row_from_file(raw_path, clean_locator.substr(4).strip_edges())
@@ -145,6 +145,26 @@ func peek_cached(
 	if _cache.has(base_key):
 		return _cache[base_key] as MediaLoadResult
 	return null
+
+
+func put_cached(
+	source: SourceRecord,
+	locator: String,
+	result: MediaLoadResult,
+	_prefer_image: bool = false,
+	max_side: int = SidecarRunner.DEFAULT_RENDER_MAX_SIDE
+) -> void:
+	if source == null or source.path.strip_edges().is_empty() or result == null or not result.ok:
+		return
+	var raw_path: String = source.path.strip_edges()
+	var clean_locator: String = _normalize_locator_preserving_sheet_name(locator)
+	var base_key: String = _make_cache_key(source.id, raw_path, clean_locator)
+	var is_pdf_page: bool = _is_pdf_page_request(raw_path, clean_locator)
+	var safe_max_side: int = maxi(max_side, 64)
+	var store_key: String = base_key
+	if is_pdf_page:
+		store_key = base_key + (_pdf_image_suffix(safe_max_side) if result.kind == "image" else ":txt")
+	_put_cache(store_key, result)
 
 
 func preload_neighbors(items: Array[ShelfItem], current_index: int) -> void:
@@ -286,14 +306,14 @@ func _load_file_locator(
 	var target_path: String = ""
 	if _directory_exists(raw_path):
 		target_path = raw_path.path_join(rel_raw)
-		if not FileAccess.file_exists(target_path):
+		if not _file_or_resource_exists(target_path):
 			return MediaLoadResult.failure(
 				"missing",
 				"FILE_NOT_FOUND",
 				Localization.t("media.err_file_not_found_in_dir", {"rel": rel_raw, "dir": raw_path}),
 				target_path
 			)
-	elif FileAccess.file_exists(raw_path):
+	elif _file_or_resource_exists(raw_path):
 		if raw_path.get_file() != rel_raw:
 			return MediaLoadResult.failure(
 				"missing",
@@ -636,7 +656,7 @@ func _load_from_directory_locator(dir_path: String, clean_locator: String) -> Me
 	for prefix: String in prefixes:
 		for ext: String in DIRECT_CANDIDATE_EXTENSIONS:
 			var candidate: String = dir_path.path_join("%s.%s" % [prefix, ext])
-			if FileAccess.file_exists(candidate):
+			if _file_or_resource_exists(candidate):
 				return _load_direct_file(candidate)
 
 	return MediaLoadResult.failure(
@@ -651,7 +671,15 @@ func _load_direct_file(path: String) -> MediaLoadResult:
 	var ext: String = path.get_extension().to_lower()
 	if IMAGE_EXTENSIONS.has(ext):
 		var access_path: String = _resolve_access_path(path)
-		var loaded_image: Image = Image.load_from_file(access_path)
+		var loaded_image: Image = null
+		if FileAccess.file_exists(access_path):
+			loaded_image = Image.load_from_file(access_path)
+		if (loaded_image == null or loaded_image.is_empty()) and access_path.begins_with("res://") and ResourceLoader.exists(access_path):
+			var res: Resource = ResourceLoader.load(access_path)
+			if res is Texture2D:
+				loaded_image = (res as Texture2D).get_image()
+			elif res is Image:
+				loaded_image = res as Image
 		if loaded_image == null or loaded_image.is_empty():
 			return MediaLoadResult.failure(
 				"unsupported",
@@ -850,6 +878,15 @@ func _get_file_mtime(path: String) -> int:
 	if not FileAccess.file_exists(access_path):
 		return -1
 	return FileAccess.get_modified_time(access_path)
+
+
+func _file_or_resource_exists(path: String) -> bool:
+	if FileAccess.file_exists(path):
+		return true
+	var clean: String = AdapterUtils.normalize_slashes(path)
+	if clean.begins_with("res://") and IMAGE_EXTENSIONS.has(clean.get_extension().to_lower()):
+		return ResourceLoader.exists(clean)
+	return false
 
 
 func _directory_exists(path: String) -> bool:

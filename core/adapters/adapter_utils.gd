@@ -13,7 +13,13 @@ const ID_HEADERS: Array[String] = ["id", "locator"]
 
 
 static func normalize_slashes(path: String) -> String:
-	var clean: String = path.strip_edges().replace("\\", "/")
+	var clean: String = path.strip_edges()
+	while clean.length() >= 2 and (
+		(clean.begins_with("\"") and clean.ends_with("\""))
+		or (clean.begins_with("'") and clean.ends_with("'"))
+	):
+		clean = clean.substr(1, clean.length() - 2).strip_edges()
+	clean = clean.replace("\\", "/")
 	if clean.is_empty():
 		return ""
 

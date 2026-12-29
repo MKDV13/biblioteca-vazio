@@ -316,8 +316,10 @@ func set_muted(muted: bool) -> void:
 		return
 	if _muted:
 		_ambient_player.stop()
+		_apply_ambient_player_state()
 		if _rain_player != null:
 			_rain_player.stop()
+		_apply_rain_player_state()
 		if _distant_player != null:
 			_distant_player.stop()
 			_distant_player.stream = null
@@ -331,8 +333,9 @@ func set_muted(muted: bool) -> void:
 				if idx < _sfx_3d_transient.size() and _sfx_3d_transient[idx]:
 					p3d.stream = null
 					_sfx_3d_transient[idx] = false
-	elif not _is_headless:
-		if _ambient_player.stream != null and not _ambient_player.playing:
+	else:
+		_apply_ambient_player_state()
+		if not _is_headless and _ambient_player.stream != null and not _ambient_player.playing:
 			_ambient_player.play()
 		_apply_rain_player_state()
 
@@ -688,16 +691,38 @@ func get_ambient_stream() -> AudioStreamWAV:
 
 func set_menger_mode(active: bool) -> void:
 	_menger_mode = active
-	if _ambient_player == null:
+	if not active:
+		_stop_active_menger_cues()
+		_ambient_duck_hold_remaining = 0.0
+		_ambient_duck_target = 1.0
+		_ambient_duck_factor = 1.0
+	if _ambient_player != null:
+		var next_stream: AudioStreamWAV = _get_menger_ambient_stream() if active else get_ambient_stream()
+		if _ambient_player.stream != next_stream:
+			_ambient_player.stop()
+			_ambient_player.stream = next_stream
+		_apply_ambient_player_state()
+		if not _is_headless and not _muted and next_stream != null and not _ambient_player.playing:
+			_ambient_player.play()
+	_apply_rain_player_state()
+	_sync_process_state()
+
+
+func _stop_active_menger_cues() -> void:
+	if _menger_sfx_cache.is_empty():
 		return
-	var next_stream: AudioStreamWAV = _get_menger_ambient_stream() if active else get_ambient_stream()
-	if _ambient_player.stream == next_stream:
-		return
-	_ambient_player.stop()
-	_ambient_player.stream = next_stream
-	_apply_ambient_player_state()
-	if not _is_headless and not _muted and next_stream != null:
-		_ambient_player.play()
+	var menger_streams: Array = _menger_sfx_cache.values()
+	for p2d: AudioStreamPlayer in _sfx_2d_pool:
+		if is_instance_valid(p2d) and p2d.stream != null and menger_streams.has(p2d.stream):
+			p2d.stop()
+			p2d.stream = null
+	for idx: int in range(_sfx_3d_pool.size()):
+		var p3d: AudioStreamPlayer3D = _sfx_3d_pool[idx]
+		if is_instance_valid(p3d) and p3d.stream != null and menger_streams.has(p3d.stream):
+			p3d.stop()
+			p3d.stream = null
+			if idx < _sfx_3d_transient.size():
+				_sfx_3d_transient[idx] = false
 
 
 func is_menger_mode() -> bool:
@@ -937,10 +962,11 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 			pcm = _synthesize_book_cover_open_pcm()
 		buffers[key] = pcm
 
-	if _is_prewarm_cancelled(job):
-		return
-	job["buffers"] = buffers
-	job["done"] = true
+	_prewarm_mutex.lock()
+	if not bool(job.get("cancel", false)):
+		job["buffers"] = buffers
+		job["done"] = true
+	_prewarm_mutex.unlock()
 
 
 func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
@@ -1030,6 +1056,11 @@ func _apply_ambient_player_state() -> void:
 
 func _apply_rain_player_state() -> void:
 	if _rain_player == null:
+		return
+	if _menger_mode:
+		_rain_player.volume_db = SILENT_MASTER_VOLUME_DB
+		if _rain_player.playing:
+			_rain_player.stop()
 		return
 	var active_intensity: float = clampf(_current_rain_intensity * _ambient_duck_factor, 0.0, 1.0)
 	if _muted or active_intensity <= 0.002 or _master_volume <= 0.001:

@@ -121,8 +121,10 @@ func retreat_and_free() -> void:
 			tween.tween_callback(queue_free)
 		else:
 			queue_free()
-	elif _head_pivot != null and is_instance_valid(_head_pivot):
-		_head_pivot.position.x = _pivot_hidden_x
+	else:
+		if _head_pivot != null and is_instance_valid(_head_pivot):
+			_head_pivot.position.x = _pivot_hidden_x
+		queue_free()
 
 
 func cancel_immediately() -> void:

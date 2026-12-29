@@ -14,6 +14,7 @@ var _path: String = DEFAULT_PATH
 var _entries: Dictionary = {}
 var _next_discovered_order: int = 1
 var _dirty: bool = false
+var _external_catalog_paths_override: Array[String] = []
 
 
 func set_storage_path(path: String) -> void:
@@ -447,12 +448,32 @@ func _load_single_file(path: String) -> bool:
 	if not (raw_entries_var is Dictionary):
 		return false
 
+	var external_paths: Array[String] = (
+		_external_catalog_paths_override
+		if not _external_catalog_paths_override.is_empty()
+		else ApocryphaCatalog.EXTERNAL_BOOKS_PATHS
+	)
+	var external_catalog_available: bool = true
+	for ext_path: String in external_paths:
+		var ext_file: FileAccess = FileAccess.open(ext_path, FileAccess.READ)
+		if ext_file == null:
+			push_error("ApocryphaStateStore: falha ao abrir catálogo externo '%s' (código %d); IDs existentes preservados." % [
+				ext_path,
+				FileAccess.get_open_error(),
+			])
+			external_catalog_available = false
+			break
+		ext_file.close()
+	if external_catalog_available and _external_catalog_paths_override.is_empty() and ApocryphaCatalog.get_external_book_count() <= 0:
+		push_error("ApocryphaStateStore: catálogo externo de apócrifos indisponível ou vazio; IDs existentes preservados.")
+		external_catalog_available = false
+
 	var sanitized: Dictionary = {}
 	var max_order: int = 0
 	var raw_entries: Dictionary = raw_entries_var as Dictionary
 	for key_var: Variant in raw_entries.keys():
 		var book_id: String = str(key_var).strip_edges()
-		if book_id.is_empty() or ApocryphaCatalog.get_book_by_id(book_id).is_empty():
+		if book_id.is_empty() or (external_catalog_available and ApocryphaCatalog.get_book_by_id(book_id).is_empty()):
 			continue
 		var entry_var: Variant = raw_entries[key_var]
 		if not (entry_var is Dictionary):

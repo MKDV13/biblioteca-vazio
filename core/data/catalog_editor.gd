@@ -32,7 +32,16 @@ static func clone_snapshot(snapshot: CatalogSnapshot) -> CatalogSnapshot:
 	for anchor: AnchorRecord in snapshot.anchors:
 		if anchor == null:
 			continue
-		cloned_anchors.append(anchor)
+		cloned_anchors.append(AnchorRecord.new(
+			anchor.id,
+			anchor.source_id,
+			anchor.locator,
+			anchor.title,
+			anchor.date,
+			anchor.note,
+			anchor.tags.duplicate(),
+			anchor.meta.duplicate(true)
+		))
 
 	return CatalogSnapshot.new(
 		snapshot.schema_version,

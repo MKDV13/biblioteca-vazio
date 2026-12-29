@@ -32,6 +32,7 @@ var _ui_built: bool = false
 var _syncing_ui: bool = false
 var _selected_index: int = 0
 var _has_active_shelves: bool = false
+var _menger_mode: bool = false
 var _master_volume: float = 0.8
 var _events_enabled: bool = true
 var _audio_muted: bool = false
@@ -45,6 +46,9 @@ var _last_item_count: int = 0
 
 var _scroll_container: ScrollContainer = null
 var _content_vbox: VBoxContainer = null
+var _shelves_row: HBoxContainer = null
+var _tag_divider: ColorRect = null
+var _tag_row: HBoxContainer = null
 var _action_buttons: Array[Button] = []
 var _title_label: Label = null
 var _tag_header_label: Label = null
@@ -96,6 +100,7 @@ func _ensure_ui_built() -> void:
 		"item_word": Localization.t("pause.item_plural"),
 	})
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	focus_mode = Control.FOCUS_ALL
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_styles()
 	_build_ui()
@@ -285,6 +290,7 @@ func _build_ui() -> void:
 	_register_action_button(_resume_button)
 
 	var shelves_row: HBoxContainer = HBoxContainer.new()
+	_shelves_row = shelves_row
 	shelves_row.add_theme_constant_override("separation", 6)
 	root_vbox.add_child(shelves_row)
 
@@ -335,7 +341,8 @@ func _build_ui() -> void:
 	root_vbox.add_child(_quit_button)
 	_register_action_button(_quit_button)
 
-	root_vbox.add_child(_make_divider())
+	_tag_divider = _make_divider()
+	root_vbox.add_child(_tag_divider)
 
 	# Filtro rápido por tag
 	_tag_header_label = Label.new()
@@ -345,6 +352,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(_tag_header_label)
 
 	var tag_row: HBoxContainer = HBoxContainer.new()
+	_tag_row = tag_row
 	tag_row.add_theme_constant_override("separation", 6)
 	root_vbox.add_child(tag_row)
 
@@ -365,6 +373,7 @@ func _build_ui() -> void:
 	_tag_input.add_theme_color_override("font_placeholder_color", COLOR_MUTED_TEXT)
 	_style_line_edit(_tag_input)
 	_tag_input.text_submitted.connect(_on_tag_input_submitted)
+	_tag_input.gui_input.connect(_on_tag_input_gui_input)
 	tag_row.add_child(_tag_input)
 
 	_filter_button = _create_secondary_button("PauseFilterButton", Localization.t("pause.filter_button"))
@@ -516,8 +525,35 @@ func _apply_button_selection(index: int, focus_node: bool) -> void:
 			continue
 		var is_selected: bool = (i == _selected_index)
 		btn.add_theme_stylebox_override("normal", _style_btn_selected if is_selected else _style_btn_normal)
-		if is_selected and focus_node and is_inside_tree():
-			btn.grab_focus()
+		if is_selected:
+			if _scroll_container != null and is_inside_tree() and btn.is_inside_tree():
+				_scroll_container.ensure_control_visible(btn)
+			if focus_node and is_inside_tree():
+				btn.grab_focus()
+
+
+func _find_next_selectable_index(start: int, delta_dir: int) -> int:
+	var count: int = _action_buttons.size()
+	if count <= 0:
+		return 0
+	for offset: int in range(1, count + 1):
+		var candidate_idx: int = posmod(start + delta_dir * offset, count)
+		var btn: Button = _action_buttons[candidate_idx]
+		if btn != null and btn.visible and not btn.disabled:
+			return candidate_idx
+	return 0
+
+
+func _on_tag_input_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+		if _tag_input != null:
+			_tag_input.release_focus()
+			_tag_input.accept_event()
+		close_menu()
+		resume_requested.emit()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -538,20 +574,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 	match key_event.keycode:
 		KEY_DOWN:
-			var next_idx: int = (_selected_index + 1) % maxi(_action_buttons.size(), 1)
+			var next_idx: int = _find_next_selectable_index(_selected_index, 1)
 			_apply_button_selection(next_idx, false)
 			_mark_input_handled()
 			return
 		KEY_UP:
-			var count: int = maxi(_action_buttons.size(), 1)
-			var prev_idx: int = (_selected_index - 1 + count) % count
+			var prev_idx: int = _find_next_selectable_index(_selected_index, -1)
 			_apply_button_selection(prev_idx, false)
 			_mark_input_handled()
 			return
 		KEY_ENTER, KEY_KP_ENTER:
 			if _selected_index >= 0 and _selected_index < _action_buttons.size():
 				var target: Button = _action_buttons[_selected_index]
-				if target != null and not target.disabled:
+				if target != null and target.visible and not target.disabled:
 					target.pressed.emit()
 			_mark_input_handled()
 			return
@@ -637,7 +672,7 @@ func set_available_tags(tags: Array[String]) -> void:
 		if label == previous_tag:
 			restored_idx = idx
 	_tag_selector.selected = restored_idx
-	_tag_selector.disabled = false
+	_tag_selector.disabled = _menger_mode
 
 
 func set_events_enabled(enabled: bool) -> void:
@@ -675,6 +710,39 @@ func set_has_active_shelves(active: bool) -> void:
 	if _collapse_button != null:
 		_collapse_button.add_theme_color_override("font_color", COLOR_TITLE if active else COLOR_MUTED_TEXT)
 		_collapse_button.tooltip_text = "" if active else Localization.t("pause.no_active_shelves_tooltip")
+
+
+func set_menger_mode(active: bool) -> void:
+	_ensure_ui_built()
+	_menger_mode = active
+	for btn: Button in [
+		_raise_all_button,
+		_collapse_button,
+		_search_button,
+		_import_button,
+		_manager_button,
+	]:
+		if btn != null:
+			btn.disabled = active
+			btn.visible = not active
+	if _shelves_row != null:
+		_shelves_row.visible = not active
+	if _tag_divider != null:
+		_tag_divider.visible = not active
+	if _tag_header_label != null:
+		_tag_header_label.visible = not active
+	if _tag_row != null:
+		_tag_row.visible = not active
+	if _tag_selector != null:
+		_tag_selector.disabled = active or _tag_values.is_empty()
+	if _tag_input != null:
+		_tag_input.editable = not active
+	if _filter_button != null:
+		_filter_button.disabled = active
+	if active and _selected_index >= 0 and _selected_index < _action_buttons.size():
+		var current_btn: Button = _action_buttons[_selected_index]
+		if current_btn == null or not current_btn.visible or current_btn.disabled:
+			_apply_button_selection(0, false)
 
 
 func _on_resume_pressed() -> void:

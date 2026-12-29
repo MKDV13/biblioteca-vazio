@@ -105,12 +105,12 @@ func reset_defaults() -> void:
 
 func clamp_all() -> void:
 	language = Localization.normalize_locale(language)
-	master_volume = clampf(master_volume, MIN_VOLUME, MAX_VOLUME)
-	ambient_volume = clampf(ambient_volume, MIN_VOLUME, MAX_VOLUME)
-	sfx_volume = clampf(sfx_volume, MIN_VOLUME, MAX_VOLUME)
+	master_volume = _safe_clampf(master_volume, MIN_VOLUME, MAX_VOLUME, 1.0)
+	ambient_volume = _safe_clampf(ambient_volume, MIN_VOLUME, MAX_VOLUME, 1.0)
+	sfx_volume = _safe_clampf(sfx_volume, MIN_VOLUME, MAX_VOLUME, 1.0)
 
-	mouse_sensitivity = clampf(mouse_sensitivity, MIN_MOUSE_SENSITIVITY, MAX_MOUSE_SENSITIVITY)
-	fov_deg = clampf(fov_deg, MIN_FOV_DEG, MAX_FOV_DEG)
+	mouse_sensitivity = _safe_clampf(mouse_sensitivity, MIN_MOUSE_SENSITIVITY, MAX_MOUSE_SENSITIVITY, 0.0025)
+	fov_deg = _safe_clampf(fov_deg, MIN_FOV_DEG, MAX_FOV_DEG, 62.0)
 
 	var clean_mood: String = mood_preset.strip_edges().to_lower()
 	mood_preset = clean_mood if VALID_MOOD_PRESETS.has(clean_mood) else "amber_vigil"
@@ -121,7 +121,7 @@ func clamp_all() -> void:
 	var clean_arch: String = architecture_mode.strip_edges().to_lower()
 	architecture_mode = clean_arch if VALID_ARCHITECTURE_MODES.has(clean_arch) else "organic"
 
-	grain_intensity = clampf(grain_intensity, MIN_GRAIN_INTENSITY, MAX_GRAIN_INTENSITY)
+	grain_intensity = _safe_clampf(grain_intensity, MIN_GRAIN_INTENSITY, MAX_GRAIN_INTENSITY, 1.0)
 	horror_intensity = clampi(horror_intensity, MIN_HORROR_INTENSITY, MAX_HORROR_INTENSITY)
 
 	var sanitized_phobias: Dictionary = {}
@@ -154,6 +154,13 @@ func load_from_path(path: String = DEFAULT_PATH) -> int:
 
 	var config: ConfigFile = ConfigFile.new()
 	var err: Error = config.load(clean_path)
+	if err != OK:
+		var prev_path: String = clean_path + ".prev"
+		if FileAccess.file_exists(prev_path):
+			var prev_config: ConfigFile = ConfigFile.new()
+			if prev_config.load(prev_path) == OK:
+				config = prev_config
+				err = OK
 	if err != OK:
 		return err
 
@@ -402,17 +409,31 @@ static func resolve_initial_locale_from_os(os_locale: String = OS.get_locale()) 
 	return Localization.DEFAULT_LOCALE
 
 
+static func _safe_clampf(value: float, min_val: float, max_val: float, fallback: float) -> float:
+	if is_nan(value) or is_inf(value):
+		return clampf(fallback, min_val, max_val)
+	return clampf(value, min_val, max_val)
+
+
 static func _read_float(value: Variant, fallback: float) -> float:
+	var result: float = fallback
 	if value is float:
-		return value as float
-	if value is int:
-		return float(value as int)
-	return fallback
+		result = value as float
+	elif value is int:
+		result = float(value as int)
+	else:
+		return fallback
+	if is_nan(result) or is_inf(result):
+		return fallback
+	return result
 
 
 static func _read_int(value: Variant, fallback: int) -> int:
 	if value is int:
 		return value as int
 	if value is float:
-		return int(value as float)
+		var num: float = value as float
+		if is_nan(num) or is_inf(num):
+			return fallback
+		return int(num)
 	return fallback

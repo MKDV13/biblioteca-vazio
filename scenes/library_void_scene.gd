@@ -744,6 +744,7 @@ static func is_admin_panel_allowed(
 
 
 func _ready() -> void:
+	SidecarRunner.cleanup_stale_temp_files()
 	_event_rng.randomize()
 	if DisplayServer.get_name() != "headless":
 		_scheduler.randomize_seed()
@@ -763,7 +764,7 @@ func _ready() -> void:
 	if not _apocrypha_state_path.is_empty():
 		_apocrypha_store.load_from_file(_apocrypha_state_path)
 	_menger_store = MengerExpeditionStore.new()
-	if not _menger_store_path.is_empty() and FileAccess.file_exists(_menger_store_path):
+	if not _menger_store_path.is_empty():
 		_menger_store.load_from_path(_menger_store_path)
 	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
@@ -818,6 +819,19 @@ func _ready() -> void:
 	print("[BOOT_OK]")
 
 
+func _flush_dirty_stores() -> void:
+	if not _auto_save_enabled:
+		return
+	if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
+		_reading_state.save_to_path(_reading_state_path)
+	if _apocrypha_store != null and _apocrypha_store.is_dirty() and not _apocrypha_state_path.is_empty():
+		_apocrypha_store.save_to_file(_apocrypha_state_path)
+	if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
+		_user_settings.save_to_path(_settings_path)
+		_user_settings_dirty = false
+		_user_settings_save_debounce_sec = 0.0
+
+
 func _exit_tree() -> void:
 	_restore_base_window_title()
 	if _scheduler != null:
@@ -835,15 +849,8 @@ func _exit_tree() -> void:
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
 	_async_import_active = false
-	if _auto_save_enabled:
-		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
-			_reading_state.save_to_path(_reading_state_path)
-		if _apocrypha_store != null and _apocrypha_store.is_dirty() and not _apocrypha_state_path.is_empty():
-			_apocrypha_store.save_to_file(_apocrypha_state_path)
-		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
-			_user_settings.save_to_path(_settings_path)
-			_user_settings_dirty = false
-			_user_settings_save_debounce_sec = 0.0
+	_flush_dirty_stores()
+	SidecarRunner.shutdown_daemon()
 	_clear_recent_books_craft(true)
 	if _recent_books_stack != null and is_instance_valid(_recent_books_stack):
 		_recent_books_stack.clear_stack()
@@ -881,13 +888,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					_mark_input_handled()
 				return
 			if key_event.keycode == KEY_F1:
-				_on_help_toggle_requested()
-				_mark_input_handled()
+				if not _async_import_active and not _is_text_input_focused():
+					_on_help_toggle_requested()
+					_mark_input_handled()
 				return
 
 			if key_event.ctrl_pressed and key_event.keycode == KEY_K:
-				_on_search_palette_toggle_requested()
-				_mark_input_handled()
+				if not _in_menger_noclip and not _async_import_active and not _is_text_input_focused():
+					_on_search_palette_toggle_requested()
+					_mark_input_handled()
 				return
 
 			if key_event.keycode == KEY_ESCAPE:
@@ -929,7 +938,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 			if key_event.keycode == KEY_M:
-				_on_open_library_manager_requested()
+				if not _in_menger_noclip:
+					_on_open_library_manager_requested()
 				_mark_input_handled()
 				return
 			if key_event.keycode == KEY_E:
@@ -1085,6 +1095,8 @@ func _notification(what: int) -> void:
 		_restore_base_window_title()
 		if _scheduler != null:
 			_scheduler.get_dread_state().end_window_title_anomaly()
+		_flush_dirty_stores()
+		SidecarRunner.shutdown_daemon()
 	elif what == NOTIFICATION_PREDELETE:
 		if _async_import_worker != null:
 			_async_import_worker.wait_and_cleanup()
@@ -4473,6 +4485,7 @@ func _sync_pause_menu_state() -> void:
 	else:
 		_pause_menu.set_available_tags([])
 	_sync_shelves_raised_ui()
+	_pause_menu.set_menger_mode(_in_menger_noclip)
 	_pause_menu.set_events_enabled(_scheduler.is_enabled())
 	_pause_menu.set_audio_muted(_audio_player != null and _audio_player.is_muted())
 	if _audio_player != null:
@@ -4554,15 +4567,7 @@ func _on_quit_requested() -> void:
 	_restore_base_window_title()
 	if _scheduler != null:
 		_scheduler.get_dread_state().end_window_title_anomaly()
-	if _auto_save_enabled:
-		if _reading_state != null and _reading_state.is_dirty() and not _reading_state_path.is_empty():
-			_reading_state.save_to_path(_reading_state_path)
-		if _apocrypha_store != null and _apocrypha_store.is_dirty() and not _apocrypha_state_path.is_empty():
-			_apocrypha_store.save_to_file(_apocrypha_state_path)
-		if _user_settings != null and _user_settings_dirty and not _settings_path.is_empty():
-			_user_settings.save_to_path(_settings_path)
-			_user_settings_dirty = false
-			_user_settings_save_debounce_sec = 0.0
+	_flush_dirty_stores()
 	if is_inside_tree():
 		get_tree().quit()
 
@@ -4960,10 +4965,20 @@ func refresh_localization() -> void:
 	_invalidate_apocrypha_page_cache(true)
 	if not _active_apocryphal_book_id.is_empty() and _book_anim_state.has_active_book():
 		var refreshed_proj: ShelfProjection = ApocryphaStateStore.build_book_projection(_active_apocryphal_book_id)
+		var is_relic_book: bool = false
+		if refreshed_proj == null:
+			var relic_book_def: Dictionary = _resolve_apocrypha_or_relic_book_def(_active_apocryphal_book_id)
+			if not relic_book_def.is_empty():
+				refreshed_proj = _build_readable_relic_projection(_active_apocryphal_book_id, relic_book_def)
+				is_relic_book = true
 		if refreshed_proj != null and not refreshed_proj.items.is_empty():
 			var total_pages: int = refreshed_proj.items.size()
 			var current_idx: int = clampi(_book_anim_state.item_index, 0, total_pages - 1)
-			var source_id: String = ApocryphaCatalog.make_source_id(_active_apocryphal_book_id)
+			var source_id: String = (
+				"menger:" + _active_apocryphal_book_id
+				if is_relic_book
+				else ApocryphaCatalog.make_source_id(_active_apocryphal_book_id)
+			)
 			var src: SourceRecord = refreshed_proj.items[0].source
 			_carried_projection = refreshed_proj
 			_carried_book_group = ShelfBookGroup.new(
@@ -4980,6 +4995,13 @@ func refresh_localization() -> void:
 				_sync_desk_book_ui(false)
 	elif _book_anim_state.is_open_on_desk():
 		_sync_desk_book_ui(false)
+	if _menger_pedestal_note_open and _reader_panel != null and _reader_panel.visible:
+		_reader_panel.open_ephemeral_note(
+			Localization.t("menger.pedestal_note.title"),
+			Localization.t("menger.pedestal_note.body")
+		)
+	if _in_menger_noclip:
+		_update_menger_hud_status()
 	_sync_pause_menu_state()
 	_sync_shelves_raised_ui()
 
@@ -6699,7 +6721,7 @@ func _check_apocryphal_last_page_hooks() -> void:
 
 
 func _on_raise_all_requested() -> void:
-	if _snapshot == null:
+	if _in_menger_noclip or _snapshot == null:
 		return
 	if _audio_player != null:
 		_audio_player.play_ui_click()
@@ -6717,7 +6739,7 @@ func _on_raise_all_requested() -> void:
 
 
 func _on_filter_tag_requested(raw_tag: String) -> void:
-	if _snapshot == null:
+	if _in_menger_noclip or _snapshot == null:
 		return
 	if _audio_player != null:
 		_audio_player.play_ui_click()
@@ -6739,6 +6761,8 @@ func _on_filter_tag_requested(raw_tag: String) -> void:
 
 
 func _on_collapse_requested() -> void:
+	if _in_menger_noclip:
+		return
 	if _audio_player != null:
 		_audio_player.play_ui_click()
 	_view_mode = "none"
@@ -6761,7 +6785,7 @@ func _on_open_reader_requested() -> void:
 
 
 func _on_open_import_requested() -> void:
-	if _snapshot == null or _import_panel == null:
+	if _in_menger_noclip or _snapshot == null or _import_panel == null:
 		return
 	_prepare_for_modal(_import_panel)
 	_cancel_book_interaction(true)
@@ -6887,7 +6911,7 @@ func _apply_catalog_snapshot_mutation(next_snap: CatalogSnapshot) -> void:
 
 
 func _on_open_library_manager_requested() -> void:
-	if _snapshot == null or _library_manager == null:
+	if _in_menger_noclip or _snapshot == null or _library_manager == null:
 		return
 	if _library_manager.visible:
 		_library_manager.close_manager()
@@ -6904,7 +6928,7 @@ func _on_search_palette_toggle_requested() -> void:
 	if _command_palette.visible:
 		_command_palette.close_palette()
 		return
-	if _snapshot == null:
+	if _in_menger_noclip or _snapshot == null:
 		return
 	_prepare_for_modal(_command_palette)
 	if _audio_player != null:
@@ -8571,11 +8595,37 @@ func _build_pad_keepout_zones(exclude_color: String) -> Dictionary:
 			})
 
 	var rects: Array[Rect2] = [
-		# Pilha de recentes (-0.66, -0.04)
-		Rect2(Vector2(-0.66 - 0.15, -0.04 - 0.18), Vector2(0.30, 0.36)),
+		# Pilha de recentes (RECENT_BOOK_POS_XZ)
+		Rect2(Vector2(RECENT_BOOK_POS_XZ.x - 0.15, RECENT_BOOK_POS_XZ.y - 0.18), Vector2(0.30, 0.36)),
 		# Zona do livro aberto / leitura na mesa
 		Rect2(Vector2(DESK_BOOK_FLAT_POS.x - 0.34, DESK_BOOK_FLAT_POS.z - 0.22), Vector2(0.68, 0.44)),
 	]
+	if _menger_store != null:
+		if not _menger_store.get_extracted_slip_ids().is_empty():
+			rects.append(Rect2(
+				Vector2(MengerRelicCatalog.DESK_SLOT_SLIP_STACK.x - 0.075, MengerRelicCatalog.DESK_SLOT_SLIP_STACK.z - 0.095),
+				Vector2(0.15, 0.19)
+			))
+		if _menger_store.has_codex():
+			rects.append(Rect2(
+				Vector2(MengerRelicCatalog.DESK_SLOT_CODEX.x - 0.10, MengerRelicCatalog.DESK_SLOT_CODEX.z - 0.13),
+				Vector2(0.20, 0.26)
+			))
+		if _menger_store.has_tuning_fork():
+			rects.append(Rect2(
+				Vector2(MengerRelicCatalog.DESK_SLOT_TUNING_FORK.x - 0.05, MengerRelicCatalog.DESK_SLOT_TUNING_FORK.z - 0.09),
+				Vector2(0.10, 0.18)
+			))
+		if _menger_store.is_pedestal_letter_claimed():
+			rects.append(Rect2(
+				Vector2(MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER.x - 0.085, MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER.z - 0.105),
+				Vector2(0.17, 0.21)
+			))
+		if _menger_store.has_amber_loupe():
+			circles.append({
+				"center": Vector2(MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE.x, MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE.z),
+				"radius": 0.08,
+			})
 	var lectern_xz: Vector2 = DeskTactileMath.LECTERN_PULLED_XZ if _lectern_pulled else DeskTactileMath.LECTERN_REST_XZ
 	rects.append(Rect2(
 		Vector2(lectern_xz.x - LECTERN_WIDTH * 0.52, lectern_xz.y - LECTERN_DEPTH * 0.52),
@@ -9219,6 +9269,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		and not _hovered_lectern
 		and not _hovered_mode_switch
 		and not _hovered_apocrypha_drop
+		and _hovered_desk_relic_id.is_empty()
 		and _hovered_postit_color.is_empty()
 	):
 		return
@@ -10742,7 +10793,7 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 		parts.append(Localization.t("menger.hud.distance_to_anchor", {
 			"distance": int(snap.get("distance_to_anchor", 0)),
 		}))
-	if not extra_note.is_empty():
+	if not extra_note.is_empty() and not parts.has(extra_note):
 		parts.append(extra_note)
 	_hud.set_status(
 		_origin_label,
@@ -10818,11 +10869,7 @@ func _trigger_menger_acoustic_pulse() -> void:
 		_audio_player.play_menger_acoustic_pulse(is_anomalous, has_fork, pulse_origin)
 	if is_anomalous and _hud != null:
 		_hud.trigger_subliminal_whisper(Localization.t("menger.whisper.pulse_return"), 2.4)
-	var extra_note: String = ""
-	var dist_anchor: int = int(res.get("distance_to_anchor", -1))
-	if dist_anchor >= 0:
-		extra_note = Localization.t("menger.hud.distance_to_anchor", {"distance": dist_anchor})
-	_update_menger_hud_status(extra_note)
+	_update_menger_hud_status()
 
 
 func _collect_menger_sector_relic() -> void:
@@ -10860,6 +10907,7 @@ func _extract_and_exit_menger_noclip() -> void:
 		if added_count > 0 and _audio_player != null:
 			_audio_player.play_menger_relic_chime(true)
 	_refresh_menger_desk_relics_visuals()
+	_revalidate_postit_pad_positions(_auto_save_enabled)
 	exit_menger_noclip()
 	if added_count > 0 and _hud != null:
 		_hud.trigger_subliminal_whisper(
@@ -10878,6 +10926,7 @@ func _claim_menger_pedestal_letter() -> bool:
 		_audio_player.play_menger_relic_chime(false)
 	_update_menger_hud_status()
 	_refresh_menger_desk_relics_visuals()
+	_revalidate_postit_pad_positions(_auto_save_enabled)
 	return _open_menger_pedestal_note()
 
 
@@ -11112,6 +11161,8 @@ func _refresh_menger_desk_relics_visuals() -> void:
 		)
 	if _menger_desk_loupe_node != null and is_instance_valid(_menger_desk_loupe_node):
 		_menger_desk_loupe_node.visible = _menger_store != null and _menger_store.has_amber_loupe()
+	if not _postit_pads.is_empty():
+		_revalidate_postit_pad_positions(false)
 	_sync_desk_small_analytical_shadows()
 
 

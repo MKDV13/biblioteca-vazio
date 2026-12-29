@@ -37,6 +37,18 @@ var collected_sectors: Dictionary = {}
 var neutralized_sectors: Dictionary = {}
 var pulse_cooldown_remaining: float = 0.0
 
+var _cached_sector_info: Dictionary = {}
+var _cached_sector_valid: bool = false
+var _cached_sector_coord: Vector2i = Vector2i.ZERO
+var _cached_sector_prev: Vector2i = Vector2i.ZERO
+var _cached_sector_neutralized: bool = false
+var _cached_sector_collected: bool = false
+
+
+func _invalidate_sector_cache() -> void:
+	_cached_sector_valid = false
+	_cached_sector_info = {}
+
 
 func begin_expedition(
 	seed: int,
@@ -65,12 +77,26 @@ func begin_expedition(
 	collected_sectors.clear()
 	neutralized_sectors.clear()
 	pulse_cooldown_remaining = 0.0
+	_invalidate_sector_cache()
 	return get_debug_snapshot()
 
 
 func evaluate_sector(coord: Vector2i) -> Dictionary:
+	var coord_key: String = _coord_key(coord)
+	var is_neutralized: bool = neutralized_sectors.has(coord_key)
+	var is_collected: bool = collected_sectors.has(coord_key)
+	if (
+		coord == sector
+		and _cached_sector_valid
+		and _cached_sector_coord == coord
+		and _cached_sector_prev == previous_sector
+		and _cached_sector_neutralized == is_neutralized
+		and _cached_sector_collected == is_collected
+	):
+		return _cached_sector_info.duplicate()
+
 	if coord == Vector2i.ZERO:
-		return {
+		var anchor_info: Dictionary = {
 			"coord": Vector2i.ZERO,
 			"display_coord": "0·0",
 			"depth": 0,
@@ -82,13 +108,20 @@ func evaluate_sector(coord: Vector2i) -> Dictionary:
 			"niche_anchor_index": -1,
 			"skew_pillar_index": -1,
 		}
+		if coord == sector:
+			_cached_sector_info = anchor_info.duplicate()
+			_cached_sector_coord = coord
+			_cached_sector_prev = previous_sector
+			_cached_sector_neutralized = is_neutralized
+			_cached_sector_collected = is_collected
+			_cached_sector_valid = true
+		return anchor_info
 
 	var sector_depth: int = absi(coord.x) + absi(coord.y)
 	var anomaly: int = _select_anomaly(coord, sector_depth)
-	var neutralized: bool = neutralized_sectors.has(_coord_key(coord))
-	var anomaly_active: bool = anomaly != ANOMALY_NONE and not neutralized
+	var anomaly_active: bool = anomaly != ANOMALY_NONE and not is_neutralized
 	var display_coord: String = "%d·%d" % [coord.x, coord.y]
-	if anomaly == ANOMALY_IMPOSSIBLE_COORD:
+	if anomaly_active and anomaly == ANOMALY_IMPOSSIBLE_COORD:
 		if previous_sector != coord:
 			display_coord = "%d·%d" % [previous_sector.x, previous_sector.y]
 		else:
@@ -98,7 +131,7 @@ func evaluate_sector(coord: Vector2i) -> Dictionary:
 
 	var relic_id: String = ""
 	var niche_index: int = -1
-	if not collected_sectors.has(_coord_key(coord)):
+	if not is_collected:
 		var eligible: Array[Dictionary] = MengerRelicCatalog.get_eligible_relics_for_depth(
 			sector_depth,
 			owned_relic_ids,
@@ -116,7 +149,7 @@ func evaluate_sector(coord: Vector2i) -> Dictionary:
 		if not pillars.is_empty():
 			skew_index = pillars[posmod(_sector_hash(coord, 997), pillars.size())]
 
-	return {
+	var info: Dictionary = {
 		"coord": coord,
 		"display_coord": display_coord,
 		"depth": sector_depth,
@@ -128,6 +161,14 @@ func evaluate_sector(coord: Vector2i) -> Dictionary:
 		"niche_anchor_index": niche_index,
 		"skew_pillar_index": skew_index,
 	}
+	if coord == sector:
+		_cached_sector_info = info.duplicate()
+		_cached_sector_coord = coord
+		_cached_sector_prev = previous_sector
+		_cached_sector_neutralized = is_neutralized
+		_cached_sector_collected = is_collected
+		_cached_sector_valid = true
+	return info
 
 
 func step_sector_transition(delta_x: int, delta_z: int) -> Dictionary:
@@ -145,6 +186,7 @@ func step_sector_transition(delta_x: int, delta_z: int) -> Dictionary:
 			sector = previous_sector
 			depth = absi(sector.x) + absi(sector.y)
 			entry_dir = Vector2i.ZERO
+			_invalidate_sector_cache()
 			return {
 				"outcome": "anomaly_retreat_ok",
 				"neutralized_coord": old_sector,
@@ -158,6 +200,7 @@ func step_sector_transition(delta_x: int, delta_z: int) -> Dictionary:
 		depth = 0
 		previous_sector = Vector2i.ZERO
 		entry_dir = Vector2i.ZERO
+		_invalidate_sector_cache()
 		return {
 			"outcome": "rearchived",
 			"lost_relic_ids": lost_ids,
@@ -173,6 +216,7 @@ func step_sector_transition(delta_x: int, delta_z: int) -> Dictionary:
 	depth = absi(sector.x) + absi(sector.y)
 	max_depth_this_run = maxi(max_depth_this_run, depth)
 	sectors_visited_count += 1
+	_invalidate_sector_cache()
 	return {
 		"outcome": "entered_sector",
 		"sector": sector,
@@ -193,6 +237,7 @@ func collect_current_sector_relic() -> Dictionary:
 	collected_sectors[key] = true
 	if not carried_relic_ids.has(relic_id):
 		carried_relic_ids.append(relic_id)
+	_invalidate_sector_cache()
 	return {
 		"collected": true,
 		"relic_id": relic_id,
@@ -262,6 +307,7 @@ func extract_at_anchor() -> Dictionary:
 	}
 	active = false
 	carried_relic_ids.clear()
+	_invalidate_sector_cache()
 	return result
 
 
@@ -279,6 +325,7 @@ func abort_expedition() -> Dictionary:
 	collected_sectors.clear()
 	neutralized_sectors.clear()
 	pulse_cooldown_remaining = 0.0
+	_invalidate_sector_cache()
 	return {"aborted": true, "discarded_relic_ids": discarded}
 
 

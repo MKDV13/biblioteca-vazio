@@ -199,7 +199,50 @@ static func clamp_and_resolve_pad_xz(
 					var to_center: Vector2 = desk_center - c_center
 					if to_center.length() > 0.0001:
 						push_dir = to_center.normalized()
-				pos = c_center + push_dir * min_dist
+				var radial_pos: Vector2 = c_center + push_dir * min_dist
+				var radial_inside: bool = (
+					radial_pos.x >= inner_min_x - 0.0001
+					and radial_pos.x <= inner_max_x + 0.0001
+					and radial_pos.y >= inner_min_z - 0.0001
+					and radial_pos.y <= inner_max_z + 0.0001
+				)
+				if radial_inside:
+					pos = radial_pos
+				else:
+					var r_out: float = min_dist + 0.0005
+					var r_sq: float = r_out * r_out
+					var candidates: Array[Vector2] = []
+					for bx: float in [inner_min_x, inner_max_x]:
+						var dx_b: float = bx - c_center.x
+						var rem_z_sq: float = r_sq - dx_b * dx_b
+						if rem_z_sq >= 0.0:
+							var oz: float = sqrt(rem_z_sq)
+							candidates.append(Vector2(bx, c_center.y + oz))
+							candidates.append(Vector2(bx, c_center.y - oz))
+					for bz: float in [inner_min_z, inner_max_z]:
+						var dz_b: float = bz - c_center.y
+						var rem_x_sq: float = r_sq - dz_b * dz_b
+						if rem_x_sq >= 0.0:
+							var ox: float = sqrt(rem_x_sq)
+							candidates.append(Vector2(c_center.x + ox, bz))
+							candidates.append(Vector2(c_center.x - ox, bz))
+					var to_center_dir: Vector2 = desk_center - c_center
+					if to_center_dir.length_squared() > 0.0000001:
+						candidates.append(c_center + to_center_dir.normalized() * r_out)
+					var best_cand: Vector2 = radial_pos
+					var best_cost: float = INF
+					for cand: Vector2 in candidates:
+						if (
+							cand.x >= inner_min_x - 0.0001
+							and cand.x <= inner_max_x + 0.0001
+							and cand.y >= inner_min_z - 0.0001
+							and cand.y <= inner_max_z + 0.0001
+						):
+							var cost: float = pos.distance_squared_to(cand)
+							if cost < best_cost:
+								best_cost = cost
+								best_cand = cand
+					pos = best_cand
 				moved = true
 
 		for rect: Rect2 in forbidden_rects:

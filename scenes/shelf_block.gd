@@ -1717,6 +1717,44 @@ func _build_header_label() -> void:
 func refresh_localization() -> void:
 	if projection != null and projection.query_kind == "apocrypha":
 		projection.title = ApocryphaCatalog.get_category_label(projection.query_value)
+		var atlas: SpineLabelAtlas = get_spine_label_atlas()
+		var any_spine_updated: bool = false
+		for idx: int in range(_book_entries.size()):
+			var entry: Dictionary = _book_entries[idx]
+			var source_id: String = str(entry.get("source_id", ""))
+			if not ApocryphaCatalog.is_apocryphal_source_id(source_id):
+				continue
+			var book_id: String = ApocryphaCatalog.extract_book_id_from_source_id(source_id)
+			var book_def: Dictionary = ApocryphaCatalog.get_book_by_id(book_id)
+			if book_def.is_empty():
+				continue
+			var new_title: String = str(book_def.get("title", entry.get("title", "")))
+			if new_title == str(entry.get("title", "")):
+				continue
+			entry["title"] = new_title
+			var group_var: Variant = entry.get("group", null)
+			if group_var is ShelfBookGroup:
+				var group: ShelfBookGroup = group_var as ShelfBookGroup
+				group.title = new_title
+				if group.source != null:
+					group.source.title = new_title
+				entry["preview_item"] = group.build_cover_preview_item()
+			var tile: Vector2i = atlas.allocate_tile(
+				str(entry.get("book_key", "")),
+				new_title,
+				str(entry.get("style_name", ProceduralTextureBakery.COVER_STYLE_LEATHER)),
+				int(entry.get("badge_flags", SpineLabelAtlas.BADGE_NONE))
+			)
+			entry["atlas_tile"] = tile
+			_sync_book_custom_data(idx)
+			any_spine_updated = true
+		if any_spine_updated:
+			var atlas_tex: ImageTexture = atlas.get_atlas_texture()
+			if _books_multimesh_instance != null and _material_factory != null:
+				_books_multimesh_instance.material_override = _material_factory.get_shelf_books_multimesh_material(
+					atlas_tex,
+					MATERIAL_TEX_SIZE
+				)
 	_update_header_label_text()
 
 

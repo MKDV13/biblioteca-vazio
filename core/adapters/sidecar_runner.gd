@@ -20,6 +20,7 @@ static var _temp_counter: int = 0
 
 static var _daemon_mutex: Mutex = Mutex.new()
 static var _daemon_enabled: bool = true
+static var _daemon_alive_hint: bool = false
 static var _daemon_pid: int = -1
 static var _daemon_port: int = -1
 static var _daemon_token: String = ""
@@ -68,13 +69,18 @@ static func resolve_sidecar_script_path(
 	exe_dir: String = ""
 ) -> String:
 	var clean_exe_dir: String = exe_dir.strip_edges()
-	if is_standalone and not clean_exe_dir.is_empty():
-		var bundled_script: String = AdapterUtils.normalize_slashes(
-			clean_exe_dir.path_join("sidecar").path_join("extract_doc.py")
-		)
-		if FileAccess.file_exists(bundled_script):
-			return bundled_script
-	return ProjectSettings.globalize_path(SIDECAR_SCRIPT_RES_PATH)
+	if is_standalone:
+		if not clean_exe_dir.is_empty():
+			var bundled_script: String = AdapterUtils.normalize_slashes(
+				clean_exe_dir.path_join("sidecar").path_join("extract_doc.py")
+			)
+			if FileAccess.file_exists(bundled_script):
+				return bundled_script
+		return ""
+	var dev_script: String = ProjectSettings.globalize_path(SIDECAR_SCRIPT_RES_PATH)
+	if not dev_script.is_empty() and FileAccess.file_exists(dev_script):
+		return dev_script
+	return ""
 
 
 static func cleanup_stale_temp_files() -> int:
@@ -115,10 +121,12 @@ static func cleanup_stale_temp_files() -> int:
 
 
 static func is_daemon_running() -> bool:
-	_daemon_mutex.lock()
-	var alive: bool = _daemon_pid > 0 and OS.is_process_running(_daemon_pid) and _daemon_port > 0
-	_daemon_mutex.unlock()
-	return alive
+	if _daemon_mutex.try_lock():
+		var alive: bool = _daemon_pid > 0 and OS.is_process_running(_daemon_pid) and _daemon_port > 0
+		_daemon_alive_hint = alive
+		_daemon_mutex.unlock()
+		return alive
+	return _daemon_alive_hint
 
 
 static func shutdown_daemon() -> void:
@@ -501,7 +509,7 @@ static func _run_sidecar(sub_args: PackedStringArray, python_override: String) -
 		OS.has_feature("standalone"),
 		OS.get_executable_path().get_base_dir()
 	)
-	if not FileAccess.file_exists(script_fs_path):
+	if script_fs_path.is_empty() or not FileAccess.file_exists(script_fs_path):
 		return _make_error(
 			"SIDECAR_SCRIPT_NOT_FOUND",
 			"Script do sidecar não encontrado: %s" % script_fs_path
@@ -720,7 +728,7 @@ static func _start_daemon_process_locked() -> bool:
 	var is_standalone: bool = OS.has_feature("standalone")
 	var exe_dir: String = OS.get_executable_path().get_base_dir()
 	var script_fs: String = resolve_sidecar_script_path(is_standalone, exe_dir)
-	if not FileAccess.file_exists(script_fs):
+	if script_fs.is_empty() or not FileAccess.file_exists(script_fs):
 		return false
 
 	var python_bin: String = resolve_python_executable_for_env("", is_standalone, exe_dir)
@@ -785,6 +793,7 @@ static func _start_daemon_process_locked() -> bool:
 	_daemon_port = port
 	_daemon_token = token
 	_daemon_python = python_bin
+	_daemon_alive_hint = true
 	return true
 
 
@@ -813,8 +822,22 @@ static func _tcp_send_all_locked(data: PackedByteArray, deadline_msec: int) -> b
 
 static func _tcp_read_line_locked(deadline_msec: int) -> PackedByteArray:
 	var buf: PackedByteArray = PackedByteArray()
+	if not _daemon_rx_leftover.is_empty():
+		var leftover_nl: int = _daemon_rx_leftover.find(10)
+		if leftover_nl != -1:
+			if leftover_nl > 0:
+				buf.append_array(_daemon_rx_leftover.slice(0, leftover_nl))
+			if leftover_nl + 1 < _daemon_rx_leftover.size():
+				_daemon_rx_leftover = _daemon_rx_leftover.slice(leftover_nl + 1, _daemon_rx_leftover.size())
+			else:
+				_daemon_rx_leftover = PackedByteArray()
+			return buf
+		buf.append_array(_daemon_rx_leftover)
+		_daemon_rx_leftover = PackedByteArray()
+		if buf.size() > DAEMON_MAX_HEADER_BYTES:
+			return PackedByteArray()
 	if _daemon_tcp == null:
-		return buf
+		return PackedByteArray()
 	while Time.get_ticks_msec() < deadline_msec:
 		_daemon_tcp.poll()
 		var st: StreamPeerTCP.Status = _daemon_tcp.get_status()
@@ -931,6 +954,7 @@ static func _reset_daemon_state_locked() -> void:
 	_daemon_token = ""
 	_daemon_python = ""
 	_daemon_handshake_fs = ""
+	_daemon_alive_hint = false
 	_daemon_rx_leftover = PackedByteArray()
 
 
