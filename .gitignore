@@ -7,3 +7,6 @@ sidecar/.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Release builds
+dist/
