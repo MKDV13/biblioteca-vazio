@@ -56,7 +56,10 @@ void fragment() {
 	vec2 px = floor(FRAGCOORD.xy);
 	float frame_tick = floor(TIME * 10.0);
 	float grain = hash12(px + vec2(frame_tick * 17.0, frame_tick * 31.0)) - 0.5;
-	float tremor_osc = (sin(TIME * 29.0) * 0.5 + 0.5) * peripheral_tremor * vig;
+	float tremor_osc = 0.0;
+	if (peripheral_tremor > 0.001) {
+		tremor_osc = (sin(TIME * 29.0) * 0.5 + 0.5) * peripheral_tremor * vig;
+	}
 
 	float ign = interleaved_gradient_noise(FRAGCOORD.xy);
 	float ign_deband = (ign - 0.5) / 255.0;
@@ -256,9 +259,10 @@ func _apply_grain_vignette_uniforms() -> void:
 
 
 func _sync_rect_visibility() -> void:
-	if _rect == null:
-		return
-	_rect.visible = (grain_vignette_enabled and _intensity_scale > 0.001) or has_active_visual_pulse()
+	var should_show: bool = (grain_vignette_enabled and _intensity_scale > 0.001) or has_active_visual_pulse()
+	visible = should_show
+	if _rect != null:
+		_rect.visible = should_show
 
 
 func _build_overlay() -> void:

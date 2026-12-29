@@ -125,6 +125,32 @@ static func reset_shared_spine_label_atlas() -> void:
 	_shared_spine_label_atlas = null
 
 
+static func preallocate_spine_atlas_for_projections(
+	atlas: SpineLabelAtlas,
+	projections: Array[ShelfProjection],
+	badge_flags_by_source: Dictionary = {}
+) -> void:
+	if atlas == null or projections.is_empty():
+		return
+	var allocated_keys: Dictionary = {}
+	for proj: ShelfProjection in projections:
+		if proj == null:
+			continue
+		var groups: Array[ShelfBookGroup] = ShelfBookGroup.group_projection_items(proj)
+		for group: ShelfBookGroup in groups:
+			if group == null:
+				continue
+			var book_key: String = group.source_id
+			if allocated_keys.has(book_key):
+				continue
+			if allocated_keys.size() >= SpineLabelAtlas.MAX_TILES:
+				return
+			allocated_keys[book_key] = true
+			var style_name: String = _resolve_book_cover_style(book_key)
+			var badge_flags: int = int(badge_flags_by_source.get(book_key, SpineLabelAtlas.BADGE_NONE))
+			atlas.allocate_tile(book_key, group.title, style_name, badge_flags)
+
+
 func set_spine_label_atlas(atlas: SpineLabelAtlas) -> void:
 	_spine_label_atlas = atlas
 

@@ -123,6 +123,8 @@ void fragment() {
 const SHELF_BOOKS_MULTIMESH_SHADER_CODE: String = """shader_type spatial;
 render_mode cull_back;
 
+const vec3 GOLD_LIGHT_DIR = vec3(0.220752, 0.581982, 0.782666);
+
 uniform sampler2DArray albedo_array : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray orm_array : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray normal_array : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -187,8 +189,11 @@ void fragment() {
 	float fresnel_grazing = pow(1.0 - max(dot(n_dir, v_dir), 0.0), 4.0);
 	float leather_mask = (v_style_index < 0.5) ? (1.0 - is_pages) : 0.0;
 	float effective_gold = max(gold_mask, orm.g * (1.0 - is_pages));
-	vec3 gold_half = normalize(v_dir + normalize(vec3(0.22, 0.58, 0.78)));
-	vec3 spec_sheen = base_col * (fresnel_grazing * 0.14 * leather_mask) + vec3(1.0, 0.84, 0.48) * (pow(max(dot(n_dir, gold_half), 0.0), 28.0) * effective_gold * 0.24);
+	vec3 spec_sheen = base_col * (fresnel_grazing * 0.14 * leather_mask);
+	if (effective_gold > 0.001) {
+		vec3 gold_half = normalize(v_dir + GOLD_LIGHT_DIR);
+		spec_sheen += vec3(1.0, 0.84, 0.48) * (pow(max(dot(n_dir, gold_half), 0.0), 28.0) * effective_gold * 0.24);
+	}
 
 	ALBEDO = base_col;
 	ROUGHNESS = clamp(rough_val, 0.18, 0.99);
@@ -446,11 +451,15 @@ void fragment() {
 	float lit_clamped = clamp(lit_gate, 0.0, 1.0);
 
 	float tabletop_mask = smoothstep(0.78, 0.818, v_world_pos.y) * (1.0 - smoothstep(0.828, 0.86, v_world_pos.y)) * smoothstep(0.70, 0.92, N.y);
-	float book_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_book_xz, desk_caster_book_height, desk_caster_book_active);
-	float stack_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_stack_xz, desk_caster_stack_height, desk_caster_stack_active);
-	float desk_obj_occ = max(book_occ, stack_occ) * tabletop_mask;
-	float lamp_base_d = length(v_world_pos.xz - lamp_base_xz_radius.xy);
-	float lamp_base_ao = (1.0 - smoothstep(lamp_base_xz_radius.z * 0.72, lamp_base_xz_radius.z * 1.42, lamp_base_d)) * lamp_base_contact_strength * tabletop_mask;
+	float desk_obj_occ = 0.0;
+	float lamp_base_ao = 0.0;
+	if (tabletop_mask > 0.001) {
+		float book_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_book_xz, desk_caster_book_height, desk_caster_book_active);
+		float stack_occ = compute_desk_box_shadow(v_world_pos, lamp_world_pos, desk_caster_stack_xz, desk_caster_stack_height, desk_caster_stack_active);
+		desk_obj_occ = max(book_occ, stack_occ) * tabletop_mask;
+		float lamp_base_d = length(v_world_pos.xz - lamp_base_xz_radius.xy);
+		lamp_base_ao = (1.0 - smoothstep(lamp_base_xz_radius.z * 0.72, lamp_base_xz_radius.z * 1.42, lamp_base_d)) * lamp_base_contact_strength * tabletop_mask;
+	}
 	float desk_shadow_atten = max(1.0 - desk_obj_occ * lit_clamped * 0.56 - lamp_base_ao * 0.36, 0.28);
 	float spec_suppress = clamp(desk_obj_occ * lit_clamped * 0.90 + lamp_base_ao, 0.0, 1.0);
 
@@ -507,10 +516,10 @@ uniform float lamp_lit_factor : hint_range(0.0, 1.0) = 1.0;
 uniform float contact_opacity : hint_range(0.0, 1.0) = 0.56;
 uniform float projected_opacity : hint_range(0.0, 1.0) = 0.48;
 
-varying vec3 v_world_pos;
-varying vec3 v_shelf_center;
-varying vec3 v_shelf_right;
-varying vec3 v_shelf_fwd;
+varying vec2 v_local_xz;
+varying vec2 v_away_local;
+varying float v_shadow_len;
+varying float v_lamp_range_fade;
 
 float bayer4(ivec2 p) {
 	int x = p.x & 3;
@@ -520,42 +529,39 @@ float bayer4(ivec2 p) {
 }
 
 void vertex() {
-	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_shelf_center = MODEL_MATRIX[3].xyz;
-	v_shelf_right = normalize(MODEL_MATRIX[0].xyz);
-	v_shelf_fwd = normalize(MODEL_MATRIX[2].xyz);
-}
+	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 shelf_center = MODEL_MATRIX[3].xyz;
+	vec3 r_axis = normalize(MODEL_MATRIX[0].xyz);
+	vec3 f_axis = normalize(MODEL_MATRIX[2].xyz);
+	vec3 rel = world_pos - shelf_center;
+	v_local_xz = vec2(dot(rel, r_axis), dot(rel, f_axis));
 
-void fragment() {
-	vec3 rel = v_world_pos - v_shelf_center;
-	vec3 r_axis = normalize(v_shelf_right);
-	vec3 f_axis = normalize(v_shelf_fwd);
-	vec2 local_xz = vec2(dot(rel, r_axis), dot(rel, f_axis));
-
-	vec2 half_shelf = vec2(0.95, 0.21);
-	vec2 q_base = abs(local_xz) - half_shelf;
-	float sdf_base = length(max(q_base, vec2(0.0))) + min(max(q_base.x, q_base.y), 0.0);
-	float contact_alpha = (1.0 - smoothstep(-0.04, 0.16, sdf_base)) * contact_opacity;
-
-	vec2 away_world = v_shelf_center.xz - lamp_world_pos.xz;
+	vec2 away_world = shelf_center.xz - lamp_world_pos.xz;
 	float dist_lamp = length(away_world);
 	vec2 away_dir_w = (dist_lamp > 0.001) ? (away_world / dist_lamp) : vec2(0.0, 1.0);
 	vec2 away_local_raw = vec2(dot(away_dir_w, r_axis.xz), dot(away_dir_w, f_axis.xz));
 	float away_local_len = length(away_local_raw);
-	vec2 away_local = (away_local_len > 0.001) ? (away_local_raw / away_local_len) : vec2(0.0, 1.0);
+	v_away_local = (away_local_len > 0.001) ? (away_local_raw / away_local_len) : vec2(0.0, 1.0);
+	v_shadow_len = clamp(1.25 + dist_lamp * 0.14, 1.40, 2.35);
+	v_lamp_range_fade = 1.0 - smoothstep(10.5, 16.0, dist_lamp);
+}
 
-	float shadow_len = clamp(1.25 + dist_lamp * 0.14, 1.40, 2.35);
-	float t_s = clamp(dot(local_xz, away_local), 0.0, shadow_len);
-	vec2 shifted = local_xz - away_local * t_s;
+void fragment() {
+	vec2 half_shelf = vec2(0.95, 0.21);
+	vec2 q_base = abs(v_local_xz) - half_shelf;
+	float sdf_base = length(max(q_base, vec2(0.0))) + min(max(q_base.x, q_base.y), 0.0);
+	float contact_alpha = (1.0 - smoothstep(-0.04, 0.16, sdf_base)) * contact_opacity;
+
+	float t_s = clamp(dot(v_local_xz, v_away_local), 0.0, v_shadow_len);
+	vec2 shifted = v_local_xz - v_away_local * t_s;
 	vec2 q_proj = abs(shifted) - half_shelf;
 	float sdf_proj = length(max(q_proj, vec2(0.0))) + min(max(q_proj.x, q_proj.y), 0.0);
-	float t_norm = clamp(t_s / max(shadow_len, 0.01), 0.0, 1.0);
+	float t_norm = clamp(t_s / max(v_shadow_len, 0.01), 0.0, 1.0);
 	float penumbra = mix(0.08, 0.52, t_norm);
 	float proj_shape = 1.0 - smoothstep(-0.04, penumbra, sdf_proj);
 	float tail_fade = pow(clamp(1.0 - t_norm, 0.0, 1.0), 1.45);
-	float lamp_range_fade = 1.0 - smoothstep(10.5, 16.0, dist_lamp);
 	float lit = clamp(lamp_lit_factor, 0.0, 1.0);
-	float proj_alpha = proj_shape * tail_fade * lamp_range_fade * projected_opacity * lit;
+	float proj_alpha = proj_shape * tail_fade * v_lamp_range_fade * projected_opacity * lit;
 
 	vec2 uv_c = abs(UV * 2.0 - vec2(1.0));
 	float quad_edge_fade = 1.0 - smoothstep(0.84, 0.99, max(uv_c.x, uv_c.y));
@@ -570,6 +576,10 @@ void fragment() {
 const PREWARM_KIND_WOOD: String = "wood"
 const PREWARM_KIND_BOOK_COVER: String = "book_cover"
 const PREWARM_KIND_PAPER: String = "paper"
+const PREWARM_KIND_SHELF_BOOK_ARRAYS: String = "shelf_book_arrays"
+const PREWARM_KIND_TAYGETA_WALL: String = "taygeta_wall"
+
+static var _shared_inline_shaders: Dictionary = {}
 
 # Paleta sóbria de biblioteca escura (8 variantes fixas no pool compartilhado)
 const BOOK_COVER_VARIANTS: Array[Dictionary] = [
@@ -664,10 +674,34 @@ func get_cache_size() -> int:
 	return _material_cache.size()
 
 
+static func _get_or_create_inline_shader(shader_key: String, code: String) -> Shader:
+	if _shared_inline_shaders.has(shader_key):
+		var existing: Shader = _shared_inline_shaders[shader_key] as Shader
+		if existing != null:
+			return existing
+	var shader: Shader = Shader.new()
+	shader.code = code
+	_shared_inline_shaders[shader_key] = shader
+	return shader
+
+
+func _is_prewarm_key_materialized(cache_key: String) -> bool:
+	if _material_cache.has(cache_key):
+		return true
+	if cache_key.begins_with("shelf_book_arrays:"):
+		var tex_size: int = int(cache_key.get_slice(":", 1))
+		return _shelf_book_arrays_cache.has(tex_size)
+	if cache_key.begins_with("taygeta_wall:"):
+		var bakery_key: String = "%s:%s" % [cache_key.get_slice(":", 1), cache_key.get_slice(":", 2)]
+		return ProceduralTextureBakery._taygeta_wall_texture_cache.has(bakery_key)
+	return false
+
+
 func start_prewarm_library_assets(
-	shelf_wood_size: int = 512,
+	shelf_wood_size: int = 256,
 	cover_tex_size: int = 256,
-	paper_tex_size: int = 256
+	paper_tex_size: int = 256,
+	prewarm_taygeta_wall: bool = false
 ) -> void:
 	if _prewarm_active or _prewarm_completed:
 		return
@@ -725,6 +759,28 @@ func start_prewarm_library_assets(
 			"baked": false,
 		})
 
+	# 4. Arrays de texturas das lombadas MultiMesh (evita stutter na 1ª estante)
+	var arrays_key: String = "shelf_book_arrays:%d" % safe_cover_size
+	planned_jobs.append({
+		"kind": PREWARM_KIND_SHELF_BOOK_ARRAYS,
+		"cache_key": arrays_key,
+		"seed_val": SEED_PAGE_EDGES,
+		"tex_size": safe_cover_size,
+		"maps": {},
+		"baked": false,
+	})
+
+	# 5. Parede cilíndrica da Biblioteca de Taygeta (opcional no boot real)
+	if prewarm_taygeta_wall and not ProceduralTextureBakery._taygeta_wall_texture_cache.has("512:42"):
+		planned_jobs.append({
+			"kind": PREWARM_KIND_TAYGETA_WALL,
+			"cache_key": "taygeta_wall:512:42",
+			"seed_val": 42,
+			"tex_size": 512,
+			"maps": {},
+			"baked": false,
+		})
+
 	_prewarm_target_keys.clear()
 	_prewarm_tasks.clear()
 	_prewarm_upload_queue.clear()
@@ -739,7 +795,7 @@ func start_prewarm_library_assets(
 			continue
 		seen_keys[cache_key] = true
 		_prewarm_target_keys.append(cache_key)
-		if _material_cache.has(cache_key):
+		if _is_prewarm_key_materialized(cache_key):
 			continue
 		var task_id: int = WorkerThreadPool.add_task(
 			Callable(self, "_prewarm_worker_task").bind(job),
@@ -774,7 +830,7 @@ func poll_prewarm_step(max_uploads: int = 1) -> bool:
 			WorkerThreadPool.wait_for_task_completion(task_id)
 			var cache_key: String = str(task_entry.get("cache_key", ""))
 			var job: Dictionary = task_entry["job"] as Dictionary
-			if bool(job.get("baked", false)) and not _material_cache.has(cache_key) and not _prewarm_pending_maps.has(cache_key):
+			if bool(job.get("baked", false)) and not _is_prewarm_key_materialized(cache_key) and not _prewarm_pending_maps.has(cache_key):
 				_prewarm_pending_maps[cache_key] = job["maps"]
 				_prewarm_upload_queue.append(job)
 		else:
@@ -787,7 +843,7 @@ func poll_prewarm_step(max_uploads: int = 1) -> bool:
 	while uploads_done < safe_max_uploads and not _prewarm_upload_queue.is_empty():
 		var job: Dictionary = _prewarm_upload_queue.pop_front() as Dictionary
 		var cache_key: String = str(job["cache_key"])
-		if _material_cache.has(cache_key):
+		if _is_prewarm_key_materialized(cache_key):
 			_prewarm_pending_maps.erase(cache_key)
 			continue
 
@@ -801,10 +857,27 @@ func poll_prewarm_step(max_uploads: int = 1) -> bool:
 		if maps.is_empty():
 			continue
 
-		var mat: StandardMaterial3D = _materialize_prewarm_job(job, maps)
-		if mat != null:
-			_material_cache[cache_key] = mat
-			uploads_done += 1
+		var kind: String = str(job["kind"])
+		if kind == PREWARM_KIND_SHELF_BOOK_ARRAYS:
+			var arr_size: int = int(job["tex_size"])
+			var bundle: Dictionary = _upload_shelf_book_texture_arrays(maps)
+			if not bundle.is_empty():
+				_shelf_book_arrays_cache[arr_size] = bundle
+				uploads_done += 1
+		elif kind == PREWARM_KIND_TAYGETA_WALL:
+			var wall_img: Image = maps.get("image", null) as Image
+			if wall_img != null and not wall_img.is_empty():
+				var wall_size: int = int(job["tex_size"])
+				var wall_seed: int = int(job["seed_val"])
+				var bakery_key: String = "%d:%d" % [wall_size, wall_seed]
+				if not ProceduralTextureBakery._taygeta_wall_texture_cache.has(bakery_key):
+					ProceduralTextureBakery._taygeta_wall_texture_cache[bakery_key] = ImageTexture.create_from_image(wall_img)
+				uploads_done += 1
+		else:
+			var mat: StandardMaterial3D = _materialize_prewarm_job(job, maps)
+			if mat != null:
+				_material_cache[cache_key] = mat
+				uploads_done += 1
 
 	# 3. Atualiza conclusão quando não restam tasks nem uploads pendentes
 	if _prewarm_tasks.is_empty() and _prewarm_upload_queue.is_empty():
@@ -829,7 +902,7 @@ func get_prewarm_progress() -> float:
 	var cached_count: int = 0
 	var baked_pending_count: int = 0
 	for cache_key: String in _prewarm_target_keys:
-		if _material_cache.has(cache_key):
+		if _is_prewarm_key_materialized(cache_key):
 			cached_count += 1
 		elif _prewarm_pending_maps.has(cache_key):
 			baked_pending_count += 1
@@ -945,8 +1018,7 @@ func get_metal_specular_fresnel_pass_material(is_brass: bool = true) -> ShaderMa
 	if _aux_shader_pass_cache.has(cache_key):
 		return _aux_shader_pass_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = METAL_SPECULAR_FRESNEL_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("metal_spec_fresnel", METAL_SPECULAR_FRESNEL_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1341,8 +1413,7 @@ func get_lamp_light_cone_material() -> ShaderMaterial:
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = LAMP_LIGHT_CONE_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("lamp_light_cone", LAMP_LIGHT_CONE_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1420,8 +1491,7 @@ func get_contact_shadow_sdf_material(
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = CONTACT_SHADOW_SDF_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("contact_shadow_sdf", CONTACT_SHADOW_SDF_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1477,8 +1547,7 @@ func get_shelf_books_multimesh_material(
 		return cached
 
 	var arrays_bundle: Dictionary = _get_or_build_shelf_book_texture_arrays(safe_size)
-	var shader: Shader = Shader.new()
-	shader.code = SHELF_BOOKS_MULTIMESH_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("shelf_books_mm", SHELF_BOOKS_MULTIMESH_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1500,8 +1569,7 @@ func get_postit_tabs_multimesh_material() -> ShaderMaterial:
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = POSTIT_TABS_MULTIMESH_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("postit_tabs_mm", POSTIT_TABS_MULTIMESH_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1515,8 +1583,7 @@ func get_turning_leaf_material(page_texture: Texture2D = null) -> ShaderMaterial
 	if _material_cache.has(cache_key):
 		base_mat = _material_cache[cache_key] as ShaderMaterial
 	else:
-		var shader: Shader = Shader.new()
-		shader.code = TURNING_LEAF_SHADER_CODE
+		var shader: Shader = _get_or_create_inline_shader("turning_leaf", TURNING_LEAF_SHADER_CODE)
 		base_mat = ShaderMaterial.new()
 		base_mat.shader = shader
 		base_mat.set_shader_parameter("turn_progress", 0.0)
@@ -1539,8 +1606,7 @@ func get_gpu_dust_multimesh_material() -> ShaderMaterial:
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = GPU_DUST_MULTIMESH_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("gpu_dust_mm", GPU_DUST_MULTIMESH_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1570,8 +1636,7 @@ func get_faux_bounce_material(
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = FAUX_BOUNCE_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("faux_bounce", FAUX_BOUNCE_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1688,8 +1753,7 @@ func get_shelf_projected_shadow_material() -> ShaderMaterial:
 	if _material_cache.has(cache_key):
 		return _material_cache[cache_key] as ShaderMaterial
 
-	var shader: Shader = Shader.new()
-	shader.code = SHELF_PROJECTED_SHADOW_SHADER_CODE
+	var shader: Shader = _get_or_create_inline_shader("shelf_projected_shadow", SHELF_PROJECTED_SHADOW_SHADER_CODE)
 
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = shader
@@ -1708,6 +1772,15 @@ func _get_or_build_shelf_book_texture_arrays(safe_size: int) -> Dictionary:
 	if _shelf_book_arrays_cache.has(safe_size):
 		return _shelf_book_arrays_cache[safe_size] as Dictionary
 
+	var arrays_key: String = "shelf_book_arrays:%d" % safe_size
+	var prewarmed: Dictionary = _consume_prewarmed_maps(arrays_key)
+	var image_sets: Dictionary = prewarmed if not prewarmed.is_empty() else _bake_shelf_book_texture_array_images(safe_size)
+	var bundle: Dictionary = _upload_shelf_book_texture_arrays(image_sets)
+	_shelf_book_arrays_cache[safe_size] = bundle
+	return bundle
+
+
+static func _bake_shelf_book_texture_array_images(safe_size: int) -> Dictionary:
 	var albedo_images: Array[Image] = []
 	var orm_images: Array[Image] = []
 	var normal_images: Array[Image] = []
@@ -1741,6 +1814,29 @@ func _get_or_build_shelf_book_texture_arrays(safe_size: int) -> Dictionary:
 	orm_images.append(edge_orm)
 	normal_images.append(edge_normal)
 
+	return {
+		"albedo_images": albedo_images,
+		"orm_images": orm_images,
+		"normal_images": normal_images,
+	}
+
+
+static func _upload_shelf_book_texture_arrays(image_sets: Dictionary) -> Dictionary:
+	var albedo_images: Array[Image] = []
+	var orm_images: Array[Image] = []
+	var normal_images: Array[Image] = []
+	for img: Variant in (image_sets.get("albedo_images", []) as Array):
+		if img is Image:
+			albedo_images.append(img as Image)
+	for img: Variant in (image_sets.get("orm_images", []) as Array):
+		if img is Image:
+			orm_images.append(img as Image)
+	for img: Variant in (image_sets.get("normal_images", []) as Array):
+		if img is Image:
+			normal_images.append(img as Image)
+	if albedo_images.is_empty() or orm_images.is_empty() or normal_images.is_empty():
+		return {}
+
 	var albedo_array: Texture2DArray = Texture2DArray.new()
 	var orm_array: Texture2DArray = Texture2DArray.new()
 	var normal_array: Texture2DArray = Texture2DArray.new()
@@ -1750,13 +1846,11 @@ func _get_or_build_shelf_book_texture_arrays(safe_size: int) -> Dictionary:
 	if err_a != OK or err_o != OK or err_n != OK:
 		printerr("ProceduralMaterialFactory: falha ao criar Texture2DArray (a=%d o=%d n=%d)." % [err_a, err_o, err_n])
 
-	var bundle: Dictionary = {
+	return {
 		"albedo_array": albedo_array,
 		"orm_array": orm_array,
 		"normal_array": normal_array,
 	}
-	_shelf_book_arrays_cache[safe_size] = bundle
-	return bundle
 
 
 static func _pack_r8_into_rg8(r8_img: Image) -> Image:
@@ -1915,13 +2009,20 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		)
 	elif kind == PREWARM_KIND_PAPER:
 		maps = ProceduralTextureBakery.bake_paper_maps(str(job["paper_kind"]), seed_val, tex_size)
+	elif kind == PREWARM_KIND_SHELF_BOOK_ARRAYS:
+		maps = _bake_shelf_book_texture_array_images(tex_size)
+	elif kind == PREWARM_KIND_TAYGETA_WALL:
+		var wall_img: Image = ProceduralTextureBakery.create_taygeta_bookshelf_wall_image(tex_size, seed_val)
+		if wall_img != null and not wall_img.is_empty():
+			maps = {"image": wall_img}
 	else:
 		return
 
 	if _is_prewarm_cancelled() or maps.is_empty():
 		return
 
-	_generate_maps_mipmaps(maps)
+	if kind != PREWARM_KIND_SHELF_BOOK_ARRAYS and kind != PREWARM_KIND_TAYGETA_WALL:
+		_generate_maps_mipmaps(maps)
 
 	if _is_prewarm_cancelled():
 		return

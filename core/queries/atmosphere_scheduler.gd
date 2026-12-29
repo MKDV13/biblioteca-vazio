@@ -21,6 +21,7 @@ const DEFAULT_MIN_INTERVAL_SEC: float = 18.0
 const DEFAULT_MAX_INTERVAL_SEC: float = 34.0
 const PSYCH_DEFAULT_MIN_INTERVAL_SEC: float = 34.0
 const PSYCH_DEFAULT_MAX_INTERVAL_SEC: float = 60.0
+const PSYCH_EMPTY_ELIGIBLE_BACKOFF_SEC: float = 1.5
 const BOOK_FALL_WEIGHT: float = 0.55
 
 const DEFAULT_TYPE_COOLDOWNS: Dictionary = {
@@ -168,6 +169,10 @@ func get_time_until_next() -> float:
 	return _cooldown_remaining
 
 
+func get_psych_cooldown_remaining() -> float:
+	return _psych_cooldown_remaining
+
+
 func get_last_event_type() -> String:
 	return _last_event_type
 
@@ -296,7 +301,7 @@ func get_last_psychological_event() -> Dictionary:
 	return _last_psychological_event.duplicate(true)
 
 
-func get_eligible_psychological_events(context: Dictionary) -> Array[Dictionary]:
+func _get_eligible_psychological_events_readonly(context: Dictionary) -> Array[Dictionary]:
 	var eligible: Array[Dictionary] = []
 	var events_enabled: bool = bool(context.get("events_enabled", _enabled))
 	var modal_open: bool = bool(context.get("modal_open", false))
@@ -304,7 +309,7 @@ func get_eligible_psychological_events(context: Dictionary) -> Array[Dictionary]
 		return eligible
 
 	var effective_intensity: int = _get_effective_horror_intensity()
-	var all_events: Array[Dictionary] = PsychologicalEventCatalog.get_all_events()
+	var all_events: Array[Dictionary] = PsychologicalEventCatalog.get_all_events_readonly()
 	var non_recent: Array[Dictionary] = []
 
 	for event_def: Dictionary in all_events:
@@ -325,6 +330,14 @@ func get_eligible_psychological_events(context: Dictionary) -> Array[Dictionary]
 	if not non_recent.is_empty():
 		return non_recent
 	return eligible
+
+
+func get_eligible_psychological_events(context: Dictionary) -> Array[Dictionary]:
+	var readonly_events: Array[Dictionary] = _get_eligible_psychological_events_readonly(context)
+	var copy: Array[Dictionary] = []
+	for event_def: Dictionary in readonly_events:
+		copy.append(event_def.duplicate(true))
+	return copy
 
 
 func step_psychological(delta: float, context: Dictionary) -> Dictionary:
@@ -351,9 +364,9 @@ func step_psychological(delta: float, context: Dictionary) -> Dictionary:
 	if _psych_cooldown_remaining > 0.0:
 		return {}
 
-	var eligible: Array[Dictionary] = get_eligible_psychological_events(context)
+	var eligible: Array[Dictionary] = _get_eligible_psychological_events_readonly(context)
 	if eligible.is_empty():
-		_psych_cooldown_remaining = 0.0
+		_psych_cooldown_remaining = PSYCH_EMPTY_ELIGIBLE_BACKOFF_SEC
 		return {}
 
 	var chosen: Dictionary = _pick_weighted_psychological_event(eligible)
@@ -364,7 +377,7 @@ func force_pick_psychological_event(
 	context: Dictionary,
 	phobia_filter: String = ""
 ) -> Dictionary:
-	var eligible: Array[Dictionary] = get_eligible_psychological_events(context)
+	var eligible: Array[Dictionary] = _get_eligible_psychological_events_readonly(context)
 	if eligible.is_empty():
 		return {}
 

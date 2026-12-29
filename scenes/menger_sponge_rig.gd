@@ -90,7 +90,8 @@ void fragment() {
 		vec3 slate_col = mix(normal_slate, anomaly_slate, u_slate_inversion);
 		float seam_tone = mix(0.42, 1.0, tile_seam);
 		float inv_seam = mix(seam_tone, mix(1.45, 0.82, tile_seam), u_slate_inversion);
-		float grazing = pow(1.0 - ndv, 3.0) * 0.065;
+		float inv_ndv = 1.0 - ndv;
+		float grazing = (inv_ndv * inv_ndv * inv_ndv) * 0.065;
 		surface_base = slate_col * inv_seam * micro_grain + vec3(grazing * mix(0.85, 1.15, u_slate_inversion));
 	} else if (n.y < -0.7) {
 		// Teto: paineis/caixotoes rebaixados mais escuros.
@@ -118,18 +119,22 @@ void fragment() {
 		vec3 ashlar = vec3(0.145, 0.138, 0.128) * b_var * dir_shade * mix(0.58, 1.0, b_seam);
 
 		// Rodape escuro junto a FLOOR_Y = -4.5 (afetado por u_slate_inversion).
-		float baseboard = 1.0 - smoothstep(0.36, 0.44, h_from_floor);
-		vec3 bb_normal = vec3(0.058, 0.056, 0.054);
-		vec3 bb_anom = vec3(0.055, 0.088, 0.124);
-		vec3 bb_col = mix(bb_normal, bb_anom, u_slate_inversion);
-		float bb_lip = exp(-pow((h_from_floor - 0.41) * 26.0, 2.0)) * 0.04;
-		ashlar = mix(ashlar, bb_col + vec3(bb_lip), baseboard);
-
-		// Friso/cornija perto do teto (FLOOR_Y + 9.0).
-		float cornice = smoothstep(8.42, 8.55, h_from_floor);
-		float frieze_band = exp(-pow((h_from_floor - 8.32) * 18.0, 2.0)) * 0.045;
-		vec3 cornice_col = vec3(0.105, 0.098, 0.088) * dir_shade;
-		ashlar = mix(ashlar, cornice_col, cornice) + vec3(frieze_band);
+		if (h_from_floor < 0.65) {
+			float baseboard = 1.0 - smoothstep(0.36, 0.44, h_from_floor);
+			vec3 bb_normal = vec3(0.058, 0.056, 0.054);
+			vec3 bb_anom = vec3(0.055, 0.088, 0.124);
+			vec3 bb_col = mix(bb_normal, bb_anom, u_slate_inversion);
+			float bb_d = (h_from_floor - 0.41) * 26.0;
+			float bb_lip = exp(-(bb_d * bb_d)) * 0.04;
+			ashlar = mix(ashlar, bb_col + vec3(bb_lip), baseboard);
+		} else if (h_from_floor > 8.0) {
+			// Friso/cornija perto do teto (FLOOR_Y + 9.0).
+			float cornice = smoothstep(8.42, 8.55, h_from_floor);
+			float fr_d = (h_from_floor - 8.32) * 18.0;
+			float frieze_band = exp(-(fr_d * fr_d)) * 0.045;
+			vec3 cornice_col = vec3(0.105, 0.098, 0.088) * dir_shade;
+			ashlar = mix(ashlar, cornice_col, cornice) + vec3(frieze_band);
+		}
 
 		surface_base = ashlar * micro_grain;
 	}
@@ -137,19 +142,22 @@ void fragment() {
 	surface_base *= corner_ao;
 
 	// Iluminacao quente analitica (N.L + atenuacao radial) da lanterna ou nicho.
-	vec3 light_pos = beacon_world_pos + vec3(0.0, 0.88, 0.0);
-	vec3 to_light = light_pos - v_world_pos;
-	float d_beacon = length(to_light);
-	vec3 light_dir = to_light / max(d_beacon, 0.0001);
-	float ndl = max(dot(n, light_dir), 0.0);
-	float beacon_glow = exp(-d_beacon * 0.21) * (0.28 + 0.72 * ndl) * 0.62 * u_beacon_glow_strength;
-	vec3 lit = surface_base + vec3(0.96, 0.66, 0.34) * beacon_glow;
+	vec3 lit = surface_base;
+	if (u_beacon_glow_strength > 0.001) {
+		vec3 light_pos = beacon_world_pos + vec3(0.0, 0.88, 0.0);
+		vec3 to_light = light_pos - v_world_pos;
+		float d_beacon = length(to_light);
+		vec3 light_dir = to_light / max(d_beacon, 0.0001);
+		float ndl = max(dot(n, light_dir), 0.0);
+		float beacon_glow = exp(-d_beacon * 0.21) * (0.28 + 0.72 * ndl) * 0.62 * u_beacon_glow_strength;
+		lit += vec3(0.96, 0.66, 0.34) * beacon_glow;
 
-	// Sombra de contato suave no chao sob beacon_world_pos.
-	if (n.y > 0.7) {
-		float d_base_xz = length(v_world_pos.xz - beacon_world_pos.xz);
-		float contact = smoothstep(0.18, 0.75, d_base_xz);
-		lit *= mix(1.0, mix(0.42, 1.0, contact), clamp(u_beacon_glow_strength, 0.0, 1.0));
+		// Sombra de contato suave no chao sob beacon_world_pos.
+		if (n.y > 0.7) {
+			float d_base_xz = length(v_world_pos.xz - beacon_world_pos.xz);
+			float contact = smoothstep(0.18, 0.75, d_base_xz);
+			lit *= mix(1.0, mix(0.42, 1.0, contact), clamp(u_beacon_glow_strength, 0.0, 1.0));
+		}
 	}
 
 	// Anomalia de claridade difusa morta sem fonte fisica.
@@ -160,7 +168,8 @@ void fragment() {
 	// Faixa luminosa em anel do pulso acustico [F].
 	if (u_pulse_strength > 0.001) {
 		float d_pulse = length(v_world_pos - u_pulse_origin);
-		float ring = exp(-pow((d_pulse - u_pulse_radius) * 1.65, 2.0)) * u_pulse_strength;
+		float pulse_d = (d_pulse - u_pulse_radius) * 1.65;
+		float ring = exp(-(pulse_d * pulse_d)) * u_pulse_strength;
 		float seam_edge = 1.0 - seam_mask;
 		float wall_seam_boost = mix(0.28 + 0.72 * seam_edge, 0.18 + 1.65 * seam_edge, u_loupe_highlight);
 		vec3 pulse_col = mix(vec3(0.58, 0.74, 0.86), vec3(0.96, 0.74, 0.32), u_loupe_highlight);
@@ -275,6 +284,8 @@ var _pulse_max_radius: float = 18.0
 var _pulse_strength: float = 0.0
 var _pulse_elapsed: float = 0.0
 var _pulse_highlight_seams: bool = false
+var _last_sponge_focus_pos: Vector3 = Vector3(INF, INF, INF)
+var _last_beacon_focus_pos: Vector3 = Vector3(INF, INF, INF)
 
 
 func _ready() -> void:
@@ -731,6 +742,11 @@ func apply_sector_visual_state(sector_info: Dictionary) -> void:
 		_beacon_mode_is_relic = false
 		glow_strength = 0.0
 
+	if _beacon_mesh != null and _beacon_mesh.visible and _beacon_material != null and _last_sponge_focus_pos.is_finite():
+		if _last_sponge_focus_pos.distance_squared_to(_last_beacon_focus_pos) > 0.000001:
+			_beacon_material.set_shader_parameter("player_world_pos", _last_sponge_focus_pos)
+			_last_beacon_focus_pos = _last_sponge_focus_pos
+
 	if _sponge_material != null:
 		_sponge_material.set_shader_parameter("beacon_world_pos", beacon_world_pos)
 		_sponge_material.set_shader_parameter("u_beacon_glow_strength", glow_strength)
@@ -791,9 +807,16 @@ func is_active() -> bool:
 
 func update_shader_focus(player_world_pos: Vector3) -> void:
 	_ensure_nodes()
-	if _sponge_material != null:
+	if _sponge_material != null and player_world_pos.distance_squared_to(_last_sponge_focus_pos) > 0.000001:
+		_last_sponge_focus_pos = player_world_pos
 		_sponge_material.set_shader_parameter("player_world_pos", player_world_pos)
-	if _beacon_material != null:
+	if (
+		_beacon_material != null
+		and _beacon_mesh != null
+		and _beacon_mesh.visible
+		and player_world_pos.distance_squared_to(_last_beacon_focus_pos) > 0.000001
+	):
+		_last_beacon_focus_pos = player_world_pos
 		_beacon_material.set_shader_parameter("player_world_pos", player_world_pos)
 
 

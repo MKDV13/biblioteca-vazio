@@ -78,6 +78,11 @@ static func get_all_events() -> Array[Dictionary]:
 	return copy
 
 
+static func get_all_events_readonly() -> Array[Dictionary]:
+	_ensure_catalog()
+	return _cached_events
+
+
 static func get_event_by_id(event_id: String) -> Dictionary:
 	_ensure_catalog()
 	var clean_id: String = event_id.strip_edges()

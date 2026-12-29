@@ -1092,7 +1092,7 @@ static func build_lamp_light_cone_mesh(
 		safe_bot_r, -safe_h, Color(1.0, 0.82, 0.56, 0.0), 1.0,
 		segs, 1.0, 1
 	)
-	return _finalize_surface(st)
+	return _finalize_surface(st, false)
 
 
 static func build_lamp_inner_glow_mesh(
@@ -1114,7 +1114,7 @@ static func build_lamp_inner_glow_mesh(
 		safe_top_r, safe_h, Color(1.0, 0.96, 0.88, 1.0), 0.0,
 		segs, -1.0, 1
 	)
-	return _finalize_surface(st)
+	return _finalize_surface(st, false)
 
 
 static func _add_colored_lathe_strip(
@@ -3128,7 +3128,7 @@ static func build_taygeta_bookshelf_drum_mesh(
 				-1
 			)
 
-	var mesh: ArrayMesh = _finalize_surface(st)
+	var mesh: ArrayMesh = _finalize_surface(st, false)
 	mesh.surface_set_name(0, "taygeta_bookshelf_drum")
 	return mesh
 
@@ -3291,7 +3291,7 @@ static func build_taygeta_stone_shell_mesh(
 			var cy_bot: float = maxf(cy_top - 0.22, 0.36)
 			_emit_taygeta_pilaster_segment(st, rad, tang, n_in, cy_bot, cy_top, safe_r - 0.275, r_back, 0.175, 0.94, 0.68, false, 0.0, u_base)
 
-	var mesh: ArrayMesh = _finalize_surface(st)
+	var mesh: ArrayMesh = _finalize_surface(st, false)
 	mesh.surface_set_name(0, "taygeta_stone_shell")
 	return mesh
 
@@ -3433,7 +3433,7 @@ static func build_taygeta_balustrade_ring_mesh(
 			var bu: float = u0 + frac
 			_emit_quad(st, bb0, bb1, bt1, bt0, Vector2(bu, 0.0), Vector2(bu + 0.08, 0.0), Vector2(bu + 0.08, 0.85), Vector2(bu, 0.85), c_bal_b, c_bal_b, c_bal_t, c_bal_t, bn, -1)
 
-	var mesh: ArrayMesh = _finalize_surface(st)
+	var mesh: ArrayMesh = _finalize_surface(st, false)
 	mesh.surface_set_name(0, "taygeta_balustrade_ring")
 	return mesh
 
@@ -3510,7 +3510,7 @@ static func build_taygeta_central_dais_mesh(
 		# Espelho do degrau 1
 		_emit_quad(st_stone, out_b0, out_b1, out_m1, out_m0, Vector2(u0, 0.0), Vector2(u1, 0.0), Vector2(u1, 0.1), Vector2(u0, 0.1), c_riser1_b, c_riser1_b, c_riser1_t, c_riser1_t, n_out, -1)
 
-	var stone_mesh: ArrayMesh = _finalize_surface(st_stone)
+	var stone_mesh: ArrayMesh = _finalize_surface(st_stone, false)
 	stone_mesh.surface_set_name(0, "taygeta_central_dais_stone")
 
 	# Filete fino de latão no contorno da plataforma superior
@@ -3552,9 +3552,10 @@ static func build_taygeta_central_dais_mesh(
 	}
 
 
-static func _finalize_surface(st: SurfaceTool) -> ArrayMesh:
+static func _finalize_surface(st: SurfaceTool, generate_tangents: bool = true) -> ArrayMesh:
 	st.generate_normals()
-	st.generate_tangents()
+	if generate_tangents:
+		st.generate_tangents()
 	st.index()
 	return st.commit()
 

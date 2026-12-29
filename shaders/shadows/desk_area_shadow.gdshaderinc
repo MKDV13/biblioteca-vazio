@@ -14,6 +14,20 @@ uniform vec4 u_small_caster_rot_reach[20];
 
 const int MAX_SMALL_DESK_CASTERS = 20;
 const float DESK_SHADOW_GOLDEN_ANGLE = 2.39996323;
+const vec2 DESK_VOGEL_OFFSETS[8] = {
+	vec2(0.250000, 0.000000),
+	vec2(-0.319290, 0.292496),
+	vec2(0.048872, -0.556877),
+	vec2(0.402446, 0.524916),
+	vec2(-0.738537, -0.130628),
+	vec2(0.699592, -0.445051),
+	vec2(-0.233923, 0.870505),
+	vec2(-0.446362, -0.859221)
+};
+const float DESK_VOGEL_Y[8] = {
+	-0.061250, -0.043750, -0.026250, -0.008750,
+	0.008750, 0.026250, 0.043750, 0.061250
+};
 
 float bayer4(ivec2 p) {
 	int x = p.x & 3;
@@ -167,17 +181,18 @@ float eval_desk_area_visibility(vec3 world_pos, vec3 lamp_pos, float emitter_rad
 
 	float ign = fract(52.9829189 * fract(dot(frag_xy, vec2(0.06711056, 0.00583715))));
 	float base_angle = ign * 6.2831853;
+	float ca = cos(base_angle);
+	float sa = sin(base_angle);
 	float lit_sum = 0.0;
-	for (int i = 0; i < 16; i++) {
-		float fi = float(i);
-		float r = sqrt((fi + 0.5) / 16.0) * safe_radius;
-		float a = fi * DESK_SHADOW_GOLDEN_ANGLE + base_angle;
-		vec3 sample_pos = lamp_pos + vec3(cos(a) * r, ((fi + 0.5) / 16.0 - 0.5) * 0.14, sin(a) * r);
+	for (int i = 0; i < 8; i++) {
+		vec2 o = DESK_VOGEL_OFFSETS[i];
+		vec2 rot_o = vec2(o.x * ca - o.y * sa, o.x * sa + o.y * ca) * safe_radius;
+		vec3 sample_pos = lamp_pos + vec3(rot_o.x, DESK_VOGEL_Y[i], rot_o.y);
 		if (!ray_hits_desk_volumes(ro, sample_pos)) {
 			lit_sum += 1.0;
 		}
 	}
-	return (lit_sum / 16.0) * small_caster_visibility;
+	return (lit_sum * 0.125) * small_caster_visibility;
 }
 
 float eval_desk_area_visibility_lit(vec3 world_pos, vec3 lamp_pos, float emitter_radius, vec2 frag_xy, float lit_factor) {

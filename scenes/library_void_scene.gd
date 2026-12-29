@@ -342,10 +342,23 @@ var _shelf_cascade_projections: Array[ShelfProjection] = []
 var _shelf_cascade_slots: Array[Transform3D] = []
 var _shelf_cascade_slot_descriptors: Array[Dictionary] = []
 var _shelf_cascade_context: Dictionary = {}
+var _shelf_cascade_badge_flags: Dictionary = {}
 var _shelf_cascade_detail: String = ""
 var _shelf_cascade_next_index: int = 0
 var _shelf_cascade_elapsed: float = 0.0
 var _shelf_cascade_waiting_for_prewarm: bool = false
+const HOVER_IDLE_RECHECK_INTERVAL_SEC: float = 0.067
+var _hover_dirty: bool = true
+var _hover_idle_recheck_accum: float = 0.0
+var _hover_last_cam_pos: Vector3 = Vector3(INF, INF, INF)
+var _hover_last_cam_basis: Basis = Basis.IDENTITY
+var _hover_last_screen_pos: Vector2 = Vector2(-1.0, -1.0)
+var _hover_last_book_state: int = -1
+var _hover_last_shelf_count: int = -1
+var _hover_last_lamp_on: bool = false
+var _hover_last_lectern_pulled: bool = false
+var _hover_last_menger: bool = false
+var _hover_last_menger_sector: Vector2i = Vector2i(999999, 999999)
 var _hovered_shelf: ShelfBlock = null
 var _hovered_book_shelf: ShelfBlock = null
 var _hovered_book_index: int = -1
@@ -813,7 +826,8 @@ func _ready() -> void:
 	_material_factory.start_prewarm_library_assets(
 		MATERIAL_TEX_SIZE,
 		MATERIAL_TEX_SIZE,
-		MATERIAL_TEX_SIZE
+		MATERIAL_TEX_SIZE,
+		true
 	)
 	_start_live_page_base_paper_prewarm()
 	print("[BOOT_OK]")
@@ -1139,7 +1153,68 @@ func _physics_process(delta: float) -> void:
 		_menger_edge_push_sec = 0.0
 
 	if _mouse_captured:
-		_update_hover_at(_get_viewport_center())
+		_update_captured_hover_if_needed(delta)
+
+
+func _mark_hover_dirty() -> void:
+	_hover_dirty = true
+
+
+func _is_any_hover_target_animating() -> bool:
+	if _book_anim_state != null and _book_anim_state.is_animating():
+		return true
+	if not _shelf_cascade_projections.is_empty():
+		return true
+	if not _dragging_postit_color.is_empty() or not _pending_postit_color.is_empty():
+		return true
+	for shelf: ShelfBlock in _active_shelves:
+		if is_instance_valid(shelf) and shelf.is_rising():
+			return true
+	return false
+
+
+func _update_captured_hover_if_needed(delta: float) -> void:
+	var center: Vector2 = _get_viewport_center()
+	var cam_pos: Vector3 = _get_safe_camera_world_pos()
+	var cam_basis: Basis = _get_safe_camera_world_basis()
+	var book_state: int = int(_book_anim_state.state) if _book_anim_state != null else -1
+	var shelf_count: int = _active_shelves.size()
+	var menger_sector: Vector2i = _menger_expedition.sector if (_in_menger_noclip and _menger_expedition != null) else Vector2i(999999, 999999)
+
+	var cam_changed: bool = (
+		cam_pos.distance_squared_to(_hover_last_cam_pos) > 0.000001
+		or cam_basis.x.distance_squared_to(_hover_last_cam_basis.x) > 0.000001
+		or cam_basis.y.distance_squared_to(_hover_last_cam_basis.y) > 0.000001
+		or cam_basis.z.distance_squared_to(_hover_last_cam_basis.z) > 0.000001
+	)
+	var state_changed: bool = (
+		center.distance_squared_to(_hover_last_screen_pos) > 0.25
+		or book_state != _hover_last_book_state
+		or shelf_count != _hover_last_shelf_count
+		or _lamp_on != _hover_last_lamp_on
+		or _lectern_pulled != _hover_last_lectern_pulled
+		or _in_menger_noclip != _hover_last_menger
+		or menger_sector != _hover_last_menger_sector
+	)
+
+	var should_recheck: bool = _hover_dirty or cam_changed or state_changed or _is_any_hover_target_animating()
+	if not should_recheck:
+		_hover_idle_recheck_accum += maxf(delta, 0.0)
+		if _hover_idle_recheck_accum < HOVER_IDLE_RECHECK_INTERVAL_SEC:
+			return
+
+	_hover_dirty = false
+	_hover_idle_recheck_accum = 0.0
+	_hover_last_cam_pos = cam_pos
+	_hover_last_cam_basis = cam_basis
+	_hover_last_screen_pos = center
+	_hover_last_book_state = book_state
+	_hover_last_shelf_count = shelf_count
+	_hover_last_lamp_on = _lamp_on
+	_hover_last_lectern_pulled = _lectern_pulled
+	_hover_last_menger = _in_menger_noclip
+	_hover_last_menger_sector = menger_sector
+	_update_hover_at(center)
 
 
 func _update_walk_movement(delta: float, move_input: Vector2) -> void:
@@ -1231,6 +1306,7 @@ func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false
 		_menger_edge_push_sec = 0.0
 		_apply_effective_lamp_lighting()
 	_sync_desk_small_analytical_shadows()
+	_mark_hover_dirty()
 	if play_sound and changed and _audio_player != null:
 		_audio_player.play_lamp_switch_3d(_get_lamp_audio_world_pos(), enabled)
 
@@ -1687,7 +1763,7 @@ func _sync_atmosphere_overlay_intensity() -> void:
 	if _atmosphere_overlay == null:
 		return
 	var user_grain: float = _user_settings.grain_intensity if _user_settings != null else 1.0
-	var modal_scale: float = 0.35 if _is_modal_open() else 1.0
+	var modal_scale: float = 0.0 if _is_modal_open() else 1.0
 	var effective: float = clampf(user_grain * _mood_vignette_scale * modal_scale, 0.0, 1.2)
 	if absf(effective - _last_applied_overlay_intensity) <= 0.0005:
 		return
@@ -2074,7 +2150,15 @@ func _step_psychological_transients(delta: float) -> void:
 			_psych_dust_scale_target = 1.0
 	if not is_equal_approx(_psych_dust_time_scale, _psych_dust_scale_target):
 		_psych_dust_time_scale = move_toward(_psych_dust_time_scale, _psych_dust_scale_target, safe_delta * 2.2)
-	if _dust_multimesh_node != null and _dust_multimesh_node.visible:
+	var dust_visible: bool = (
+		_dust_multimesh_node != null
+		and (
+			_dust_multimesh_node.is_visible_in_tree()
+			if _dust_multimesh_node.is_inside_tree()
+			else (_dust_multimesh_node.visible and not _in_menger_noclip and (_desk_root == null or _desk_root.visible))
+		)
+	)
+	if dust_visible:
 		_psych_dust_time += safe_delta * _get_effective_dust_time_scale()
 		if _dust_material != null:
 			_dust_material.set_shader_parameter("dust_time", _psych_dust_time)
@@ -3086,6 +3170,7 @@ func _sync_modal_ui_state() -> void:
 		_hud.set_gameplay_hud_visible(not modal_open)
 	_sync_atmosphere_overlay_intensity()
 	_sync_mouse_capture()
+	_mark_hover_dirty()
 
 
 func _close_topmost_modal() -> bool:
@@ -3188,6 +3273,7 @@ func _sync_mouse_capture(force_suspend: bool = false) -> void:
 	var changed: bool = effective_captured != _mouse_captured
 	_mouse_captured = effective_captured
 	if changed:
+		_mark_hover_dirty()
 		_is_looking = false
 		_left_pressing = false
 		_hold_zoom_key_active = false
@@ -7097,6 +7183,7 @@ func _open_source_on_desk(
 	preferred_page_index: int = -1,
 	open_in_reader: bool = false
 ) -> bool:
+	_mark_hover_dirty()
 	if _snapshot == null or source_id.strip_edges().is_empty():
 		return false
 	_clear_apocrypha_reading_modulation()
@@ -7281,6 +7368,7 @@ func _on_manager_remove_source_requested(source_id: String) -> void:
 
 
 func _handle_primary_interact(screen_pos: Vector2) -> void:
+	_mark_hover_dirty()
 	var handled: bool = _try_primary_interact(screen_pos)
 	if handled and _hud != null and _mouse_captured:
 		_hud.pulse_reticle_interact()
@@ -7913,6 +8001,7 @@ func _open_current_book_in_reader_2d() -> void:
 
 
 func _close_desk_book_animated() -> void:
+	_mark_hover_dirty()
 	_clear_apocrypha_reading_modulation()
 	_invalidate_live_page_generation(false, false)
 	if not _book_anim_state.begin_closing():
@@ -8301,6 +8390,7 @@ func _apply_lectern_pulled(
 ) -> void:
 	var changed: bool = (_lectern_pulled != pulled)
 	_lectern_pulled = pulled
+	_mark_hover_dirty()
 	_kill_lectern_tween()
 
 	var target_pose: Transform3D = DeskTactileMath.compute_lectern_pose(pulled, DESK_SURFACE_Y)
@@ -9479,6 +9569,14 @@ func _present_projections(projections: Array[ShelfProjection], detail: String) -
 	if not projections.is_empty() and _taygeta_rig != null:
 		_taygeta_rig.set_emerged(true, true)
 	_shelf_cascade_context = _build_postit_context()
+	_shelf_cascade_badge_flags = _build_badge_flags_by_source() if not projections.is_empty() else {}
+	if not projections.is_empty() and _spine_label_atlas != null:
+		ShelfBlock.preallocate_spine_atlas_for_projections(
+			_spine_label_atlas,
+			projections,
+			_shelf_cascade_badge_flags
+		)
+		_spine_label_atlas.get_atlas_texture()
 	_shelf_cascade_detail = detail
 	_shelf_cascade_next_index = 0
 	_shelf_cascade_elapsed = 0.0
@@ -9543,11 +9641,12 @@ func _spawn_next_shelf(token: int) -> void:
 			if is_instance_valid(existing_shelf) and existing_shelf.projection != null and existing_shelf.projection.query_kind != "apocrypha":
 				non_apoc_count += 1
 		shelf_ordinal = non_apoc_count + 1
+	var badge_flags: Dictionary = _shelf_cascade_badge_flags if not _shelf_cascade_badge_flags.is_empty() else _build_badge_flags_by_source()
 	shelf.configure(
 		projection,
 		_material_factory,
 		shelf_ordinal,
-		_build_badge_flags_by_source()
+		badge_flags
 	)
 	shelf.set_slot_descriptor(slot_desc)
 	var hidden_origin: Vector3 = Vector3(slot.origin.x, target_y + shelf.get_hidden_y(), slot.origin.z)
@@ -9555,6 +9654,7 @@ func _spawn_next_shelf(token: int) -> void:
 	_shelves_root.add_child(shelf)
 	shelf.rise_to(target_y)
 	_active_shelves.append(shelf)
+	_mark_hover_dirty()
 	_rebuild_shelf_shadows_multimesh()
 	_sync_shelves_raised_ui()
 	if not _search_highlight_source_ids.is_empty():
@@ -9575,6 +9675,7 @@ func _spawn_next_shelf(token: int) -> void:
 		_shelf_cascade_slots.clear()
 		_shelf_cascade_slot_descriptors.clear()
 		_shelf_cascade_context.clear()
+		_shelf_cascade_badge_flags.clear()
 		_shelf_cascade_detail = ""
 		_shelf_cascade_next_index = 0
 		_shelf_cascade_elapsed = 0.0
@@ -9606,6 +9707,7 @@ func _retire_active_shelves(submerge_architecture: bool = true) -> void:
 			shelf.sink_and_free(0.0)
 			_retiring_shelves.append(shelf)
 	_active_shelves.clear()
+	_mark_hover_dirty()
 	_rebuild_shelf_shadows_multimesh()
 	if submerge_architecture and _taygeta_rig != null:
 		_taygeta_rig.set_emerged(false, true)
@@ -9618,6 +9720,7 @@ func _cancel_shelf_cascade() -> void:
 	_shelf_cascade_slots.clear()
 	_shelf_cascade_slot_descriptors.clear()
 	_shelf_cascade_context.clear()
+	_shelf_cascade_badge_flags.clear()
 	_shelf_cascade_detail = ""
 	_shelf_cascade_next_index = 0
 	_shelf_cascade_elapsed = 0.0
@@ -10805,6 +10908,7 @@ func _update_menger_hud_status(extra_note: String = "") -> void:
 
 
 func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
+	_mark_hover_dirty()
 	var result: Dictionary = _menger_expedition.step_sector_transition(delta_x, delta_z)
 	var outcome: String = str(result.get("outcome", "noop"))
 	var sec_info: Dictionary = result.get("sector_info", _menger_expedition.evaluate_sector(_menger_expedition.sector)) as Dictionary
@@ -11278,6 +11382,7 @@ func enter_menger_noclip(reason: String = "manual") -> bool:
 		_cancel_book_interaction(true)
 
 	_in_menger_noclip = true
+	_mark_hover_dirty()
 	_hovered_menger_beacon = false
 	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0
@@ -11332,6 +11437,7 @@ func exit_menger_noclip() -> bool:
 		return false
 
 	_in_menger_noclip = false
+	_mark_hover_dirty()
 	_hovered_menger_beacon = false
 	_hovered_menger_relic_niche = false
 	_menger_edge_push_sec = 0.0

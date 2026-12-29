@@ -153,6 +153,10 @@ var _drum_start_floor: int = 1
 var _emerged: bool = false
 var _lamp_factor: float = 1.0
 var _lamp_world_pos: Vector3 = Vector3(0.54, 1.34, 0.04)
+var _last_synced_lamp_factor: float = -1.0
+var _last_synced_tower_height: float = -1.0
+var _last_synced_fade_start: float = -1.0
+var _static_uniforms_synced: bool = false
 var _active_tween: Tween = null
 var _instance_counts: Dictionary = {
 	"drum_floors": 0,
@@ -186,6 +190,8 @@ func set_material_factory(factory: ProceduralMaterialFactory) -> void:
 
 func set_lamp_factor(factor: float) -> void:
 	var safe_factor: float = 0.0 if (is_nan(factor) or is_inf(factor)) else clampf(factor, 0.0, 2.0)
+	if _static_uniforms_synced and absf(safe_factor - _lamp_factor) <= 0.0005:
+		return
 	_lamp_factor = safe_factor
 	if _nodes_built:
 		_sync_shader_uniforms()
@@ -475,17 +481,34 @@ func _sync_shader_uniforms() -> void:
 	var tower_h: float = maxf(float(floors) * floor_h, 1.0)
 	var fade_start: float = _resolve_fade_start(_current_tier)
 
-	for mat: ShaderMaterial in [_drum_material, _stone_shell_material, _balustrade_material]:
-		if mat == null:
-			continue
-		mat.set_shader_parameter("lamp_factor", _lamp_factor)
-		mat.set_shader_parameter("tower_height", tower_h)
-		mat.set_shader_parameter("fade_start", fade_start)
-		mat.set_shader_parameter("abyss_color", ABYSS_COLOR)
+	var need_static: bool = not _static_uniforms_synced
+	var need_tower_h: bool = need_static or absf(tower_h - _last_synced_tower_height) > 0.0005
+	var need_fade: bool = need_static or absf(fade_start - _last_synced_fade_start) > 0.0005
+	var need_lamp: bool = need_static or absf(_lamp_factor - _last_synced_lamp_factor) > 0.0005
+
+	if need_static or need_tower_h or need_fade or need_lamp:
+		for mat: ShaderMaterial in [_drum_material, _stone_shell_material, _balustrade_material]:
+			if mat == null:
+				continue
+			if need_lamp:
+				mat.set_shader_parameter("lamp_factor", _lamp_factor)
+			if need_tower_h:
+				mat.set_shader_parameter("tower_height", tower_h)
+			if need_fade:
+				mat.set_shader_parameter("fade_start", fade_start)
+			if need_static:
+				mat.set_shader_parameter("abyss_color", ABYSS_COLOR)
 
 	if _dais_shadow_material != null:
-		_dais_shadow_material.set_shader_parameter("lamp_world_pos", _lamp_world_pos)
-		_dais_shadow_material.set_shader_parameter("lamp_lit_factor", clampf(_lamp_factor, 0.0, 1.0))
+		if need_static:
+			_dais_shadow_material.set_shader_parameter("lamp_world_pos", _lamp_world_pos)
+		if need_lamp:
+			_dais_shadow_material.set_shader_parameter("lamp_lit_factor", clampf(_lamp_factor, 0.0, 1.0))
+
+	_last_synced_lamp_factor = _lamp_factor
+	_last_synced_tower_height = tower_h
+	_last_synced_fade_start = fade_start
+	_static_uniforms_synced = true
 
 
 func _ensure_nodes() -> void:
@@ -577,6 +600,7 @@ func _apply_materials() -> void:
 
 	if _dais_shadow_material == null:
 		_dais_shadow_material = factory.get_desk_shadow_multiply_pass_material().duplicate() as ShaderMaterial
+		_static_uniforms_synced = false
 	if _dais_stone_instance_mat == null:
 		_dais_stone_instance_mat = dais_mat.duplicate() as StandardMaterial3D
 		_dais_stone_instance_mat.next_pass = _dais_shadow_material

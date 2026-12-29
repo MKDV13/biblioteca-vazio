@@ -72,6 +72,7 @@ var _book_pickup_stream: AudioStreamWAV = null
 var _book_cover_open_stream: AudioStreamWAV = null
 var _psych_sfx_cache: Dictionary = {}
 var _menger_sfx_cache: Dictionary = {}
+var _distant_sound_cache: Dictionary = {}
 var _click_stream: AudioStreamWAV = null
 var _retreat_stream: AudioStreamWAV = null
 var _lamp_crackle_stream: AudioStreamWAV = null
@@ -288,6 +289,7 @@ func _exit_tree() -> void:
 	_book_cover_open_stream = null
 	_psych_sfx_cache.clear()
 	_menger_sfx_cache.clear()
+	_distant_sound_cache.clear()
 	_click_stream = null
 	_retreat_stream = null
 	_lamp_crackle_stream = null
@@ -642,6 +644,34 @@ func play_lamp_power_cut_3d(
 	)
 
 
+func get_distant_sound_stream(
+	subtype: String,
+	pan: float = 0.0,
+	step_count: int = 2,
+	stereo: bool = true
+) -> AudioStreamWAV:
+	if subtype != AtmosphereEventFx.SOUND_SUBTYPE_PAGE_RUSTLE and subtype != AtmosphereEventFx.SOUND_SUBTYPE_DISTANT_STEPS:
+		return null
+	var is_steps: bool = subtype == AtmosphereEventFx.SOUND_SUBTYPE_DISTANT_STEPS
+	var clamped_pan: float = clampf(pan, -0.85, 0.85) if stereo else 0.0
+	var pan_bucket: int = roundi(clamped_pan * 20.0) if stereo else 0
+	var safe_steps: int = clampi(step_count, 2, 5) if is_steps else 0
+	var cache_key: String = "%s|%d|%d|%d" % [subtype, 1 if stereo else 0, pan_bucket, safe_steps]
+	if _distant_sound_cache.has(cache_key):
+		return _distant_sound_cache[cache_key] as AudioStreamWAV
+	var quantized_pan: float = float(pan_bucket) * 0.05
+	var pcm: PackedByteArray = _synthesize_distant_sound_pcm(
+		subtype,
+		quantized_pan,
+		safe_steps if is_steps else 2,
+		stereo
+	)
+	var stream: AudioStreamWAV = _finalize_stereo_oneshot_wav(pcm) if stereo else _finalize_oneshot_wav(pcm)
+	if stream != null:
+		_distant_sound_cache[cache_key] = stream
+	return stream
+
+
 func play_distant_sound_cue(cue: Dictionary) -> void:
 	if _muted or _is_headless or _distant_player == null:
 		return
@@ -653,8 +683,7 @@ func play_distant_sound_cue(cue: Dictionary) -> void:
 	var pan: float = clampf(float(cue.get("pan", 0.0)), -0.85, 0.85)
 	var volume_scale: float = clampf(float(cue.get("volume_scale", 0.25)), 0.25, 0.55)
 	var step_count: int = clampi(int(cue.get("step_count", 0)), 2, 5)
-	var pcm: PackedByteArray = _synthesize_distant_sound_pcm(subtype, pan, step_count, true)
-	var stream: AudioStreamWAV = _finalize_stereo_oneshot_wav(pcm)
+	var stream: AudioStreamWAV = get_distant_sound_stream(subtype, pan, step_count, true)
 	if stream == null:
 		return
 
@@ -675,8 +704,7 @@ func play_distant_sound_cue_3d(cue: Dictionary, world_pos: Vector3) -> void:
 
 	var volume_scale: float = clampf(float(cue.get("volume_scale", 0.25)), 0.25, 0.55)
 	var step_count: int = clampi(int(cue.get("step_count", 0)), 2, 5)
-	var pcm: PackedByteArray = _synthesize_distant_sound_pcm(subtype, 0.0, step_count, false)
-	var stream: AudioStreamWAV = _finalize_oneshot_wav(pcm)
+	var stream: AudioStreamWAV = get_distant_sound_stream(subtype, 0.0, step_count, false)
 	if stream == null:
 		return
 	var cue_db: float = linear_to_db(volume_scale) + DISTANT_VOLUME_DB
@@ -897,6 +925,7 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 	var buffers: Dictionary = {}
 	var jobs: Array[Dictionary] = [
 		{"key": "ambient", "kind": "ambient"},
+		{"key": "menger_ambient", "kind": "menger_ambient"},
 		{"key": "rain", "kind": "rain"},
 		{"key": "click", "kind": "click"},
 		{"key": "retreat", "kind": "retreat"},
@@ -932,6 +961,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		var pcm: PackedByteArray = PackedByteArray()
 		if kind == "ambient":
 			pcm = _synthesize_ambient_drone_pcm(AMBIENT_DURATION_SEC)
+		elif kind == "menger_ambient":
+			pcm = _synthesize_menger_ambient_pcm()
 		elif kind == "rain":
 			pcm = _synthesize_rain_loop_pcm(RAIN_DURATION_SEC)
 		elif kind == "click":
@@ -972,6 +1003,8 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 func _finalize_prewarm_buffers(buffers: Dictionary) -> void:
 	if _ambient_stream == null and buffers.has("ambient"):
 		_ambient_stream = _finalize_loop_wav(buffers["ambient"] as PackedByteArray)
+	if _menger_ambient_stream == null and buffers.has("menger_ambient"):
+		_menger_ambient_stream = _finalize_loop_wav(buffers["menger_ambient"] as PackedByteArray)
 	if _rain_stream == null and buffers.has("rain"):
 		_rain_stream = _finalize_loop_wav(buffers["rain"] as PackedByteArray)
 	if _click_stream == null and buffers.has("click"):
