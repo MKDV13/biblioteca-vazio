@@ -875,7 +875,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _is_modal_open():
 				_idle_elapsed_sec = 0.0
 			if key_event.keycode == KEY_F9:
-				if is_admin_panel_allowed():
+				if OS.is_debug_build() and is_admin_panel_allowed():
 					toggle_admin_panel()
 					_mark_input_handled()
 				return
@@ -922,7 +922,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 			if key_event.keycode == KEY_Q:
-				if not _book_anim_state.is_animating():
+				if not _in_menger_noclip and not _book_anim_state.is_animating():
 					_on_shelf_toggle_requested()
 				_mark_input_handled()
 				return
@@ -4539,7 +4539,7 @@ func has_admin_debug_panel() -> bool:
 func _ensure_admin_panel_created() -> AdminDebugPanel:
 	if _admin_panel != null and is_instance_valid(_admin_panel):
 		return _admin_panel
-	if not is_admin_panel_allowed():
+	if not OS.is_debug_build() or not is_admin_panel_allowed():
 		return null
 	_build_admin_debug_overlay()
 	return _admin_panel
@@ -4587,7 +4587,7 @@ func is_admin_panel_open() -> bool:
 
 
 func toggle_admin_panel() -> bool:
-	if not is_admin_panel_allowed():
+	if not OS.is_debug_build() or not is_admin_panel_allowed():
 		return false
 	var panel: AdminDebugPanel = _ensure_admin_panel_created()
 	if panel == null:
@@ -5641,7 +5641,7 @@ func _sync_shelves_raised_ui() -> void:
 
 
 func _on_shelf_toggle_requested() -> void:
-	if _snapshot == null or _is_modal_open() or _book_anim_state.is_animating():
+	if _in_menger_noclip or _snapshot == null or _is_modal_open() or _book_anim_state.is_animating():
 		return
 	if _has_raised_shelves():
 		_on_collapse_requested()
@@ -10765,6 +10765,8 @@ func _trigger_menger_acoustic_pulse() -> void:
 	if not _in_menger_noclip:
 		return
 	var has_fork: bool = _menger_store != null and _menger_store.has_tuning_fork()
+	if not has_fork:
+		return
 	var has_loupe: bool = _menger_store != null and _menger_store.has_amber_loupe()
 	var res: Dictionary = _menger_expedition.trigger_acoustic_pulse(has_fork, has_loupe)
 	if not bool(res.get("triggered", false)):

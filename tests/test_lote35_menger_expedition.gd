@@ -35,6 +35,7 @@ func get_tests() -> Array[Dictionary]:
 		{"name": "test_scene_menger_boundary_pulse_collection_and_extraction", "callable": Callable(self, "test_scene_menger_boundary_pulse_collection_and_extraction")},
 		{"name": "test_unified_desk_item_contact_shadows", "callable": Callable(self, "test_unified_desk_item_contact_shadows")},
 		{"name": "test_menger_i18n_key_parity_and_placeholders", "callable": Callable(self, "test_menger_i18n_key_parity_and_placeholders")},
+		{"name": "test_release_readiness_version_pck_paths_and_pulse_guard", "callable": Callable(self, "test_release_readiness_version_pck_paths_and_pulse_guard")},
 	]
 
 
@@ -1201,4 +1202,93 @@ func test_menger_i18n_key_parity_and_placeholders() -> bool:
 			) and ok
 	Localization.clear_cache()
 	Localization.set_locale("pt_br")
+	return ok
+
+
+func test_release_readiness_version_pck_paths_and_pulse_guard() -> bool:
+	_remove_scene_test_files()
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var ok: bool = true
+
+	var app_version: String = str(ProjectSettings.get_setting("application/config/version", ""))
+	ok = _check(
+		app_version == "1.0.0",
+		"application/config/version esperado '1.0.0', obtido '%s'." % app_version
+	) and ok
+
+	var sample_chars: int = AdapterUtils.measure_text_file_chars("res://data/sample_library.json")
+	ok = _check(
+		sample_chars > 0,
+		"AdapterUtils.measure_text_file_chars('res://data/sample_library.json') retornou %d." % sample_chars
+	) and ok
+
+	var loader: OnDemandMediaLoader = OnDemandMediaLoader.new()
+	var sample_dir_src: SourceRecord = SourceRecord.new(
+		"src_caderno_2017_01",
+		"Caderno 2017",
+		"notebook_scan",
+		2017,
+		"2017-08-14",
+		"res://data/sample_sources/caderno_2017",
+		48,
+		"page"
+	)
+	var page_res: MediaLoadResult = loader.load_item(sample_dir_src, "page:12")
+	ok = _check(
+		page_res.ok and page_res.kind == "text" and not page_res.text_content.strip_edges().is_empty(),
+		"OnDemandMediaLoader falhou ao abrir sample res://dir page:12 (%s: %s)." % [
+			page_res.error_code, page_res.error_message
+		]
+	) and ok
+
+	var sample_csv_src: SourceRecord = SourceRecord.new(
+		"src_notion_sonhos_2025",
+		"Diário de Sonhos",
+		"notion_table",
+		2025,
+		"2025-11-03",
+		"res://data/sample_sources/notion_sonhos/sonhos.csv",
+		124,
+		"row"
+	)
+	var row_res: MediaLoadResult = loader.load_item(sample_csv_src, "row:dream_042")
+	ok = _check(
+		row_res.ok and row_res.kind == "text" and not row_res.text_content.strip_edges().is_empty(),
+		"OnDemandMediaLoader falhou ao abrir sample res://csv row:dream_042 (%s: %s)." % [
+			row_res.error_code, row_res.error_message
+		]
+	) and ok
+	loader.clear_cache()
+
+	var scene: LibraryVoidScene = _boot_scene_headless()
+	ok = _check(
+		scene.enter_menger_noclip("manual")
+		and not scene._menger_store.has_tuning_fork(),
+		"não foi possível entrar no Sub-Acervo sem diapasão."
+	) and ok
+
+	scene._trigger_menger_acoustic_pulse()
+	ok = _check(
+		not scene._menger_rig._pulse_active
+		and is_zero_approx(scene._menger_expedition.pulse_cooldown_remaining),
+		"_trigger_menger_acoustic_pulse() disparou pulso sem diapasão."
+	) and ok
+
+	var shelves_before: bool = scene._has_raised_shelves()
+	var q_event: InputEventKey = InputEventKey.new()
+	q_event.keycode = KEY_Q
+	q_event.pressed = true
+	scene._unhandled_input(q_event)
+	scene._on_shelf_toggle_requested()
+	ok = _check(
+		scene._has_raised_shelves() == shelves_before,
+		"[Q] ou _on_shelf_toggle_requested() alterou estantes dentro do Sub-Acervo."
+	) and ok
+
+	_dispose_scene_headless(scene)
+	ok = _check(
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
+		"test_release_readiness_version_pck_paths_and_pulse_guard deixou nós órfãos."
+	) and ok
+	_remove_scene_test_files()
 	return ok

@@ -53,6 +53,16 @@ func _extract_placeholders(text: String) -> Array[String]:
 	return found
 
 
+func _extract_printf_specifiers(text: String) -> Array[String]:
+	var regex: RegEx = RegEx.new()
+	regex.compile("%[sd]")
+	var found: Array[String] = []
+	for m: RegExMatch in regex.search_all(text):
+		found.append(m.get_string())
+	found.sort()
+	return found
+
+
 func _contains_cyrillic(text: String) -> bool:
 	for i: int in range(text.length()):
 		var code: int = text.unicode_at(i)
@@ -177,6 +187,16 @@ func test_all_10_locale_json_parity_and_placeholders() -> bool:
 				printerr("  [%s] placeholders divergentes em '%s': esperado %s, obtido %s" % [
 					locale, key, str(base_ph), str(loc_ph)
 				])
+				ok = false
+			var base_printf: Array[String] = _extract_printf_specifiers(base_val)
+			var loc_printf: Array[String] = _extract_printf_specifiers(loc_val)
+			if base_printf != loc_printf:
+				printerr("  [%s] especificadores %%s/%%d divergentes em '%s': esperado %s, obtido %s" % [
+					locale, key, str(base_printf), str(loc_printf)
+				])
+				ok = false
+			if key == "menger.pedestal_note.body" and loc_val.contains("[F]"):
+				printerr("  [%s] menger.pedestal_note.body não deve mencionar '[F]'." % locale)
 				ok = false
 			if key.begins_with("help.") and (loc_val.contains("←") or loc_val.contains("→")):
 				printerr("  [%s] help.* contém seta fina proibida em '%s': '%s'" % [locale, key, loc_val])

@@ -650,8 +650,8 @@ func _load_from_directory_locator(dir_path: String, clean_locator: String) -> Me
 func _load_direct_file(path: String) -> MediaLoadResult:
 	var ext: String = path.get_extension().to_lower()
 	if IMAGE_EXTENSIONS.has(ext):
-		var fs_path: String = _to_filesystem_path(path)
-		var loaded_image: Image = Image.load_from_file(fs_path)
+		var access_path: String = _resolve_access_path(path)
+		var loaded_image: Image = Image.load_from_file(access_path)
 		if loaded_image == null or loaded_image.is_empty():
 			return MediaLoadResult.failure(
 				"unsupported",
@@ -846,20 +846,21 @@ func _is_safe_relative_subpath(rel_path: String) -> bool:
 
 
 func _get_file_mtime(path: String) -> int:
-	var fs_path: String = _to_filesystem_path(path)
-	if not FileAccess.file_exists(fs_path):
+	var access_path: String = _resolve_access_path(path)
+	if not FileAccess.file_exists(access_path):
 		return -1
-	return FileAccess.get_modified_time(fs_path)
+	return FileAccess.get_modified_time(access_path)
 
 
 func _directory_exists(path: String) -> bool:
-	return DirAccess.dir_exists_absolute(_to_filesystem_path(path))
+	return DirAccess.dir_exists_absolute(_resolve_access_path(path))
 
 
-func _to_filesystem_path(path: String) -> String:
-	if path.begins_with("res://") or path.begins_with("user://"):
-		return ProjectSettings.globalize_path(path)
-	return path
+func _resolve_access_path(path: String) -> String:
+	var clean: String = AdapterUtils.normalize_slashes(path)
+	if clean.begins_with("res://") or clean.begins_with("user://"):
+		return clean
+	return AdapterUtils.to_filesystem_path(clean)
 
 
 func _make_cache_key(source_id: String, raw_path: String, clean_locator: String) -> String:

@@ -73,8 +73,8 @@ func test_semver_comparison_and_update_detection() -> bool:
 	if UpdateChecker.is_update_available("0.2.0", "0.2.0-beta.1") or UpdateChecker.is_update_available("bad", "1.0.0"):
 		printerr("  [33C] Versão igual, inferior ou inválida foi indicada como atualização.")
 		return false
-	if UpdateChecker.get_current_version() != "0.1.0":
-		printerr("  [33C] Fallback de versão esperado: 0.1.0.")
+	if UpdateChecker.get_current_version() != "1.0.0":
+		printerr("  [33C] Versão configurada esperada: 1.0.0.")
 		return false
 	return true
 

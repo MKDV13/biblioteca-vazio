@@ -67,6 +67,15 @@ static func to_filesystem_path(path: String) -> String:
 	return clean
 
 
+static func _resolve_file_access_path(path: String) -> String:
+	var clean: String = normalize_slashes(path)
+	if clean.is_empty():
+		return ""
+	if clean.begins_with("res://") or clean.begins_with("user://"):
+		return clean
+	return to_filesystem_path(clean)
+
+
 static func strip_bom(raw_text: String) -> String:
 	if raw_text.begins_with(UTF8_BOM):
 		return raw_text.substr(1)
@@ -74,11 +83,11 @@ static func strip_bom(raw_text: String) -> String:
 
 
 static func measure_text_file_chars(path: String) -> int:
-	var fs_path: String = to_filesystem_path(normalize_slashes(path))
-	if fs_path.is_empty() or not FileAccess.file_exists(fs_path):
+	var access_path: String = _resolve_file_access_path(path)
+	if access_path.is_empty() or not FileAccess.file_exists(access_path):
 		return 0
 
-	var file: FileAccess = FileAccess.open(fs_path, FileAccess.READ)
+	var file: FileAccess = FileAccess.open(access_path, FileAccess.READ)
 	if file == null:
 		return 0
 
@@ -114,13 +123,13 @@ static func resolve_docx_section_text_chars(
 
 
 static func estimate_docx_fallback_chars(path: String, section_count: int = 1) -> int:
-	var fs_path: String = to_filesystem_path(normalize_slashes(path))
-	if fs_path.is_empty() or not FileAccess.file_exists(fs_path):
+	var access_path: String = _resolve_file_access_path(path)
+	if access_path.is_empty() or not FileAccess.file_exists(access_path):
 		return 0
 
 	var safe_sections: int = maxi(section_count, 1)
 	var zip: ZIPReader = ZIPReader.new()
-	if zip.open(fs_path) == OK:
+	if zip.open(access_path) == OK:
 		if zip.file_exists("word/document.xml"):
 			var xml_bytes: PackedByteArray = zip.read_file("word/document.xml")
 			zip.close()
@@ -135,7 +144,7 @@ static func estimate_docx_fallback_chars(path: String, section_count: int = 1) -
 		else:
 			zip.close()
 
-	var file: FileAccess = FileAccess.open(fs_path, FileAccess.READ)
+	var file: FileAccess = FileAccess.open(access_path, FileAccess.READ)
 	if file == null:
 		return 0
 	var byte_len: int = file.get_length()
