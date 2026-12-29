@@ -21,6 +21,13 @@ static func import_path(
 
 	var fs_path: String = AdapterUtils.to_filesystem_path(normalized_path)
 	if DirAccess.dir_exists_absolute(fs_path):
+		if ObsidianVaultAdapter.is_obsidian_vault(normalized_path):
+			return ObsidianVaultAdapter.import_vault(
+				snapshot,
+				normalized_path,
+				custom_title,
+				dominant_color
+			)
 		return FolderMediaAdapter.import_folder(
 			snapshot,
 			normalized_path,

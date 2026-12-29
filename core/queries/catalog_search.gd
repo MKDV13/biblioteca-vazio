@@ -147,6 +147,10 @@ const TYPE_ALIASES: Dictionary = {
 	"zip": "notion",
 	"notion_zip": "notion",
 	"notion_table": "notion",
+	"obsidian": "obsidian",
+	"vault": "obsidian",
+	"obsidian_vault": "obsidian",
+	"cofre": "obsidian",
 }
 
 
@@ -417,6 +421,7 @@ static func search(
 		var norm_loc: String = normalize_text(anchor.locator)
 		var norm_src_title: String = normalize_text(src_title)
 		var norm_tag_blob: String = " ".join(anc_tag_set.keys())
+		var norm_aliases: Array[String] = _extract_normalized_aliases(anchor)
 
 		var term_score: int = 0
 		var all_terms_hit: bool = true
@@ -426,6 +431,13 @@ static func search(
 				hit_pts += 95
 			if norm_title.contains(term):
 				hit_pts += 75
+			for norm_alias: String in norm_aliases:
+				if norm_alias == term:
+					hit_pts += 85
+					break
+				elif norm_alias.contains(term):
+					hit_pts += 70
+					break
 			if not is_pi and norm_note.contains(term):
 				hit_pts += 55
 			if norm_tag_blob.contains(term):
@@ -571,9 +583,34 @@ static func collect_matching_source_ids(results: Array[Dictionary]) -> Dictionar
 
 static func _matches_tag_filter(available_tags: Dictionary, required_tags: Array[String]) -> bool:
 	for req: String in required_tags:
-		if not available_tags.has(req):
+		var prefix: String = req + "/"
+		var found: bool = available_tags.has(req)
+		if not found:
+			for avail_var: Variant in available_tags.keys():
+				var avail: String = str(avail_var)
+				if avail == req or avail.begins_with(prefix):
+					found = true
+					break
+		if not found:
 			return false
 	return true
+
+
+static func _extract_normalized_aliases(anchor: AnchorRecord) -> Array[String]:
+	var out: Array[String] = []
+	if anchor == null or anchor.meta.is_empty():
+		return out
+	var raw_aliases: Variant = anchor.meta.get("aliases", [])
+	if raw_aliases is Array:
+		for al_var: Variant in (raw_aliases as Array):
+			var norm_al: String = normalize_text(str(al_var))
+			if not norm_al.is_empty():
+				out.append(norm_al)
+	elif raw_aliases is String:
+		var norm_single: String = normalize_text(raw_aliases as String)
+		if not norm_single.is_empty():
+			out.append(norm_single)
+	return out
 
 
 static func _matches_type_filter(source: SourceRecord, required_types: Array[String]) -> bool:
@@ -611,6 +648,8 @@ static func _classify_source_types(source: SourceRecord) -> Array[String]:
 		out.append("pasta")
 	if stype == "notion_zip" or stype == "notion_table" or ext == "zip":
 		out.append("notion")
+	if stype == "obsidian_vault":
+		out.append("obsidian")
 
 	if not stype.is_empty() and not out.has(stype):
 		out.append(stype)

@@ -406,8 +406,12 @@ static func _build_source_map(snapshot: CatalogSnapshot) -> Dictionary:
 
 
 static func _anchor_has_tag(anchor: AnchorRecord, normalized_tag: String) -> bool:
+	if normalized_tag.is_empty():
+		return false
+	var prefix: String = normalized_tag + "/"
 	for raw_tag: String in anchor.tags:
-		if CatalogRepository.normalize_tag(raw_tag) == normalized_tag:
+		var norm: String = CatalogRepository.normalize_tag(raw_tag)
+		if norm == normalized_tag or norm.begins_with(prefix):
 			return true
 	return false
 

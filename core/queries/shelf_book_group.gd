@@ -9,7 +9,7 @@ const CHARS_PER_EQUIVALENT_PAGE: int = 2000
 const MAX_ESTIMATED_PAGES_PER_ITEM: int = 120
 
 const TEXT_VOLUME_EXTENSIONS: Array[String] = ["txt", "md", "docx"]
-const TEXT_VOLUME_SOURCE_TYPES: Array[String] = ["text_doc", "docx_doc"]
+const TEXT_VOLUME_SOURCE_TYPES: Array[String] = ["text_doc", "docx_doc", "obsidian_vault"]
 const EXCLUDED_VOLUME_EXTENSIONS: Array[String] = ["pdf", "png", "jpg", "jpeg", "webp"]
 const EXCLUDED_VOLUME_SOURCE_TYPES: Array[String] = ["pdf_doc", "image_file", "notebook_scan"]
 
@@ -471,6 +471,15 @@ func build_cover_preview_item() -> ShelfItem:
 	first_meta.erase("shelf_collection_title")
 	first_meta.erase("text_chars")
 	first_meta.erase("estimated_pages")
+	first_meta.erase("vault_root")
+	first_meta.erase("vault_rel_path")
+	first_meta.erase("links")
+	first_meta.erase("embeds")
+	first_meta.erase("file_mtime")
+	first_meta.erase("file_size")
+	first_meta.erase("obsidian_attachment")
+	first_meta.erase("obsidian_partition")
+	first_meta.erase("obsidian_vault")
 
 	if not shelf_row.is_empty():
 		first_meta["shelf_row"] = shelf_row

@@ -827,7 +827,7 @@ static func _import_hierarchical_folder(
 		for anc_plan: Dictionary in planned_anchors:
 			total_anchors_seen += 1
 			var anc_locator: String = str(anc_plan["locator"])
-			if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, anc_locator):
+			if AdapterUtils.has_anchor_locator(next_snapshot, target_source.id, anc_locator, true):
 				skipped_items += 1
 				continue
 
