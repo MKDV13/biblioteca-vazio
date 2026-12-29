@@ -991,111 +991,157 @@ func test_scene_menger_boundary_pulse_collection_and_extraction() -> bool:
 	return ok
 
 
+func _count_detached_descendants(node: Node, root_inside_tree: bool) -> int:
+	var count: int = 0
+	for child: Node in node.get_children():
+		if child.get_parent() != node or child.is_inside_tree() != root_inside_tree:
+			count += 1
+		count += _count_detached_descendants(child, root_inside_tree)
+	return count
+
+
 func test_unified_desk_item_contact_shadows() -> bool:
 	_remove_scene_test_files()
 	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var scene: LibraryVoidScene = _boot_scene_headless()
 	var ok: bool = true
-	var shadow_node: MultiMeshInstance3D = scene.get_desk_item_contact_shadows_multimesh()
-	var warm_light: OmniLight3D = (
-		scene._desk_root.get_node_or_null("WarmDeskLight") as OmniLight3D
-		if scene._desk_root != null
-		else null
+	var material: ShaderMaterial = scene._desk_small_shadow_material
+	var snapshot: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	var count: int = int(snapshot.get("count", 0))
+	var pos_yaw: PackedVector4Array = snapshot.get("pos_yaw", PackedVector4Array()) as PackedVector4Array
+	var ext_op: PackedVector4Array = snapshot.get("ext_op", PackedVector4Array()) as PackedVector4Array
+	var warm_light: OmniLight3D = scene.find_child("WarmDeskLight", true, false) as OmniLight3D
+	var initial_collision_count: int = _count_collision_shapes(scene)
+	ok = _check(
+		scene._desk_root != null
+		and scene._desk_root.find_child("DeskItemsContactShadowsMultiMesh", true, false) == null,
+		"DeskItemsContactShadowsMultiMesh ainda existe sob _desk_root."
+	) and ok
+	ok = _check(
+		material != null
+		and material.shader != null
+		and material.shader.resource_path == DeskShadowConfig.DAIS_SHADOW_MULTIPLY_SHADER_PATH
+		and scene._desk_bounce_material.next_pass == material,
+		"passe analítico de caixas pequenas não está anexado ao material do tampo."
+	) and ok
+	ok = _check(
+		count > 0
+		and count <= DeskShadowConfig.MAX_SMALL_DESK_CASTERS
+		and pos_yaw.size() == DeskShadowConfig.MAX_SMALL_DESK_CASTERS
+		and ext_op.size() == DeskShadowConfig.MAX_SMALL_DESK_CASTERS
+		and material != null
+		and int(material.get_shader_parameter("u_small_caster_count")) == count,
+		"uniforms compactados de casters pequenos ausentes, inválidos ou fora do limite."
+	) and ok
+	for i: int in range(count):
+		var center: Vector4 = pos_yaw[i]
+		var extents: Vector4 = ext_op[i]
+		ok = _check(
+			not is_nan(center.x) and not is_inf(center.x)
+			and not is_nan(center.y) and not is_inf(center.y)
+			and not is_nan(center.z) and not is_inf(center.z)
+			and extents.x > 0.0 and extents.y > 0.0 and extents.z > 0.0
+			and extents.w > 0.0 and extents.w <= 1.0,
+			"caster pequeno contém centro, extensões ou peso inválido no slot %d." % i
+		) and ok
+	for i: int in range(count, DeskShadowConfig.MAX_SMALL_DESK_CASTERS):
+		ok = _check(
+			pos_yaw[i] == Vector4.ZERO and ext_op[i] == Vector4.ZERO,
+			"slot não utilizado deve permanecer zerado: %d." % i
+		) and ok
+
+	ok = _check(
+		warm_light != null
+		and not warm_light.shadow_enabled
+		and _count_dynamic_lights(scene) == 1
+		and _count_detached_descendants(scene, scene.is_inside_tree()) == 0,
+		"luz dinâmica, sombras rasterizadas ou nós fora da árvore divergiram do orçamento."
+	) and ok
+
+	var postit_color: String = PostitQuery.VALID_COLORS[0]
+	var pad: StaticBody3D = scene._postit_pads[postit_color] as StaticBody3D
+	var original_center: Vector4 = pos_yaw[0]
+	var original_xz: Vector2 = Vector2(pad.position.x, pad.position.z)
+	var moved_ok: bool = scene.set_postit_pad_position(
+		postit_color,
+		original_xz + Vector2(0.0, -0.20)
 	)
-	if (
-		shadow_node == null
-		or shadow_node.get_parent() != scene._desk_root
-		or shadow_node.name != "DeskItemsContactShadowsMultiMesh"
-		or shadow_node.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		or shadow_node.multimesh == null
-		or not shadow_node.multimesh.use_custom_data
-		or shadow_node.multimesh.instance_count < 10
-		or _count_dynamic_lights(shadow_node) != 0
-		or _count_collision_shapes(shadow_node) != 0
-	):
-		printerr("  [35E] MultiMesh unificado da mesa ausente ou fora da configuração exigida.")
-		ok = false
-	elif not (shadow_node.multimesh.mesh is PlaneMesh):
-		printerr("  [35E] MultiMesh unificado deve usar PlaneMesh.")
-		ok = false
-	else:
-		var plane: PlaneMesh = shadow_node.multimesh.mesh as PlaneMesh
-		ok = _check(
-			plane.size == Vector2(1.0, 1.0)
-			and plane.subdivide_width == 0
-			and plane.subdivide_depth == 0,
-			"malha base do projetor deve ser um PlaneMesh unitário sem subdivisões."
-		) and ok
-	if warm_light == null or warm_light.shadow_enabled or _count_dynamic_lights(scene) != 1:
-		printerr("  [35E] WarmDeskLight deve manter sombras desligadas e existir uma única luz dinâmica.")
-		ok = false
+	var moved_snapshot: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	var moved_pos_yaw: PackedVector4Array = moved_snapshot["pos_yaw"] as PackedVector4Array
+	var moved_center: Vector4 = moved_pos_yaw[0]
+	ok = _check(
+		moved_ok
+		and Vector2(moved_center.x, moved_center.z).distance_to(original_xz) > 0.10
+		and Vector2(moved_center.x, moved_center.z).distance_to(
+			Vector2(pad.position.x, pad.position.z)
+		) < 0.0001,
+		"mover o post-it não atualizou imediatamente o centro do caster no material."
+	) and ok
+	scene._set_postit_pad_lifted(postit_color, true)
+	var lifted_snapshot: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	var lifted_pos_yaw: PackedVector4Array = lifted_snapshot["pos_yaw"] as PackedVector4Array
+	ok = _check(
+		lifted_pos_yaw[0].y > moved_center.y
+		and is_equal_approx(
+			lifted_pos_yaw[0].y - moved_center.y,
+			LibraryVoidScene.POSTIT_PAD_HOVER_LIFT_Y
+		),
+		"elevar o post-it não atualizou o centro vertical do caster."
+	) and ok
+	scene._set_postit_pad_lifted(postit_color, false)
+	var restored_snapshot: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	pos_yaw = restored_snapshot["pos_yaw"] as PackedVector4Array
 
-	if shadow_node != null and shadow_node.multimesh != null:
-		scene.set_lamp_on(true, false, true)
-		var postit_color: String = PostitQuery.VALID_COLORS[0]
-		scene._sync_desk_item_contact_shadows()
-		var original_positions: Dictionary = scene.get_postit_pad_positions()
-		var original_pos: Vector2 = original_positions[postit_color] as Vector2
-		var original_transform: Transform3D = scene.get_desk_item_contact_shadow_transform(
-			LibraryVoidScene.DESK_ITEM_SHADOW_IDX_POSTIT_BASE
-		)
-		var moved_ok: bool = scene.set_postit_pad_position(
-			postit_color,
-			original_pos + Vector2(0.0, -0.20)
-		)
-		var moved_positions: Dictionary = scene.get_postit_pad_positions()
-		var moved_pos: Vector2 = moved_positions[postit_color] as Vector2
-		var moved_transform: Transform3D = scene.get_desk_item_contact_shadow_transform(
-			LibraryVoidScene.DESK_ITEM_SHADOW_IDX_POSTIT_BASE
-		)
-		ok = _check(
-			moved_ok
-			and moved_pos.distance_to(original_pos) > 0.10
-			and moved_transform.origin.distance_to(original_transform.origin) > 0.10
-			and Vector2(moved_transform.origin.x, moved_transform.origin.z).distance_to(moved_pos) < 0.04,
-			"mover o post-it não atualizou a sombra correspondente."
-		) and ok
+	var count_before_claim: int = int(restored_snapshot["count"])
+	var claimed_letter: bool = scene._claim_menger_pedestal_letter()
+	var claimed_snapshot: Dictionary = scene.get_desk_small_shadow_casters_snapshot()
+	var claimed_pos_yaw: PackedVector4Array = claimed_snapshot["pos_yaw"] as PackedVector4Array
+	var claimed_ext_op: PackedVector4Array = claimed_snapshot["ext_op"] as PackedVector4Array
+	var count_after_claim: int = int(claimed_snapshot["count"])
+	ok = _check(
+		claimed_letter and count_after_claim == count_before_claim + 4,
+		"reivindicar a carta deveria acrescentar exatamente três barras do diapasão e a carta."
+	) and ok
+	if scene._reader_panel != null and scene._reader_panel.visible:
+		scene._reader_panel.close_reader()
 
-		var fork_idx: int = LibraryVoidScene.DESK_ITEM_SHADOW_IDX_TUNING_FORK
-		var letter_idx: int = LibraryVoidScene.DESK_ITEM_SHADOW_IDX_PEDESTAL_LETTER
-		ok = _check(
-			is_zero_approx(scene.get_desk_item_contact_shadow_custom_data(fork_idx).r)
-			and is_zero_approx(scene.get_desk_item_contact_shadow_custom_data(letter_idx).r)
-			and scene.get_desk_item_contact_shadow_transform(fork_idx).basis.x.length_squared() == 0.0
-			and scene.get_desk_item_contact_shadow_transform(letter_idx).basis.x.length_squared() == 0.0,
-			"diapasão ou carta sem visibilidade ainda projetam sombra."
-		) and ok
-		var claimed_letter: bool = scene._claim_menger_pedestal_letter()
-		ok = _check(
-			claimed_letter
-			and scene.get_desk_item_contact_shadow_custom_data(fork_idx).r > 0.0
-			and scene.get_desk_item_contact_shadow_custom_data(letter_idx).r > 0.0,
-			"reivindicar a carta não ativou as sombras do diapasão e da carta."
-		) and ok
-		if scene._reader_panel != null and scene._reader_panel.visible:
-			scene._reader_panel.close_reader()
-
-		var fork_alpha_on: float = scene.get_desk_item_contact_shadow_custom_data(fork_idx).r
-		var letter_alpha_on: float = scene.get_desk_item_contact_shadow_custom_data(letter_idx).r
-		scene.set_lamp_on(false, false, true)
-		var fork_custom_off: Color = scene.get_desk_item_contact_shadow_custom_data(fork_idx)
-		var letter_custom_off: Color = scene.get_desk_item_contact_shadow_custom_data(letter_idx)
-		ok = _check(
-			fork_custom_off.r > 0.0
-			and fork_custom_off.r < fork_alpha_on
-			and letter_custom_off.r > 0.0
-			and letter_custom_off.r < letter_alpha_on
-			and fork_custom_off.b > 0.0
-			and letter_custom_off.b > 0.0
-			and scene.get_desk_item_contact_shadow_transform(fork_idx).basis.x.length_squared() > 0.0
-			and scene.get_desk_item_contact_shadow_transform(letter_idx).basis.x.length_squared() > 0.0,
-			"abajur apagado não preservou uma oclusão suave de menor opacidade."
-		) and ok
+	var fork_basis: Basis = Basis(Vector3.UP, scene._menger_desk_fork_node.rotation.y)
+	var expected_fork_centers: Array[Vector3] = [
+		scene._menger_desk_fork_node.position + fork_basis * Vector3(0.0, 0.0, -0.055),
+		scene._menger_desk_fork_node.position + fork_basis * Vector3(-0.018, 0.0, 0.032),
+		scene._menger_desk_fork_node.position + fork_basis * Vector3(0.018, 0.0, 0.032),
+	]
+	var fork_centers: Array[Vector3] = []
+	for expected: Vector3 in expected_fork_centers:
+		var found: bool = false
+		for i: int in range(count_before_claim, count_after_claim):
+			var center: Vector4 = claimed_pos_yaw[i]
+			var actual: Vector3 = Vector3(center.x, center.y, center.z)
+			if actual.distance_to(expected) < 0.0001:
+				fork_centers.append(actual)
+				ok = _check(
+					claimed_ext_op[i].x * 2.0 < 0.053,
+					"cada barra do diapasão deve ser mais estreita que o objeto completo."
+				) and ok
+				found = true
+				break
+		ok = _check(found, "caster de uma das três barras do diapasão não foi encontrado.") and ok
+	ok = _check(
+		fork_centers.size() == 3
+		and fork_centers[0].distance_to(fork_centers[1]) > 0.01
+		and fork_centers[0].distance_to(fork_centers[2]) > 0.01
+		and fork_centers[1].distance_to(fork_centers[2]) > 0.01,
+		"as três barras do diapasão devem ter centros distintos e manter aberto o vão do U."
+	) and ok
+	ok = _check(
+		_count_collision_shapes(scene) == initial_collision_count,
+		"sombras analíticas criaram formas de colisão adicionais."
+	) and ok
 
 	_dispose_scene_headless(scene)
 	ok = _check(
 		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before,
-		"sistema unificado de sombras deixou nós órfãos."
+		"sistema analítico unificado deixou nós órfãos."
 	) and ok
 	_remove_scene_test_files()
 	return ok

@@ -22,41 +22,11 @@ const CONTACT_SHADOW_IDX_LECTERN: int = 4
 const CONTACT_SHADOW_IDX_MODE_SWITCH: int = 5
 const CONTACT_SHADOW_IDX_LAMP: int = 6
 const CONTACT_SHADOW_IDX_POSTIT_BASE: int = 7
-const DESK_ITEM_SHADOW_IDX_POSTIT_BASE: int = 0
-const DESK_ITEM_SHADOW_IDX_MODE_SWITCH: int = 5
-const DESK_ITEM_SHADOW_IDX_SLIP_STACK: int = 6
-const DESK_ITEM_SHADOW_IDX_CODEX: int = 7
-const DESK_ITEM_SHADOW_IDX_TUNING_FORK: int = 8
-const DESK_ITEM_SHADOW_IDX_AMBER_LOUPE: int = 9
-const DESK_ITEM_SHADOW_IDX_PEDESTAL_LETTER: int = 10
-const DESK_ITEM_SHADOW_COUNT: int = 11
 const SHELF_SHADOW_Y: float = 0.0014
 const SHELF_SHADOW_QUAD_WIDTH: float = 5.8
 const SHELF_SHADOW_QUAD_DEPTH: float = 5.8
 const DESK_LAMP_BASE_RADIUS: float = 0.135
 const DESK_LAMP_BASE_CONTACT_STRENGTH: float = 0.30
-const DESK_ITEM_SHADOW_SHADER_CODE: String = """shader_type spatial;
-render_mode unshaded, blend_mul, depth_draw_never, fog_disabled, cull_back;
-
-varying vec4 v_custom;
-
-void vertex() {
-	v_custom = INSTANCE_CUSTOM;
-}
-
-void fragment() {
-	vec2 p = UV - vec2(0.5);
-	float rect_radius = 0.10;
-	vec2 rect_q = abs(p) - vec2(0.5 - rect_radius);
-	float rect_sdf = length(max(rect_q, vec2(0.0))) + min(max(rect_q.x, rect_q.y), 0.0) - rect_radius;
-	float ellipse_sdf = (length(p / vec2(0.5)) - 1.0) * 0.5;
-	float sdf = mix(rect_sdf, ellipse_sdf, clamp(v_custom.g, 0.0, 1.0));
-	float softness = clamp(v_custom.b, 0.01, 0.25);
-	float edge_coverage = 1.0 - smoothstep(-softness, softness, sdf);
-	float shadow_alpha = clamp(v_custom.r, 0.0, 0.75) * edge_coverage;
-	ALBEDO = mix(vec3(1.0), vec3(0.08, 0.06, 0.04), shadow_alpha);
-}
-"""
 const PSYCH_GPU_DUST_SHADER_CODE: String = """shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, cull_disabled;
 
@@ -388,10 +358,6 @@ var _hovered_postit_color: String = ""
 var _postit_pads: Dictionary = {}
 var _postit_pad_shadow_indices: Dictionary = {}
 var _contact_shadows_multimesh: MultiMeshInstance3D = null
-var _desk_item_contact_shadows_multimesh: MultiMeshInstance3D = null
-var _desk_item_contact_shadows_material: ShaderMaterial = null
-var _desk_item_contact_shadow_transforms: Array[Transform3D] = []
-var _desk_item_contact_shadow_custom_data: Array[Color] = []
 var _contact_shadow_transforms: Array[Transform3D] = []
 var _shelf_shadows_multimesh: MultiMeshInstance3D = null
 var _shelf_shadows_material: ShaderMaterial = null
@@ -461,6 +427,10 @@ var _floor_compass_ring: MeshInstance3D = null
 var _desk_top_material: StandardMaterial3D = null
 var _floor_shadow_material: ShaderMaterial = null
 var _desk_bounce_material: ShaderMaterial = null
+var _desk_small_shadow_material: ShaderMaterial = null
+var _last_small_shadow_count: int = -1
+var _last_small_shadow_pos_yaw: PackedVector4Array = PackedVector4Array()
+var _last_small_shadow_ext_op: PackedVector4Array = PackedVector4Array()
 var _lectern_bounce_material: ShaderMaterial = null
 var _lamp_brass_fresnel_material: ShaderMaterial = null
 var _lamp_metal_fresnel_material: ShaderMaterial = null
@@ -1247,7 +1217,7 @@ func set_lamp_on(enabled: bool, play_sound: bool = true, immediate: bool = false
 	else:
 		_menger_edge_push_sec = 0.0
 		_apply_effective_lamp_lighting()
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 	if play_sound and changed and _audio_player != null:
 		_audio_player.play_lamp_switch_3d(_get_lamp_audio_world_pos(), enabled)
 
@@ -1356,7 +1326,7 @@ func _apply_effective_lamp_lighting() -> void:
 		_taygeta_rig.set_lamp_factor(eff * clampf(_psych_taygeta_dim_factor, 0.0, 2.0))
 	_sync_desk_page_lamp_bounce()
 	_sync_desk_visual_shader_uniforms()
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 
 
 func get_shader_uniform_sync_write_count() -> int:
@@ -1477,6 +1447,8 @@ func _sync_desk_visual_shader_uniforms() -> void:
 			_lamp_metal_fresnel_material.set_shader_parameter("lamp_world_pos", lamp_pos)
 		if _floor_shadow_material != null:
 			_floor_shadow_material.set_shader_parameter("lamp_world_pos", lamp_pos)
+		if _desk_small_shadow_material != null:
+			_desk_small_shadow_material.set_shader_parameter("lamp_world_pos", lamp_pos)
 		if _shelf_shadows_material != null:
 			_shelf_shadows_material.set_shader_parameter("lamp_world_pos", lamp_pos)
 		if _taygeta_rig != null:
@@ -1513,6 +1485,8 @@ func _sync_desk_visual_shader_uniforms() -> void:
 			_lamp_metal_fresnel_material.set_shader_parameter("lamp_lit_factor", eff)
 		if _floor_shadow_material != null:
 			_floor_shadow_material.set_shader_parameter("lamp_lit_factor", eff_clamped)
+		if _desk_small_shadow_material != null:
+			_desk_small_shadow_material.set_shader_parameter("lamp_lit_factor", eff_clamped)
 		if _shelf_shadows_material != null:
 			_shelf_shadows_material.set_shader_parameter("lamp_lit_factor", eff_clamped)
 		_shader_uniform_sync_writes += 1
@@ -1988,6 +1962,7 @@ func _restore_psych_postit_curl() -> void:
 		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
 		pad.position.y = base_y + (POSTIT_PAD_HOVER_LIFT_Y if _hovered_postit_color == color_key else 0.0)
 		pad.rotation = Vector3(0.0, base_yaw, 0.0)
+		_sync_desk_small_analytical_shadows()
 
 
 func _restore_psych_lectern_creep() -> void:
@@ -2406,6 +2381,7 @@ func _perform_reversible_postit_curl(ev_seed: int, duration_sec: float) -> void:
 			var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
 			pad.position.y = base_y + 0.004
 			pad.rotation = Vector3(deg_to_rad(6.5), base_yaw, 0.0)
+			_sync_desk_small_analytical_shadows()
 			_psych_postit_curl_color = candidate_color
 			_psych_postit_curl_remaining = maxf(duration_sec, 0.35)
 			return
@@ -3349,6 +3325,11 @@ func _build_desk_and_warm_light() -> void:
 			DESK_BOUNCE_STRENGTH_NORMAL
 		).duplicate() as ShaderMaterial
 	)
+	_desk_small_shadow_material = (
+		_material_factory.get_desk_shadow_multiply_pass_material().duplicate() as ShaderMaterial
+	)
+	DeskShadowConfig.apply_to_dais_material(_desk_small_shadow_material)
+	_desk_bounce_material.next_pass = _desk_small_shadow_material
 	_desk_bounce_material.set_shader_parameter(
 		"lamp_base_xz_radius",
 		Vector3(lamp_x, lamp_z, DESK_LAMP_BASE_RADIUS)
@@ -3396,7 +3377,6 @@ func _build_desk_and_warm_light() -> void:
 		Vector2(desk_leg_x, desk_leg_z),
 	]
 	_build_desk_contact_shadows_multimesh(desk_root)
-	_build_desk_item_contact_shadows_multimesh(desk_root)
 	for foot_idx: int in range(desk_foot_positions.size()):
 		var foot_position: Vector2 = desk_foot_positions[foot_idx]
 		_set_contact_shadow_instance(
@@ -3647,7 +3627,7 @@ func _build_desk_and_warm_light() -> void:
 	)
 
 	_build_postit_pads(desk_root)
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 	_apply_effective_lamp_lighting()
 
 
@@ -3706,22 +3686,6 @@ func _build_gpu_dust_multimesh(parent_node: Node3D, local_origin: Vector3, cone_
 
 func get_contact_shadow_multimesh() -> MultiMeshInstance3D:
 	return _contact_shadows_multimesh
-
-
-func get_desk_item_contact_shadows_multimesh() -> MultiMeshInstance3D:
-	return _desk_item_contact_shadows_multimesh
-
-
-func get_desk_item_contact_shadow_transform(idx: int) -> Transform3D:
-	if idx < 0 or idx >= _desk_item_contact_shadow_transforms.size():
-		return Transform3D.IDENTITY
-	return _desk_item_contact_shadow_transforms[idx]
-
-
-func get_desk_item_contact_shadow_custom_data(idx: int) -> Color:
-	if idx < 0 or idx >= _desk_item_contact_shadow_custom_data.size():
-		return Color(0.0, 0.0, 0.0, 0.0)
-	return _desk_item_contact_shadow_custom_data[idx]
 
 
 func get_contact_shadow_transform(idx: int) -> Transform3D:
@@ -3850,50 +3814,17 @@ func _hide_legacy_contact_shadow_instance(idx: int) -> void:
 	mm.set_instance_custom_data(idx, Color(0.0, 0.0, 0.0, 0.0))
 
 
-func _build_desk_item_contact_shadows_multimesh(desk_root: StaticBody3D) -> void:
-	_desk_item_contact_shadows_multimesh = MultiMeshInstance3D.new()
-	_desk_item_contact_shadows_multimesh.name = "DeskItemsContactShadowsMultiMesh"
-	_desk_item_contact_shadows_multimesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_desk_item_contact_shadows_multimesh.extra_cull_margin = 0.5
-
-	var unit_plane: PlaneMesh = PlaneMesh.new()
-	unit_plane.size = Vector2(1.0, 1.0)
-	unit_plane.subdivide_width = 0
-	unit_plane.subdivide_depth = 0
-
-	var mm: MultiMesh = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = false
-	mm.use_custom_data = true
-	mm.mesh = unit_plane
-	mm.instance_count = DESK_ITEM_SHADOW_COUNT
-	_desk_item_contact_shadow_transforms.resize(DESK_ITEM_SHADOW_COUNT)
-	_desk_item_contact_shadow_custom_data.resize(DESK_ITEM_SHADOW_COUNT)
-	for idx: int in range(DESK_ITEM_SHADOW_COUNT):
-		var hidden_transform: Transform3D = Transform3D(
-			Basis.IDENTITY.scaled(Vector3.ZERO),
-			Vector3(0.0, DESK_SURFACE_Y + 0.0015, 0.0)
-		)
-		var hidden_custom_data: Color = Color(0.0, 0.0, 0.14, 0.0)
-		mm.set_instance_transform(
-			idx,
-			hidden_transform
-		)
-		mm.set_instance_custom_data(idx, hidden_custom_data)
-		_desk_item_contact_shadow_transforms[idx] = hidden_transform
-		_desk_item_contact_shadow_custom_data[idx] = hidden_custom_data
-
-	var shadow_shader: Shader = Shader.new()
-	shadow_shader.code = DESK_ITEM_SHADOW_SHADER_CODE
-	_desk_item_contact_shadows_material = ShaderMaterial.new()
-	_desk_item_contact_shadows_material.shader = shadow_shader
-	_desk_item_contact_shadows_material.render_priority = 1
-	_desk_item_contact_shadows_multimesh.multimesh = mm
-	_desk_item_contact_shadows_multimesh.material_override = _desk_item_contact_shadows_material
-	desk_root.add_child(_desk_item_contact_shadows_multimesh)
+func get_desk_small_shadow_casters_snapshot() -> Dictionary:
+	if _desk_small_shadow_material == null:
+		return {"count": 0, "pos_yaw": PackedVector4Array(), "ext_op": PackedVector4Array()}
+	return {
+		"count": int(_desk_small_shadow_material.get_shader_parameter("u_small_caster_count")),
+		"pos_yaw": _desk_small_shadow_material.get_shader_parameter("u_small_caster_pos_yaw"),
+		"ext_op": _desk_small_shadow_material.get_shader_parameter("u_small_caster_ext_op"),
+	}
 
 
-func _is_desk_item_shadow_visible(node: Node3D) -> bool:
+func _is_desk_small_shadow_visible(node: Node3D) -> bool:
 	if node == null or not is_instance_valid(node):
 		return false
 	var current: Node = node
@@ -3906,196 +3837,207 @@ func _is_desk_item_shadow_visible(node: Node3D) -> bool:
 	return false
 
 
-func _sync_desk_item_contact_shadows() -> void:
-	if (
-		_desk_item_contact_shadows_multimesh == null
-		or _desk_item_contact_shadows_multimesh.multimesh == null
-	):
+func _append_small_desk_shadow_box(
+	descriptors: Array[Dictionary],
+	center: Vector3,
+	half_extents: Vector3,
+	yaw: float,
+	weight: float
+) -> void:
+	if descriptors.size() >= DeskShadowConfig.MAX_SMALL_DESK_CASTERS:
 		return
-
-	var descriptors: Array[Dictionary] = []
-	for idx: int in range(PostitQuery.VALID_COLORS.size()):
-		var color_key: String = PostitQuery.VALID_COLORS[idx]
-		var pad: StaticBody3D = _postit_pads.get(color_key, null) as StaticBody3D
-		var pad_visible: bool = pad != null and _is_desk_item_shadow_visible(pad)
-		var pad_position: Vector3 = pad.position if pad_visible else Vector3.ZERO
-		var pad_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y)) if pad_visible else 0.0
-		var pad_height: float = (
-			maxf(pad.position.y - DESK_SURFACE_Y + POSTIT_PAD_SIZE.y, 0.006)
-			if pad_visible
-			else 0.0
-		)
-		descriptors.append({
-			"pos_xz": Vector2(pad_position.x, pad_position.z),
-			"size_xz": Vector2(0.074, 0.074),
-			"yaw": pad_yaw,
-			"height": pad_height,
-			"roundness": 0.0,
-			"opacity": 0.48,
-			"visible": pad_visible,
-		})
-
-	var switch_visible: bool = (
-		_desk_mode_switch_root != null
-		and _is_desk_item_shadow_visible(_desk_mode_switch_root)
-	)
-	var switch_position: Vector3 = (
-		_desk_mode_switch_root.position
-		if switch_visible
-		else Vector3(DESK_MODE_SWITCH_POS_XZ.x, 0.0, DESK_MODE_SWITCH_POS_XZ.y)
-	)
 	descriptors.append({
-		"pos_xz": Vector2(switch_position.x, switch_position.z),
-		"size_xz": Vector2(0.14, 0.11),
-		"yaw": deg_to_rad(DESK_MODE_SWITCH_YAW_DEG) if switch_visible else 0.0,
-		"height": 0.08,
-		"roundness": 0.0,
-		"opacity": 0.46,
-		"visible": switch_visible,
+		"center": center,
+		"half_extents": half_extents,
+		"yaw": yaw,
+		"weight": clampf(weight, 0.0, 1.0),
 	})
+
+
+func _sync_desk_small_analytical_shadows() -> void:
+	if _desk_small_shadow_material == null:
+		return
+	var descriptors: Array[Dictionary] = []
+	var lamp_weight: float = 1.0 if _lamp_on else 0.5
+
+	for color_key: String in PostitQuery.VALID_COLORS:
+		var pad: StaticBody3D = _postit_pads.get(color_key, null) as StaticBody3D
+		if pad == null or not _is_desk_small_shadow_visible(pad):
+			continue
+		var pad_visual: MeshInstance3D = pad.get_node_or_null("PadMesh") as MeshInstance3D
+		var pad_mesh: BoxMesh = pad_visual.mesh as BoxMesh if pad_visual != null else null
+		if pad_mesh == null:
+			continue
+		_append_small_desk_shadow_box(
+			descriptors,
+			pad.position,
+			pad_mesh.size * 0.5,
+			pad.rotation.y,
+			0.34 * lamp_weight
+		)
+
+	if _desk_mode_switch_root != null and _is_desk_small_shadow_visible(_desk_mode_switch_root):
+		var switch_mesh_node: MeshInstance3D = (
+			_desk_mode_switch_root.get_node_or_null("SwitchBaseWoodMesh") as MeshInstance3D
+		)
+		if switch_mesh_node != null and switch_mesh_node.mesh != null:
+			var switch_aabb: AABB = switch_mesh_node.mesh.get_aabb()
+			var switch_center: Vector3 = (
+				_desk_mode_switch_root.position
+				+ _desk_mode_switch_root.basis * (switch_aabb.position + switch_aabb.size * 0.5)
+			)
+			_append_small_desk_shadow_box(
+				descriptors,
+				switch_center,
+				switch_aabb.size * 0.5,
+				_desk_mode_switch_root.rotation.y,
+				0.36 * lamp_weight
+			)
 
 	var slip_anchor: MeshInstance3D = null
-	var slip_stack_visible: bool = false
+	var slip_bounds_min: Vector2 = Vector2.ZERO
+	var slip_bounds_max: Vector2 = Vector2.ZERO
+	var slip_min_y: float = INF
+	var slip_max_y: float = -INF
+	var slip_bounds_initialized: bool = false
 	for slip_node: MeshInstance3D in _menger_desk_slip_nodes:
-		if _is_desk_item_shadow_visible(slip_node):
+		if not _is_desk_small_shadow_visible(slip_node):
+			continue
+		var card_mesh: BoxMesh = slip_node.mesh as BoxMesh
+		if card_mesh == null:
+			continue
+		if slip_anchor == null:
 			slip_anchor = slip_node
-			slip_stack_visible = true
-			break
-	var slip_position: Vector3 = (
-		slip_anchor.position
-		if slip_anchor != null
-		else MengerRelicCatalog.DESK_SLOT_SLIP_STACK
-	)
-	descriptors.append({
-		"pos_xz": Vector2(slip_position.x, slip_position.z),
-		"size_xz": Vector2(0.14, 0.19),
-		"yaw": slip_anchor.rotation.y if slip_anchor != null else deg_to_rad(-8.0),
-		"height": 0.026,
-		"roundness": 0.0,
-		"opacity": 0.50,
-		"visible": slip_stack_visible,
-	})
-
-	var codex_visible: bool = (
-		_menger_desk_codex_node != null
-		and _is_desk_item_shadow_visible(_menger_desk_codex_node)
-	)
-	var codex_position: Vector3 = (
-		_menger_desk_codex_node.position
-		if codex_visible
-		else MengerRelicCatalog.DESK_SLOT_CODEX
-	)
-	descriptors.append({
-		"pos_xz": Vector2(codex_position.x, codex_position.z),
-		"size_xz": Vector2(0.20, 0.27),
-		"yaw": _menger_desk_codex_node.rotation.y if codex_visible else deg_to_rad(10.0),
-		"height": 0.032,
-		"roundness": 0.0,
-		"opacity": 0.54,
-		"visible": codex_visible,
-	})
-
-	var fork_visible: bool = (
-		_menger_desk_fork_node != null
-		and _is_desk_item_shadow_visible(_menger_desk_fork_node)
-	)
-	var fork_position: Vector3 = (
-		_menger_desk_fork_node.position
-		if fork_visible
-		else MengerRelicCatalog.DESK_SLOT_TUNING_FORK
-	)
-	descriptors.append({
-		"pos_xz": Vector2(fork_position.x, fork_position.z),
-		"size_xz": Vector2(0.075, 0.19),
-		"yaw": _menger_desk_fork_node.rotation.y if fork_visible else deg_to_rad(-24.0),
-		"height": 0.01,
-		"roundness": 0.0,
-		"opacity": 0.50,
-		"visible": fork_visible,
-	})
-
-	var loupe_visible: bool = (
-		_menger_desk_loupe_node != null
-		and _is_desk_item_shadow_visible(_menger_desk_loupe_node)
-	)
-	var loupe_position: Vector3 = (
-		_menger_desk_loupe_node.position
-		if loupe_visible
-		else MengerRelicCatalog.DESK_SLOT_AMBER_LOUPE
-	)
-	descriptors.append({
-		"pos_xz": Vector2(loupe_position.x, loupe_position.z),
-		"size_xz": Vector2(0.12, 0.15),
-		"yaw": _menger_desk_loupe_node.rotation.y if loupe_visible else deg_to_rad(28.0),
-		"height": 0.016,
-		"roundness": 1.0,
-		"opacity": 0.54,
-		"visible": loupe_visible,
-	})
-
-	var letter_visible: bool = (
-		_menger_desk_letter_node != null
-		and _is_desk_item_shadow_visible(_menger_desk_letter_node)
-	)
-	var letter_position: Vector3 = (
-		_menger_desk_letter_node.position
-		if letter_visible
-		else MengerRelicCatalog.DESK_SLOT_PEDESTAL_LETTER
-	)
-	descriptors.append({
-		"pos_xz": Vector2(letter_position.x, letter_position.z),
-		"size_xz": Vector2(0.17, 0.21),
-		"yaw": _menger_desk_letter_node.rotation.y if letter_visible else deg_to_rad(-8.0),
-		"height": 0.012,
-		"roundness": 0.0,
-		"opacity": 0.52,
-		"visible": letter_visible,
-	})
-
-	var mm: MultiMesh = _desk_item_contact_shadows_multimesh.multimesh
-	if mm.instance_count != descriptors.size():
-		mm.instance_count = descriptors.size()
-		_desk_item_contact_shadow_transforms.resize(descriptors.size())
-		_desk_item_contact_shadow_custom_data.resize(descriptors.size())
-	var lamp_xz: Vector2 = LAMP_POS_XZ
-	if _desk_light != null and is_instance_valid(_desk_light):
-		lamp_xz = Vector2(_desk_light.position.x, _desk_light.position.z)
-	var lamp_opacity_factor: float = 1.0 if _lamp_on else 0.45
-	for idx: int in range(descriptors.size()):
-		var descriptor: Dictionary = descriptors[idx]
-		var visible: bool = bool(descriptor["visible"])
-		var shadow_xz: Vector2 = descriptor["pos_xz"] as Vector2
-		var height: float = float(descriptor["height"])
-		var shadow_pos: Vector3 = Vector3(shadow_xz.x, DESK_SURFACE_Y + 0.0015, shadow_xz.y)
-		var shadow_transform: Transform3D
-		var opacity: float = 0.0
-		if visible:
-			if _lamp_on:
-				var away_from_lamp: Vector2 = shadow_xz - lamp_xz
-				if away_from_lamp.length_squared() > 0.000001:
-					var offset: Vector2 = away_from_lamp.normalized() * clampf(
-						height * 0.18,
-						0.008,
-						0.028
-					)
-					shadow_pos.x += offset.x
-					shadow_pos.z += offset.y
-			var size_xz: Vector2 = descriptor["size_xz"] as Vector2
-			var basis: Basis = Basis(Vector3.UP, float(descriptor["yaw"])) * Basis.from_scale(
-				Vector3(size_xz.x, 1.0, size_xz.y)
-			)
-			shadow_transform = Transform3D(basis, shadow_pos)
-			opacity = float(descriptor["opacity"]) * lamp_opacity_factor
+		var slip_yaw: float = slip_anchor.rotation.y
+		var inverse_slip_basis: Basis = Basis(Vector3.UP, -slip_yaw)
+		var center_local: Vector3 = inverse_slip_basis * Vector3(
+			slip_node.position.x - slip_anchor.position.x,
+			0.0,
+			slip_node.position.z - slip_anchor.position.z
+		)
+		var relative_basis: Basis = inverse_slip_basis * Basis(Vector3.UP, slip_node.rotation.y)
+		var half_extent: Vector2 = Vector2(
+			(
+				absf(relative_basis.x.x) * card_mesh.size.x
+				+ absf(relative_basis.z.x) * card_mesh.size.z
+			) * 0.5,
+			(
+				absf(relative_basis.x.z) * card_mesh.size.x
+				+ absf(relative_basis.z.z) * card_mesh.size.z
+			) * 0.5
+		)
+		var center_2d: Vector2 = Vector2(center_local.x, center_local.z)
+		var card_min: Vector2 = center_2d - half_extent
+		var card_max: Vector2 = center_2d + half_extent
+		if not slip_bounds_initialized:
+			slip_bounds_min = card_min
+			slip_bounds_max = card_max
+			slip_bounds_initialized = true
 		else:
-			shadow_transform = Transform3D(
-				Basis.IDENTITY.scaled(Vector3.ZERO),
-				shadow_pos
+			slip_bounds_min = Vector2(
+				minf(slip_bounds_min.x, card_min.x),
+				minf(slip_bounds_min.y, card_min.y)
 			)
-		mm.set_instance_transform(idx, shadow_transform)
-		var custom_data: Color = Color(opacity, float(descriptor["roundness"]), 0.14, 0.0)
-		mm.set_instance_custom_data(idx, custom_data)
-		_desk_item_contact_shadow_transforms[idx] = shadow_transform
-		_desk_item_contact_shadow_custom_data[idx] = custom_data
+			slip_bounds_max = Vector2(
+				maxf(slip_bounds_max.x, card_max.x),
+				maxf(slip_bounds_max.y, card_max.y)
+			)
+		slip_min_y = minf(slip_min_y, slip_node.position.y - card_mesh.size.y * 0.5)
+		slip_max_y = maxf(slip_max_y, slip_node.position.y + card_mesh.size.y * 0.5)
+	if slip_anchor != null and slip_bounds_initialized:
+		var slip_yaw: float = slip_anchor.rotation.y
+		var slip_basis: Basis = Basis(Vector3.UP, slip_yaw)
+		var bounds_center: Vector2 = (slip_bounds_min + slip_bounds_max) * 0.5
+		var slip_center: Vector3 = slip_anchor.position + slip_basis * Vector3(
+			bounds_center.x,
+			0.0,
+			bounds_center.y
+		)
+		slip_center.y = (slip_min_y + slip_max_y) * 0.5
+		var bounds_size: Vector2 = slip_bounds_max - slip_bounds_min
+		_append_small_desk_shadow_box(
+			descriptors,
+			slip_center,
+			Vector3(bounds_size.x * 0.5, (slip_max_y - slip_min_y) * 0.5, bounds_size.y * 0.5),
+			slip_yaw,
+			0.36 * lamp_weight
+		)
+
+	if _menger_desk_codex_node != null and _is_desk_small_shadow_visible(_menger_desk_codex_node):
+		var codex_yaw: float = _menger_desk_codex_node.rotation.y
+		var codex_center: Vector3 = _menger_desk_codex_node.position + Basis(
+			Vector3.UP,
+			codex_yaw
+		) * Vector3(0.00775, 0.0, 0.0)
+		_append_small_desk_shadow_box(
+			descriptors,
+			codex_center,
+			Vector3(0.095, 0.018, 0.12),
+			codex_yaw,
+			0.38 * lamp_weight
+		)
+
+	if _menger_desk_fork_node != null and _is_desk_small_shadow_visible(_menger_desk_fork_node):
+		var fork_yaw: float = _menger_desk_fork_node.rotation.y
+		var fork_basis: Basis = Basis(Vector3.UP, fork_yaw)
+		var fork_half_height: float = _menger_desk_fork_node.mesh.get_aabb().size.y * 0.5
+		_append_small_desk_shadow_box(
+			descriptors,
+			_menger_desk_fork_node.position + fork_basis * Vector3(0.0, 0.0, -0.055),
+			Vector3(0.005, fork_half_height, 0.0275),
+			fork_yaw,
+			0.34 * lamp_weight
+		)
+		for fork_x: float in [-0.018, 0.018]:
+			_append_small_desk_shadow_box(
+				descriptors,
+				_menger_desk_fork_node.position + fork_basis * Vector3(fork_x, 0.0, 0.032),
+				Vector3(0.0045, fork_half_height, 0.049),
+				fork_yaw,
+				0.34 * lamp_weight
+			)
+
+	if _menger_desk_loupe_node != null and _is_desk_small_shadow_visible(_menger_desk_loupe_node):
+		var loupe_yaw: float = _menger_desk_loupe_node.rotation.y
+		var loupe_basis: Basis = Basis(Vector3.UP, loupe_yaw)
+		_append_small_desk_shadow_box(
+			descriptors,
+			_menger_desk_loupe_node.position + loupe_basis * Vector3(0.0, 0.0, 0.088),
+			Vector3(0.007, 0.005, 0.046),
+			loupe_yaw,
+			0.36 * lamp_weight
+		)
+		_append_small_desk_shadow_box(
+			descriptors,
+			_menger_desk_loupe_node.position,
+			Vector3(0.048, 0.006, 0.048),
+			loupe_yaw,
+			0.36 * lamp_weight
+		)
+
+	if _menger_desk_letter_node != null and _is_desk_small_shadow_visible(_menger_desk_letter_node):
+		_append_small_desk_shadow_box(
+			descriptors,
+			_menger_desk_letter_node.position + Vector3(0.0, 0.003, 0.0),
+			Vector3(0.075, 0.012, 0.095),
+			_menger_desk_letter_node.rotation.y,
+			0.32 * lamp_weight
+		)
+
+	var packed: Dictionary = DeskShadowConfig.pack_small_desk_casters(descriptors)
+	var count: int = int(packed["count"])
+	var pos_yaw: PackedVector4Array = packed["pos_yaw"] as PackedVector4Array
+	var ext_op: PackedVector4Array = packed["ext_op"] as PackedVector4Array
+	if (
+		count == _last_small_shadow_count
+		and pos_yaw == _last_small_shadow_pos_yaw
+		and ext_op == _last_small_shadow_ext_op
+	):
+		return
+	_last_small_shadow_count = count
+	_last_small_shadow_pos_yaw = pos_yaw
+	_last_small_shadow_ext_op = ext_op
+	DeskShadowConfig.apply_packed_small_desk_casters(_desk_small_shadow_material, packed)
 
 
 func _set_contact_shadow_instance(
@@ -6462,6 +6404,7 @@ func _restore_apocrypha_reading_postit() -> void:
 		var pad_var: Variant = _postit_pads.get(color_key, null)
 		if pad_var is StaticBody3D and is_instance_valid(pad_var):
 			(pad_var as StaticBody3D).rotation = _apoc_read_postit_orig_rot
+			_sync_desk_small_analytical_shadows()
 	_apoc_read_postit_orig_rot = Vector3.ZERO
 
 
@@ -6494,6 +6437,7 @@ func _apply_apocrypha_reading_postit_tilt(progress: float, page_index: int) -> v
 			_apoc_read_postit_orig_rot.y + deg_to_rad(yaw_delta_deg),
 			_apoc_read_postit_orig_rot.z
 		)
+		_sync_desk_small_analytical_shadows()
 
 
 func _clear_apocrypha_reading_modulation() -> void:
@@ -8642,7 +8586,7 @@ func _apply_postit_pad_position_internal(color: String, local_xz: Vector2, persi
 			Vector2(0.074, 0.074),
 			float(pad.get_meta("base_yaw", 0.0))
 		)
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 	if persist and _reading_state != null:
 		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
 	return true
@@ -8696,7 +8640,7 @@ func _begin_postit_pad_drag(color: String, screen_pos: Vector2) -> void:
 		var color_name: String = _localized_postit_color_name(color)
 		_hud.set_interaction_hint(Localization.t("status.postit_drag_hint", {"color": color_name}))
 	_update_postit_pad_drag(screen_pos)
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 
 
 func _update_postit_pad_drag(screen_pos: Vector2) -> void:
@@ -8723,7 +8667,7 @@ func _finish_postit_pad_drag() -> void:
 		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
 		pad.position.y = base_y
 		pad.rotation = Vector3(0.0, base_yaw, 0.0)
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 	if _reading_state != null:
 		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
 	if _audio_player != null:
@@ -8747,7 +8691,7 @@ func _cancel_postit_pad_drag(persist: bool) -> void:
 		var base_yaw: float = float(pad.get_meta("base_yaw", pad.rotation.y))
 		pad.position.y = base_y
 		pad.rotation = Vector3(0.0, base_yaw, 0.0)
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 	if persist and _reading_state != null:
 		_reading_state.set_desk_postit_positions(get_postit_pad_positions())
 
@@ -8824,6 +8768,7 @@ func _set_postit_pad_lifted(color: String, lifted: bool) -> void:
 	var pad: StaticBody3D = pad_variant as StaticBody3D
 	var base_y: float = float(pad.get_meta("base_y", pad.position.y))
 	pad.position.y = base_y + (POSTIT_PAD_HOVER_LIFT_Y if lifted else 0.0)
+	_sync_desk_small_analytical_shadows()
 
 
 func _activate_postit_pad(color: String) -> void:
@@ -10630,7 +10575,7 @@ func _set_library_world_visible(world_visible: bool) -> void:
 		_taygeta_rig.visible = world_visible
 	if _active_apocrypha_drop_node != null and is_instance_valid(_active_apocrypha_drop_node):
 		_active_apocrypha_drop_node.visible = world_visible
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 
 
 func _is_player_targeting_menger_beacon(screen_pos: Vector2) -> bool:
@@ -10996,7 +10941,10 @@ func _build_menger_desk_relics() -> void:
 	_menger_desk_fork_node.mesh = fork_st.commit()
 	_menger_desk_fork_node.material_override = brass_mat
 	_menger_desk_fork_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_menger_desk_fork_node.position = MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(0.0, 0.006, 0.0)
+	var fork_half_height: float = _menger_desk_fork_node.mesh.get_aabb().size.y * 0.5
+	_menger_desk_fork_node.position = (
+		MengerRelicCatalog.DESK_SLOT_TUNING_FORK + Vector3(0.0, fork_half_height, 0.0)
+	)
 	_menger_desk_fork_node.rotation = Vector3(0.0, deg_to_rad(-24.0), 0.0)
 	_menger_desk_fork_node.visible = false
 	_menger_desk_relics_root.add_child(_menger_desk_fork_node)
@@ -11125,7 +11073,7 @@ func _refresh_menger_desk_relics_visuals() -> void:
 		)
 	if _menger_desk_loupe_node != null and is_instance_valid(_menger_desk_loupe_node):
 		_menger_desk_loupe_node.visible = _menger_store != null and _menger_store.has_amber_loupe()
-	_sync_desk_item_contact_shadows()
+	_sync_desk_small_analytical_shadows()
 
 
 func _pick_menger_desk_relic_at(screen_pos: Vector2) -> String:

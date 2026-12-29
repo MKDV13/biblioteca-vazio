@@ -7,7 +7,11 @@ uniform vec2 desk_leg_3_xz = vec2(0.985, 0.420);
 uniform float desk_leg_half_size = 0.04;
 uniform float desk_leg_min_y = 0.0;
 uniform float desk_leg_max_y = 0.74;
+uniform int u_small_caster_count = 0;
+uniform vec4 u_small_caster_pos_yaw[20];
+uniform vec4 u_small_caster_ext_op[20];
 
+const int MAX_SMALL_DESK_CASTERS = 20;
 const float DESK_SHADOW_GOLDEN_ANGLE = 2.39996323;
 
 float bayer4(ivec2 p) {
@@ -58,11 +62,70 @@ bool ray_hits_desk_volumes(vec3 ro, vec3 sample_pos) {
 	return false;
 }
 
+float eval_small_desk_caster_visibility(vec3 world_pos, vec3 lamp_pos, float desk_top_y) {
+	float visibility = 1.0;
+	for (int i = 0; i < 20; i++) {
+		if (i >= u_small_caster_count) {
+			break;
+		}
+		vec4 caster = u_small_caster_pos_yaw[i];
+		vec4 ext_op = u_small_caster_ext_op[i];
+		if (ext_op.w <= 0.001) {
+			continue;
+		}
+		float caster_base_y = caster.y - ext_op.y;
+		float caster_top_y = caster.y + ext_op.y;
+		float y_min = max(caster_base_y, desk_top_y);
+		float height = caster_top_y - desk_top_y;
+		if (caster_top_y - y_min <= 0.001 || height <= 0.001 || caster_top_y >= lamp_pos.y - 0.01) {
+			continue;
+		}
+
+		float max_extent = max(ext_op.x, ext_op.z);
+		float early_radius = max_extent + height * 4.5 + 0.08;
+		vec2 from_caster = world_pos.xz - caster.xz;
+		if (dot(from_caster, from_caster) > early_radius * early_radius) {
+			continue;
+		}
+
+		float c = cos(caster.w);
+		float s = sin(caster.w);
+		vec2 local_origin = vec2(
+			c * (lamp_pos.x - caster.x) - s * (lamp_pos.z - caster.z),
+			s * (lamp_pos.x - caster.x) + c * (lamp_pos.z - caster.z)
+		);
+		vec2 local_direction = vec2(
+			c * (world_pos.x - lamp_pos.x) - s * (world_pos.z - lamp_pos.z),
+			s * (world_pos.x - lamp_pos.x) + c * (world_pos.z - lamp_pos.z)
+		);
+		vec2 safe_direction = vec2(
+			local_direction.x < 0.0 ? min(local_direction.x, -1e-6) : max(local_direction.x, 1e-6),
+			local_direction.y < 0.0 ? min(local_direction.y, -1e-6) : max(local_direction.y, 1e-6)
+		);
+		vec2 tx = (vec2(-ext_op.x, ext_op.x) - local_origin.x) / safe_direction.x;
+		vec2 tz = (vec2(-ext_op.z, ext_op.z) - local_origin.y) / safe_direction.y;
+		float box_enter = max(min(tx.x, tx.y), min(tz.x, tz.y));
+		float box_exit = min(max(tx.x, tx.y), max(tz.x, tz.y));
+		float projection_base = (lamp_pos.y - desk_top_y) / max(lamp_pos.y - y_min, 0.01);
+		float projection_top = (lamp_pos.y - desk_top_y) / max(lamp_pos.y - caster_top_y, 0.01);
+		float t_min = 1.0 / projection_top;
+		float t_max = 1.0 / projection_base;
+		float gap = max(max(box_enter - box_exit, box_enter - t_max), t_min - box_exit);
+		gap = max(gap, 0.0);
+		float soft_distance = gap * max(length(local_direction), 0.001);
+		float penumbra = clamp(height * 0.28 + 0.0015, 0.0015, 0.035);
+		float coverage = 1.0 - smoothstep(0.0, penumbra, soft_distance);
+		visibility *= 1.0 - clamp(ext_op.w * coverage, 0.0, 1.0);
+	}
+	return visibility;
+}
+
 float eval_desk_area_visibility(vec3 world_pos, vec3 lamp_pos, float emitter_radius, vec2 frag_xy) {
 	float desk_top_y = max(desk_top_max.y, desk_leg_max_y);
 	if (world_pos.y >= lamp_pos.y - 0.05 || world_pos.y >= desk_top_y + 0.005) {
 		return 1.0;
 	}
+	float small_caster_visibility = eval_small_desk_caster_visibility(world_pos, lamp_pos, desk_top_y);
 	if (lamp_pos.y > desk_top_y + 0.05) {
 		vec2 legs_min = min(min(desk_leg_0_xz, desk_leg_1_xz), min(desk_leg_2_xz, desk_leg_3_xz)) - vec2(desk_leg_half_size);
 		vec2 legs_max = max(max(desk_leg_0_xz, desk_leg_1_xz), max(desk_leg_2_xz, desk_leg_3_xz)) + vec2(desk_leg_half_size);
@@ -75,14 +138,15 @@ float eval_desk_area_visibility(vec3 world_pos, vec3 lamp_pos, float emitter_rad
 		vec2 proj_min = min(b_min, s_max + (b_min - s_max) * proj_scale) - vec2(0.35);
 		vec2 proj_max = max(b_max, s_min + (b_max - s_min) * proj_scale) + vec2(0.35);
 		if (world_pos.x < proj_min.x || world_pos.x > proj_max.x || world_pos.z < proj_min.y || world_pos.z > proj_max.y) {
-			return 1.0;
+			return small_caster_visibility;
 		}
 	}
 
 	vec3 ro = world_pos + vec3(0.0, 0.004, 0.0);
 	float safe_radius = max(emitter_radius, 0.0);
 	if (safe_radius <= 0.0001) {
-		return ray_hits_desk_volumes(ro, lamp_pos) ? 0.0 : 1.0;
+		float base_visibility = ray_hits_desk_volumes(ro, lamp_pos) ? 0.0 : 1.0;
+		return base_visibility * small_caster_visibility;
 	}
 
 	float ign = fract(52.9829189 * fract(dot(frag_xy, vec2(0.06711056, 0.00583715))));
@@ -97,7 +161,7 @@ float eval_desk_area_visibility(vec3 world_pos, vec3 lamp_pos, float emitter_rad
 			lit_sum += 1.0;
 		}
 	}
-	return lit_sum / 16.0;
+	return (lit_sum / 16.0) * small_caster_visibility;
 }
 
 float eval_desk_area_visibility_lit(vec3 world_pos, vec3 lamp_pos, float emitter_radius, vec2 frag_xy, float lit_factor) {
