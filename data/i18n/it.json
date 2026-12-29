@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "La raccolta resta provvisoria fino all’estrazione presso il faro. La riarchiviazione scarta il carico dell’incursione.",
   "menger.relic.menger_codex_sub_archive.page_3": "Allo Stadio 3, il Lettore Catalogato riconosce questo codice senza modificare il catalogo di 16 apocrifi.",
   "ui.confirm_again": "Confermare?",
-  "menger.hint_abort_confirm": "Premi di nuovo R per uscire con le reliquie"
+  "menger.hint_abort_confirm": "Premi di nuovo R per uscire con le reliquie",
+  "status.hint_clock_open": "Clic / E: srotola il registro dell’orologio",
+  "status.hint_clock_close": "Clic / E: riavvolgi il registro dell’orologio",
+  "clock.scroll.title": "ESTRATTO D’ARCHIVIO",
+  "clock.scroll.time_line": "Tempo: {duration} · 1ª: {since}",
+  "clock.scroll.docs_line": "Aperti: {total} ({unique} unici)",
+  "clock.scroll.activity_line": "Pagine: {pages} · Note: {postits}",
+  "clock.scroll.menger_line": "Esp.: {expeditions} · Rel.: {relics}/{relics_max} · Anom.: {anomalies}"
 }

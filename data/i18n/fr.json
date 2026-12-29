@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "La collecte reste provisoire jusqu’à l’extraction près du balisage. Le réarchivage annule la charge de l’incursion.",
   "menger.relic.menger_codex_sub_archive.page_3": "Au stade 3, le Lecteur Catalogué reconnaît ce codex sans modifier le catalogue de 16 apocryphes.",
   "ui.confirm_again": "Confirmer ?",
-  "menger.hint_abort_confirm": "Appuyez encore sur R pour partir avec les reliques"
+  "menger.hint_abort_confirm": "Appuyez encore sur R pour partir avec les reliques",
+  "status.hint_clock_open": "Clic / E : dérouler le relevé de l’horloge",
+  "status.hint_clock_close": "Clic / E : rentrer le relevé de l’horloge",
+  "clock.scroll.title": "RELEVÉ D’ARCHIVE",
+  "clock.scroll.time_line": "Temps : {duration} · 1re : {since}",
+  "clock.scroll.docs_line": "Ouverts : {total} ({unique} uniques)",
+  "clock.scroll.activity_line": "Pages : {pages} · Notes : {postits}",
+  "clock.scroll.menger_line": "Exp. : {expeditions} · Rel. : {relics}/{relics_max} · Anom. : {anomalies}"
 }

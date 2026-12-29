@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Збір тимчасовий до вилучення біля маяка. Повторне архівування скидає вантаж цієї вилазки.",
   "menger.relic.menger_codex_sub_archive.page_3": "На етапі 3 Каталогізований читач розпізнає кодекс без зміни каталогу з 16 апокрифів.",
   "ui.confirm_again": "Підтвердити?",
-  "menger.hint_abort_confirm": "Натисніть R ще раз, щоб вийти з реліквіями"
+  "menger.hint_abort_confirm": "Натисніть R ще раз, щоб вийти з реліквіями",
+  "status.hint_clock_open": "Клік / E: розгорнути сувій годинника",
+  "status.hint_clock_close": "Клік / E: згорнути сувій годинника",
+  "clock.scroll.title": "ВИТЯГ З АРХІВУ",
+  "clock.scroll.time_line": "Час: {duration} · 1-й: {since}",
+  "clock.scroll.docs_line": "Відкрито: {total} ({unique} унік.)",
+  "clock.scroll.activity_line": "Стор.: {pages} · Нотатки: {postits}",
+  "clock.scroll.menger_line": "Вил.: {expeditions} · Рел.: {relics}/{relics_max} · Аном.: {anomalies}"
 }

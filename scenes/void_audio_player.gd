@@ -73,6 +73,8 @@ var _lamp_power_cut_streams: Dictionary = {}
 var _lectern_slide_streams: Dictionary = {}
 var _book_pickup_stream: AudioStreamWAV = null
 var _book_cover_open_stream: AudioStreamWAV = null
+var _clock_scroll_streams: Dictionary = {}
+var _last_desk_tuning_fork_stream: AudioStreamWAV = null
 var _psych_sfx_cache: Dictionary = {}
 var _menger_sfx_cache: Dictionary = {}
 var _distant_sound_cache: Dictionary = {}
@@ -291,6 +293,8 @@ func _exit_tree() -> void:
 	_lectern_slide_streams.clear()
 	_book_pickup_stream = null
 	_book_cover_open_stream = null
+	_clock_scroll_streams.clear()
+	_last_desk_tuning_fork_stream = null
 	_psych_sfx_cache.clear()
 	_menger_sfx_cache.clear()
 	_distant_sound_cache.clear()
@@ -856,6 +860,50 @@ func play_menger_relic_chime(is_extraction: bool = false) -> void:
 	_play_sfx(get_menger_cue_stream(cue_id), SFX_VOLUME_DB - 5.0)
 
 
+func get_desk_tuning_fork_stream() -> AudioStreamWAV:
+	return get_menger_cue_stream("pulse_tuning_fork")
+
+
+func get_last_desk_tuning_fork_stream() -> AudioStreamWAV:
+	return _last_desk_tuning_fork_stream
+
+
+func play_desk_tuning_fork(world_pos: Vector3 = Vector3.ZERO) -> AudioStreamWAV:
+	var stream: AudioStreamWAV = get_desk_tuning_fork_stream()
+	_last_desk_tuning_fork_stream = stream
+	if stream == null:
+		return null
+	if world_pos != Vector3.ZERO:
+		_play_sfx_3d(
+			stream,
+			world_pos,
+			SFX_VOLUME_DB - 5.0,
+			false,
+			_next_pitch_variation(0.99, 1.01)
+		)
+	else:
+		_play_sfx(stream, SFX_VOLUME_DB - 5.0, _next_pitch_variation(0.99, 1.01))
+	return stream
+
+
+func get_clock_scroll_stream(opening: bool = true) -> AudioStreamWAV:
+	var key: String = "open" if opening else "close"
+	if not _clock_scroll_streams.has(key):
+		_clock_scroll_streams[key] = _finalize_oneshot_wav(_synthesize_clock_scroll_pcm(opening))
+	return _clock_scroll_streams[key] as AudioStreamWAV
+
+
+func play_clock_scroll_foley(opening: bool = true, world_pos: Vector3 = Vector3.ZERO) -> void:
+	var stream: AudioStreamWAV = get_clock_scroll_stream(opening)
+	if stream == null:
+		return
+	var pitch: float = _next_pitch_variation(0.97, 1.03)
+	if world_pos != Vector3.ZERO:
+		_play_sfx_3d(stream, world_pos, SFX_VOLUME_DB - 5.5, false, pitch)
+	else:
+		_play_sfx(stream, SFX_VOLUME_DB - 5.5, pitch)
+
+
 func _get_menger_ambient_stream() -> AudioStreamWAV:
 	if _menger_ambient_stream == null:
 		_menger_ambient_stream = _finalize_loop_wav(_synthesize_menger_ambient_pcm())
@@ -945,7 +993,12 @@ func get_book_cover_open_stream() -> AudioStreamWAV:
 func _start_prewarm_task() -> void:
 	if _prewarm_ready or _prewarm_task_id >= 0:
 		return
-	_prewarm_job = {"cancel": false, "done": false, "buffers": {}}
+	_prewarm_job = {
+		"cancel": false,
+		"done": false,
+		"buffers": {},
+		"skip_menger_tuning_fork": _is_headless,
+	}
 	var task_id: int = WorkerThreadPool.add_task(
 		Callable(self, "_prewarm_worker_task").bind(_prewarm_job),
 		false,
@@ -1012,10 +1065,11 @@ func _prewarm_worker_task(job: Dictionary) -> void:
 		{"key": "lectern_slide_out", "kind": "lectern_slide", "pulling_forward": false},
 		{"key": "book_pickup", "kind": "book_pickup"},
 		{"key": "book_cover_open", "kind": "book_cover_open"},
-		{"key": "menger_pulse_clean", "kind": "menger_cue", "cue_id": "pulse_clean"},
-		{"key": "menger_pulse_tuning_fork", "kind": "menger_cue", "cue_id": "pulse_tuning_fork"},
-		{"key": "menger_pulse_anomalous", "kind": "menger_cue", "cue_id": "pulse_anomalous"},
 	]
+	if not bool(job.get("skip_menger_tuning_fork", false)):
+		jobs.append({"key": "menger_pulse_clean", "kind": "menger_cue", "cue_id": "pulse_clean"})
+		jobs.append({"key": "menger_pulse_tuning_fork", "kind": "menger_cue", "cue_id": "pulse_tuning_fork"})
+		jobs.append({"key": "menger_pulse_anomalous", "kind": "menger_cue", "cue_id": "pulse_anomalous"})
 
 	for entry: Dictionary in jobs:
 		if _is_prewarm_cancelled(job):
@@ -3313,6 +3367,67 @@ static func _synthesize_dry_click_pcm(duration_sec: float) -> PackedByteArray:
 		pcm.encode_s16(idx * 2, _encode_safe_s16(sample))
 
 	return pcm
+
+
+static func _synthesize_clock_scroll_pcm(opening: bool) -> PackedByteArray:
+	var duration_sec: float = 0.24 if opening else 0.20
+	var sample_count: int = maxi(int(round(duration_sec * float(MIX_RATE))), 1)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(sample_count)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 38101 if opening else 38102
+
+	# Layer 1: soft parchment unroll/retract friction via TPT SVF bandpass
+	var svf_low: float = 0.0
+	var svf_band: float = 0.0
+	var q_damp: float = 1.0 / 1.4
+
+	# Layer 2: subtle brass spring micro-clicks via biquad bandpass (zero dominant pure sine)
+	var spring_bp: PackedFloat32Array = _compute_biquad_bp_coeffs(
+		clamp_nyquist_hz(1280.0, MIX_RATE),
+		2.6,
+		MIX_RATE
+	)
+	var bx1: float = 0.0
+	var bx2: float = 0.0
+	var by1: float = 0.0
+	var by2: float = 0.0
+	var click_positions: Array[float] = [0.05, 0.24, 0.46, 0.68, 0.88]
+	if not opening:
+		click_positions = [0.08, 0.34, 0.62, 0.86]
+
+	var f_start: float = 1050.0 if opening else 1400.0
+	var f_end: float = 1450.0 if opening else 950.0
+
+	for idx: int in range(sample_count):
+		var progress: float = float(idx) / float(maxi(sample_count - 1, 1))
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var fc: float = clamp_nyquist_hz(lerpf(f_start, f_end, progress), MIX_RATE)
+		var f_coeff: float = 2.0 * sin(PI * fc / float(MIX_RATE))
+		var svf_high: float = white - svf_low - q_damp * svf_band
+		svf_band += f_coeff * svf_high
+		svf_low += f_coeff * svf_band
+
+		var paper_env: float = smoothstep(0.0, 0.14, progress) * (1.0 - smoothstep(0.70, 1.0, progress))
+		var paper_layer: float = svf_band * paper_env * 0.88
+
+		var click_env: float = 0.0
+		for cp: float in click_positions:
+			var dist: float = progress - cp
+			if dist >= 0.0 and dist < 0.055:
+				click_env += exp(-dist * 115.0)
+		var spring_in: float = white * clampf(click_env, 0.0, 1.4)
+		var spring_out: float = spring_bp[0] * spring_in + spring_bp[2] * bx2 - spring_bp[3] * by1 - spring_bp[4] * by2
+		bx2 = bx1
+		bx1 = spring_in
+		by2 = by1
+		by1 = spring_out
+
+		samples[idx] = paper_layer + spring_out * 0.22
+
+	_apply_two_pole_lowpass(samples, 1950.0, MIX_RATE)
+	return _finalize_safe_psych_pcm(samples, 0.52, 0.010)
 
 
 static func _synthesize_watcher_retreat_pcm(duration_sec: float = 0.26) -> PackedByteArray:

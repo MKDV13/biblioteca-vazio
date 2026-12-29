@@ -159,6 +159,9 @@ const DESK_MODE_SWITCH_YAW_DEG: float = -12.0
 const DESK_MODE_SWITCH_TEXT_TILT_RAD: float = deg_to_rad(28.0)
 const DESK_MODE_SWITCH_IMAGE_TILT_RAD: float = deg_to_rad(-28.0)
 const DESK_MODE_SWITCH_ANIM_SEC: float = 0.14
+const DESK_CLOCK_POS_XZ: Vector2 = Vector2(0.65, -0.21)
+const DESK_CLOCK_YAW_DEG: float = -24.0
+const DESK_CLOCK_KEEPOUT_RADIUS: float = 0.068
 const LIVE_PAGE_IMAGE_TEX_WIDTH: int = 512
 const LIVE_PAGE_IMAGE_TEX_HEIGHT: int = 680
 
@@ -315,6 +318,13 @@ var _taygeta_rig: TaygetaArchitectureRig = null
 var _menger_rig: MengerSpongeRig = null
 var _menger_store_path: String = MengerExpeditionStore.DEFAULT_STORE_PATH
 var _menger_store: MengerExpeditionStore = null
+var _stats_store_path: String = LibraryStatsStore.DEFAULT_STORE_PATH
+var _stats_store: LibraryStatsStore = LibraryStatsStore.new()
+var _stats_autosave_accum_sec: float = 0.0
+var _stats_last_minute_bucket: int = -1
+var _desk_clock_rig: DeskClockRig = null
+var _hovered_desk_clock: bool = false
+var _hover_last_clock_open: bool = false
 var _menger_expedition: MengerExpeditionState = MengerExpeditionState.new()
 var _in_menger_noclip: bool = false
 var _pre_menger_walking: bool = false
@@ -691,10 +701,25 @@ func configure_persistence_paths(
 	if not _reading_state_path.is_empty():
 		if _reading_state_path.to_lower().ends_with(".json"):
 			_menger_store_path = _reading_state_path.substr(0, _reading_state_path.length() - 5) + "_menger.json"
+			_stats_store_path = _reading_state_path.substr(0, _reading_state_path.length() - 5) + "_stats.json"
 		else:
 			_menger_store_path = _reading_state_path + "_menger.json"
+			_stats_store_path = _reading_state_path + "_stats.json"
 	elif not auto_save:
 		_menger_store_path = ""
+		_stats_store_path = ""
+
+
+func configure_stats_store_path(path: String) -> void:
+	_stats_store_path = path.strip_edges()
+
+
+func get_stats_store() -> LibraryStatsStore:
+	return _stats_store
+
+
+func get_desk_clock_rig() -> DeskClockRig:
+	return _desk_clock_rig
 
 
 func configure_apocrypha_state_path(path: String) -> void:
@@ -803,6 +828,12 @@ func _ready() -> void:
 	_menger_store = MengerExpeditionStore.new()
 	if not _menger_store_path.is_empty():
 		_menger_store.load_from_path(_menger_store_path)
+	_stats_store = LibraryStatsStore.new()
+	if not _stats_store_path.is_empty():
+		_stats_store.load_from_path(_stats_store_path)
+	_stats_store.record_session_start()
+	_stats_last_minute_bucket = int(floor(_stats_store.total_playtime_seconds / 60.0))
+	_stats_autosave_accum_sec = 0.0
 	_material_factory = ProceduralMaterialFactory.new()
 	_build_environment()
 	_build_floor()
@@ -868,6 +899,8 @@ func _flush_dirty_stores() -> void:
 		_user_settings.save_to_path(_settings_path)
 		_user_settings_dirty = false
 		_user_settings_save_debounce_sec = 0.0
+	if _stats_store != null and _stats_store.is_dirty() and not _stats_store_path.is_empty():
+		_stats_store.save_to_path(_stats_store_path)
 
 
 func _exit_tree() -> void:
@@ -885,6 +918,8 @@ func _exit_tree() -> void:
 	_kill_lectern_tween()
 	_kill_mode_switch_tween()
 	_kill_recent_book_hover_tweens()
+	if _desk_clock_rig != null and is_instance_valid(_desk_clock_rig):
+		_desk_clock_rig.kill_scroll_tween()
 	if _async_import_worker != null:
 		_async_import_worker.wait_and_cleanup()
 	_async_import_active = false
@@ -1114,6 +1149,19 @@ func _process(delta: float) -> void:
 	_update_optical_zoom(delta)
 	_update_camera_micro_physics(delta)
 	_step_user_settings_save_debounce(delta)
+	if _stats_store != null:
+		var safe_dt: float = clampf(delta, 0.0, 5.0)
+		_stats_store.add_playtime(safe_dt)
+		_stats_autosave_accum_sec += safe_dt
+		if _auto_save_enabled and _stats_autosave_accum_sec >= LibraryStatsStore.AUTO_SAVE_INTERVAL_SEC:
+			_stats_autosave_accum_sec = 0.0
+			if _stats_store.is_dirty() and not _stats_store_path.is_empty():
+				_stats_store.save_to_path(_stats_store_path)
+		var cur_min: int = int(floor(_stats_store.total_playtime_seconds / 60.0))
+		if cur_min != _stats_last_minute_bucket:
+			_stats_last_minute_bucket = cur_min
+			if _desk_clock_rig != null and _desk_clock_rig.is_scroll_open():
+				_refresh_desk_clock_stats(false)
 	_step_psychological_transients(delta)
 	_update_temporal_events(delta)
 	if _in_menger_noclip:
@@ -1230,12 +1278,14 @@ func _update_captured_hover_if_needed(delta: float) -> void:
 		or cam_basis.y.distance_squared_to(_hover_last_cam_basis.y) > 0.000001
 		or cam_basis.z.distance_squared_to(_hover_last_cam_basis.z) > 0.000001
 	)
+	var clock_open: bool = _desk_clock_rig != null and _desk_clock_rig.is_scroll_open()
 	var state_changed: bool = (
 		center.distance_squared_to(_hover_last_screen_pos) > 0.25
 		or book_state != _hover_last_book_state
 		or shelf_count != _hover_last_shelf_count
 		or _lamp_on != _hover_last_lamp_on
 		or _lectern_pulled != _hover_last_lectern_pulled
+		or clock_open != _hover_last_clock_open
 		or _in_menger_noclip != _hover_last_menger
 		or menger_sector != _hover_last_menger_sector
 	)
@@ -1255,6 +1305,7 @@ func _update_captured_hover_if_needed(delta: float) -> void:
 	_hover_last_shelf_count = shelf_count
 	_hover_last_lamp_on = _lamp_on
 	_hover_last_lectern_pulled = _lectern_pulled
+	_hover_last_clock_open = clock_open
 	_hover_last_menger = _in_menger_noclip
 	_hover_last_menger_sector = menger_sector
 	_update_hover_at(center)
@@ -3802,6 +3853,14 @@ func _build_desk_and_warm_light() -> void:
 		dust_cone_height
 	)
 
+	_desk_clock_rig = DeskClockRig.new()
+	_desk_clock_rig.name = "DeskClockRig"
+	_desk_clock_rig.position = Vector3(DESK_CLOCK_POS_XZ.x, DESK_SURFACE_Y, DESK_CLOCK_POS_XZ.y)
+	_desk_clock_rig.rotation = Vector3(0.0, deg_to_rad(DESK_CLOCK_YAW_DEG), 0.0)
+	desk_root.add_child(_desk_clock_rig)
+	_desk_clock_rig.ensure_initialized()
+	_refresh_desk_clock_stats(true)
+
 	_build_postit_pads(desk_root)
 	_sync_desk_small_analytical_shadows()
 	_apply_effective_lamp_lighting()
@@ -4095,6 +4154,16 @@ func _sync_desk_small_analytical_shadows() -> void:
 				_desk_mode_switch_root.rotation.y,
 				0.36 * lamp_weight
 			)
+
+	if _desk_clock_rig != null and _is_desk_small_shadow_visible(_desk_clock_rig):
+		var clock_box: Dictionary = _desk_clock_rig.get_shadow_caster_box()
+		_append_small_desk_shadow_box(
+			descriptors,
+			clock_box["center"] as Vector3,
+			clock_box["half_extents"] as Vector3,
+			float(clock_box["yaw"]),
+			0.42 * lamp_weight
+		)
 
 	var slip_anchor: MeshInstance3D = null
 	var slip_bounds_min: Vector2 = Vector2.ZERO
@@ -5175,6 +5244,7 @@ func refresh_localization() -> void:
 	if _menger_rig != null:
 		_menger_rig.refresh_localization()
 	_refresh_menger_desk_relic_labels()
+	_refresh_desk_clock_stats(true)
 	if _in_menger_noclip:
 		_update_menger_hud_status()
 	_sync_pause_menu_state()
@@ -5781,8 +5851,89 @@ func get_recent_books_craft_entries() -> Array[Dictionary]:
 	return _recent_books_craft_entries.duplicate(false)
 
 
+func _record_stat_document_opened(doc_key: String) -> void:
+	if _stats_store != null:
+		_stats_store.record_document_opened(doc_key)
+
+
+func _record_stat_page_turned() -> void:
+	if _stats_store != null:
+		_stats_store.record_page_turned(1)
+
+
+func _record_stat_postit_created() -> void:
+	if _stats_store != null:
+		_stats_store.record_postit_created(1)
+
+
+func _refresh_desk_clock_stats(force: bool = false) -> void:
+	if _desk_clock_rig == null or not is_instance_valid(_desk_clock_rig):
+		return
+	var duration_text: String = LibraryStatsStore.format_duration(
+		_stats_store.total_playtime_seconds if _stats_store != null else 0.0
+	)
+	var first_date: String = _stats_store.first_opened_date if _stats_store != null else ""
+	var docs_total: int = _stats_store.documents_opened_total if _stats_store != null else 0
+	var docs_unique: int = _stats_store.get_unique_documents_count() if _stats_store != null else 0
+	var pages_total: int = _stats_store.pages_turned_total if _stats_store != null else 0
+	var postits_total: int = _stats_store.postits_created_total if _stats_store != null else 0
+	var exp_total: int = 0
+	var relics_count: int = 0
+	var anomalies_count: int = 0
+	if _menger_store != null:
+		exp_total = _menger_store.total_extractions + _menger_store.total_rearchives
+		relics_count = _menger_store.extracted_relic_ids.size()
+		anomalies_count = _menger_store.total_rearchives
+	_desk_clock_rig.set_stats_snapshot({
+		"duration_text": duration_text,
+		"first_opened_date": first_date,
+		"documents_opened_total": docs_total,
+		"unique_documents_count": docs_unique,
+		"pages_turned_total": pages_total,
+		"postits_created_total": postits_total,
+		"menger_expeditions": exp_total,
+		"menger_relics": relics_count,
+		"menger_relics_max": MengerRelicCatalog.RELIC_COUNT,
+		"menger_anomalies": anomalies_count,
+	}, force)
+
+
+func _pick_desk_clock_at(screen_pos: Vector2) -> bool:
+	if _desk_clock_rig == null or not is_instance_valid(_desk_clock_rig) or _in_menger_noclip:
+		return false
+	var ray: Dictionary = _get_pick_ray(screen_pos)
+	if not bool(ray.get("valid", false)):
+		return false
+	return _desk_clock_rig.pick_world(
+		ray["origin"] as Vector3,
+		ray["dir"] as Vector3,
+		RAYCAST_MAX_DISTANCE
+	) >= 0.0
+
+
+func toggle_desk_clock_scroll(play_audio: bool = true) -> bool:
+	if _desk_clock_rig == null or not is_instance_valid(_desk_clock_rig):
+		return false
+	var opening: bool = not _desk_clock_rig.is_scroll_open()
+	if opening:
+		_refresh_desk_clock_stats(true)
+	var now_open: bool = _desk_clock_rig.toggle_scroll(true)
+	if play_audio and _audio_player != null:
+		var world_pos: Vector3 = (
+			_desk_clock_rig.global_position
+			if _desk_clock_rig.is_inside_tree()
+			else _desk_clock_rig.position
+		)
+		_audio_player.play_clock_scroll_foley(now_open, world_pos)
+	_mark_hover_dirty()
+	return now_open
+
+
 func _record_reading_open(source_id: String, page_index: int, total_items: int, locator: String) -> void:
-	if _reading_state == null or source_id.strip_edges().is_empty():
+	if source_id.strip_edges().is_empty():
+		return
+	_record_stat_document_opened(source_id)
+	if _reading_state == null:
 		return
 	if ApocryphaCatalog.is_apocryphal_source_id(source_id):
 		return
@@ -7551,6 +7702,10 @@ func _try_primary_interact(screen_pos: Vector2) -> bool:
 			_interact_menger_desk_relic(desk_relic_slot)
 			return true
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_desk_clock_at(screen_pos):
+		toggle_desk_clock_scroll(true)
+		return true
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
 		toggle_desk_3d_page_mode()
 		return true
@@ -7906,6 +8061,7 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 			return
 		if not _book_anim_state.begin_turn_page(sheet_step):
 			return
+		_record_stat_page_turned()
 		_book_anim_state.pending_item_index = sheet_target_idx
 		if _audio_player != null:
 			_audio_player.play_page_turn_foley(_book_anim_state.turn_direction)
@@ -7925,6 +8081,7 @@ func _on_desk_page_turn_requested(delta: int) -> void:
 	var step_dir: int = 1 if target_idx > current_idx else -1
 	if not _book_anim_state.begin_turn_page(step_dir):
 		return
+	_record_stat_page_turned()
 	_book_anim_state.pending_item_index = target_idx
 	_request_live_page_spread(_book_anim_state.pending_item_index, true)
 	if _audio_player != null:
@@ -7948,6 +8105,7 @@ func _jump_desk_book_to_page(target_page_index: int) -> void:
 	var clamped_idx: int = clampi(target_page_index, 0, total - 1)
 	if clamped_idx == _book_anim_state.item_index:
 		return
+	_record_stat_page_turned()
 	var dir: int = 1 if clamped_idx > _book_anim_state.item_index else -1
 	_book_anim_state.item_index = clamped_idx
 	_book_anim_state.pending_item_index = clamped_idx
@@ -8329,6 +8487,8 @@ func _on_reader_page_changed(item_index: int) -> void:
 		return
 	if item_index < 0 or item_index >= _carried_projection.items.size():
 		return
+	if item_index != _book_anim_state.item_index:
+		_record_stat_page_turned()
 	_book_anim_state.item_index = item_index
 	_carried_item = _carried_projection.items[item_index]
 	_update_reading_position(
@@ -8370,6 +8530,8 @@ func _on_postit_create_requested(
 		edge
 	)
 	_apply_postit_mutation(mutation, Localization.t("status.postit_created"), true, "attach")
+	if mutation != null and mutation.ok and _snapshot == mutation.snapshot:
+		_record_stat_postit_created()
 
 
 func _on_postit_move_requested(postit_id: String, u: float, v: float, edge: String) -> void:
@@ -8870,7 +9032,11 @@ func _build_pad_keepout_zones(exclude_color: String) -> Dictionary:
 	var circles: Array[Dictionary] = [
 		{"center": LAMP_POS_XZ, "radius": 0.165},
 		{"center": DESK_MODE_SWITCH_POS_XZ, "radius": 0.075},
+		{"center": DESK_CLOCK_POS_XZ, "radius": DESK_CLOCK_KEEPOUT_RADIUS},
 	]
+	if _desk_clock_rig != null and is_instance_valid(_desk_clock_rig) and _desk_clock_rig.is_scroll_open():
+		circles.append({"center": Vector2(0.74, -0.17), "radius": 0.055})
+		circles.append({"center": Vector2(0.82, -0.13), "radius": 0.048})
 	for key_var: Variant in _postit_pads.keys():
 		var other_color: String = str(key_var)
 		if other_color == exclude_color:
@@ -9546,6 +9712,15 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 					_hud.set_interaction_hint(_get_menger_desk_relic_hint(desk_relic_slot))
 			return
 
+	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_desk_clock_at(screen_pos):
+		if not _hovered_desk_clock or _hovered_book_shelf != null or _preview_showing_shelf_hover:
+			_clear_hover_highlight(false)
+			_hovered_desk_clock = true
+		if _hud != null:
+			var is_open: bool = _desk_clock_rig != null and _desk_clock_rig.is_scroll_open()
+			_hud.set_interaction_hint(Localization.t("status.hint_clock_close" if is_open else "status.hint_clock_open"))
+		return
+
 	if _book_anim_state.state != BookAnimationState.State.CARRYING and _pick_mode_switch_at(screen_pos):
 		if not _hovered_mode_switch or _hovered_book_shelf != null or _preview_showing_shelf_hover:
 			_clear_hover_highlight(false)
@@ -9617,6 +9792,7 @@ func _update_hover_at(screen_pos: Vector2) -> void:
 		and not _hovered_recent_book
 		and not _hovered_lamp
 		and not _hovered_lectern
+		and not _hovered_desk_clock
 		and not _hovered_mode_switch
 		and not _hovered_apocrypha_drop
 		and _hovered_desk_relic_id.is_empty()
@@ -9656,6 +9832,7 @@ func _clear_hover_highlight(force_hide_preview: bool = false) -> void:
 
 	_hovered_lamp = false
 	_hovered_lectern = false
+	_hovered_desk_clock = false
 	_hovered_mode_switch = false
 	_hovered_recent_book = false
 	_set_recent_book_craft_hover(-1)
@@ -11291,6 +11468,8 @@ func _handle_menger_sector_step(delta_x: int, delta_z: int) -> void:
 				_menger_expedition.sectors_visited_count
 			)
 			_save_menger_store_if_configured()
+			if _desk_clock_rig != null and _desk_clock_rig.is_scroll_open():
+				_refresh_desk_clock_stats(false)
 		if _atmosphere_overlay != null:
 			_atmosphere_overlay.trigger_visual_pulse("cold_flash", 0.82, 1.1)
 		if _audio_player != null:
@@ -11368,6 +11547,8 @@ func _extract_and_exit_menger_noclip() -> void:
 		if added_count > 0 and _audio_player != null:
 			_audio_player.play_menger_relic_chime(true)
 	_refresh_menger_desk_relics_visuals()
+	if _desk_clock_rig != null and _desk_clock_rig.is_scroll_open():
+		_refresh_desk_clock_stats(false)
 	_revalidate_postit_pad_positions(_auto_save_enabled)
 	exit_menger_noclip()
 	if added_count > 0 and _hud != null:
@@ -11387,6 +11568,8 @@ func _claim_menger_pedestal_letter() -> bool:
 		_audio_player.play_menger_relic_chime(false)
 	_update_menger_hud_status()
 	_refresh_menger_desk_relics_visuals()
+	if _desk_clock_rig != null and _desk_clock_rig.is_scroll_open():
+		_refresh_desk_clock_stats(false)
 	_revalidate_postit_pad_positions(_auto_save_enabled)
 	return _open_menger_pedestal_note()
 
@@ -11408,6 +11591,7 @@ func _open_menger_pedestal_note() -> bool:
 	var body: String = Localization.t("menger.pedestal_note.body")
 	_prepare_for_modal(_reader_panel)
 	_menger_pedestal_note_open = true
+	_record_stat_document_opened("menger:pedestal_note")
 	_reader_panel.open_ephemeral_note(title, body)
 	_sync_modal_ui_state()
 	_sync_mouse_capture()
@@ -11841,7 +12025,12 @@ func _interact_menger_desk_relic(slot_id: String) -> void:
 		open_apocryphal_book_on_desk(MengerRelicCatalog.ID_CODEX)
 	elif slot_id == MengerRelicCatalog.ID_TUNING_FORK:
 		if _audio_player != null:
-			_audio_player.play_menger_relic_chime(false)
+			var fork_pos: Vector3 = (
+				_menger_desk_fork_node.global_position
+				if (_menger_desk_fork_node != null and _menger_desk_fork_node.is_inside_tree())
+				else MengerRelicCatalog.DESK_SLOT_TUNING_FORK
+			)
+			_audio_player.play_desk_tuning_fork(fork_pos)
 		if _hud != null:
 			_hud.trigger_subliminal_whisper(Localization.t("menger.relic.menger_tool_tuning_fork.desc"), 3.0)
 	elif slot_id == "pedestal_letter":

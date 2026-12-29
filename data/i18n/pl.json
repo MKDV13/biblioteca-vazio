@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Zbiór jest tymczasowy do wydobycia przy latarni. Ponowne archiwizowanie odrzuca ładunek wyprawy.",
   "menger.relic.menger_codex_sub_archive.page_3": "Na etapie 3 Sklasyfikowany Czytelnik rozpoznaje kodeks bez zmiany katalogu 16 apokryfów.",
   "ui.confirm_again": "Potwierdzić?",
-  "menger.hint_abort_confirm": "Naciśnij R ponownie, aby wyjść z reliktami"
+  "menger.hint_abort_confirm": "Naciśnij R ponownie, aby wyjść z reliktami",
+  "status.hint_clock_open": "Klik / E: rozwiń zwój zegara",
+  "status.hint_clock_close": "Klik / E: zwiń zwój zegara",
+  "clock.scroll.title": "WYCIĄG Z ARCHIWUM",
+  "clock.scroll.time_line": "Czas: {duration} · 1.: {since}",
+  "clock.scroll.docs_line": "Otwarte: {total} ({unique} unik.)",
+  "clock.scroll.activity_line": "Strony: {pages} · Notatki: {postits}",
+  "clock.scroll.menger_line": "Wyp.: {expeditions} · Rel.: {relics}/{relics_max} · Anom.: {anomalies}"
 }

@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "A coleta é provisória até a extração junto à lanterna. Re-arquivamento descarta a carga desta incursão.",
   "menger.relic.menger_codex_sub_archive.page_3": "No Estágio 3, o Leitor Catalogado reconhece este códice sem alterar o catálogo de 16 apócrifos.",
   "ui.confirm_again": "Confirmar?",
-  "menger.hint_abort_confirm": "Pressione R novamente para abandonar com relíquias"
+  "menger.hint_abort_confirm": "Pressione R novamente para abandonar com relíquias",
+  "status.hint_clock_open": "Clique / E: desenrolar registro do relógio",
+  "status.hint_clock_close": "Clique / E: recolher registro do relógio",
+  "clock.scroll.title": "EXTRATO DO ARQUIVO",
+  "clock.scroll.time_line": "Tempo: {duration} · 1ª: {since}",
+  "clock.scroll.docs_line": "Obras abertas: {total} ({unique} únicas)",
+  "clock.scroll.activity_line": "Páginas: {pages} · Post-its: {postits}",
+  "clock.scroll.menger_line": "Exp.: {expeditions} · Rel.: {relics}/{relics_max} · Anom.: {anomalies}"
 }

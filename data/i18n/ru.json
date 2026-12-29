@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Сбор временный до извлечения у маяка. Повторное архивирование удаляет груз этой вылазки.",
   "menger.relic.menger_codex_sub_archive.page_3": "На этапе 3 Каталогизированный читатель распознаёт кодекс без изменения каталога из 16 апокрифов.",
   "ui.confirm_again": "Подтвердить?",
-  "menger.hint_abort_confirm": "Нажмите R ещё раз, чтобы уйти с реликвиями"
+  "menger.hint_abort_confirm": "Нажмите R ещё раз, чтобы уйти с реликвиями",
+  "status.hint_clock_open": "Клик / E: развернуть свиток часов",
+  "status.hint_clock_close": "Клик / E: свернуть свиток часов",
+  "clock.scroll.title": "ВЫПИСКА АРХИВА",
+  "clock.scroll.time_line": "Время: {duration} · 1-й: {since}",
+  "clock.scroll.docs_line": "Открыто: {total} ({unique} уник.)",
+  "clock.scroll.activity_line": "Стр.: {pages} · Заметки: {postits}",
+  "clock.scroll.menger_line": "Выл.: {expeditions} · Рел.: {relics}/{relics_max} · Аном.: {anomalies}"
 }

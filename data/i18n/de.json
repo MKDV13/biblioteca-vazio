@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Die Aufnahme bleibt bis zur Extraktion am Leuchtfeuer vorläufig. Neuarchivierung verwirft die Expeditionsladung.",
   "menger.relic.menger_codex_sub_archive.page_3": "In Stufe 3 erkennt der Katalogisierte Leser diesen Kodex, ohne den Katalog mit 16 Apokryphen zu ändern.",
   "ui.confirm_again": "Bestätigen?",
-  "menger.hint_abort_confirm": "R erneut drücken, um mit Relikten zu gehen"
+  "menger.hint_abort_confirm": "R erneut drücken, um mit Relikten zu gehen",
+  "status.hint_clock_open": "Klick / E: Uhrrolle ausrollen",
+  "status.hint_clock_close": "Klick / E: Uhrrolle einrollen",
+  "clock.scroll.title": "ARCHIVAUSZUG",
+  "clock.scroll.time_line": "Zeit: {duration} · 1.: {since}",
+  "clock.scroll.docs_line": "Geöffnet: {total} ({unique} unik.)",
+  "clock.scroll.activity_line": "Seiten: {pages} · Notizen: {postits}",
+  "clock.scroll.menger_line": "Exp.: {expeditions} · Rel.: {relics}/{relics_max} · Anom.: {anomalies}"
 }

@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Toplama, işaret ışığında çıkarılana kadar geçicidir. Yeniden arşivleme bu seferin yükünü siler.",
   "menger.relic.menger_codex_sub_archive.page_3": "3. Aşamada Kataloglanmış Okur, 16 apokrif kitabın kataloğunu değiştirmeden kodeksi tanır.",
   "ui.confirm_again": "Onayla?",
-  "menger.hint_abort_confirm": "Kalıntılarla ayrılmak için R'ye tekrar basın"
+  "menger.hint_abort_confirm": "Kalıntılarla ayrılmak için R'ye tekrar basın",
+  "status.hint_clock_open": "Tıkla / E: saat parşömenini aç",
+  "status.hint_clock_close": "Tıkla / E: saat parşömenini topla",
+  "clock.scroll.title": "ARŞİV ÖZETİ",
+  "clock.scroll.time_line": "Süre: {duration} · İlk: {since}",
+  "clock.scroll.docs_line": "Açılan: {total} ({unique} tekil)",
+  "clock.scroll.activity_line": "Sayfa: {pages} · Not: {postits}",
+  "clock.scroll.menger_line": "Sefer: {expeditions} · Kal.: {relics}/{relics_max} · Anom.: {anomalies}"
 }

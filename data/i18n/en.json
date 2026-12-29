@@ -659,5 +659,12 @@
   "menger.relic.menger_codex_sub_archive.page_2": "Collection remains provisional until extraction at the beacon. Re-archiving discards this expedition's load.",
   "menger.relic.menger_codex_sub_archive.page_3": "At Stage 3, the Catalogued Reader recognizes this codex without changing the 16-book apocrypha catalog.",
   "ui.confirm_again": "Confirm?",
-  "menger.hint_abort_confirm": "Press R again to leave with relics"
+  "menger.hint_abort_confirm": "Press R again to leave with relics",
+  "status.hint_clock_open": "Click / E: unroll clock archive scroll",
+  "status.hint_clock_close": "Click / E: retract clock archive scroll",
+  "clock.scroll.title": "ARCHIVE LEDGER",
+  "clock.scroll.time_line": "Time: {duration} · 1st: {since}",
+  "clock.scroll.docs_line": "Opened: {total} ({unique} unique)",
+  "clock.scroll.activity_line": "Pages: {pages} · Notes: {postits}",
+  "clock.scroll.menger_line": "Exp.: {expeditions} · Rel.: {relics}/{relics_max} · Anom.: {anomalies}"
 }
